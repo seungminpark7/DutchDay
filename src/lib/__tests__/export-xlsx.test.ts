@@ -1,0 +1,149 @@
+/** 만든 .xlsx 를 가져오기에 쓰는 read-excel-file 로 다시 읽는다. */
+import { strFromU8, unzipSync } from 'fflate';
+import readXlsxFile from 'read-excel-file/universal';
+import { describe, expect, it } from 'vitest';
+import { buildSheets, workbookName, writeWorkbook } from '../export-xlsx';
+import type { RoomView } from '../api-types';
+import type { PayInfo } from '../messages';
+import { FAKE_ACCOUNT, KAKAO, PAY_INFO, sampleView } from './view-fixture';
+
+const FORMULAS = ['=1+1', '+82', '-cmd', '@SUM(A1)', '\t=tab', '\r=cr', '＝전각', '<b>&"\'</b>'];
+
+async function roundTrip(view: RoomView, payInfo: PayInfo | null) {
+  const blob = await writeWorkbook(buildSheets(view, payInfo));
+  const buffer = await blob.arrayBuffer();
+  const sheets = await readXlsxFile(buffer);
+  const xml = Object.values(unzipSync(new Uint8Array(buffer)))
+    .map((bytes) => strFromU8(bytes))
+    .join('');
+  return {
+    names: sheets.map((sheet) => sheet.sheet),
+    summary: sheets[0]?.data ?? [],
+    expenses: sheets[1]?.data ?? [],
+    shares: sheets[2]?.data ?? [],
+    xml,
+  };
+}
+
+/** 빈 칸을 뗀 줄. */
+const rowOf = (rows: readonly (readonly unknown[])[], first: string): unknown[] => {
+  const row = rows.find((cells) => cells[0] === first) ?? [];
+  return row.filter((cell) => cell !== null);
+};
+
+describe('엑셀 내보내기', () => {
+  it('3개 시트에 요약, 지출, 분담을 숫자로 담는다', async () => {
+    const book = await roundTrip(sampleView(), null);
+    expect(book.names).toEqual(['정산 요약', '지출 상세', '멤버별 분담']);
+    expect(rowOf(book.summary, '방 이름')).toEqual(['방 이름', '제주 여행']);
+    expect(rowOf(book.summary, '확정 상태')).toEqual(['확정 상태', '확정 전']);
+    expect(rowOf(book.summary, '반올림')).toEqual(['반올림', '1원 단위 반올림']);
+    expect(rowOf(book.summary, '총 지출(원)')).toEqual(['총 지출(원)', 39000]);
+    expect(rowOf(book.summary, '지영')).toEqual(['지영', 39000, 14500, 0, 0, 24500]);
+    expect(rowOf(book.summary, '민수')).toEqual(['민수', 0, 14500, 0, 0, -14500]);
+    expect(book.summary).toContainEqual(
+      expect.arrayContaining(['수진', '지영', 10000, 0, 0, 10000]),
+    );
+    expect(book.expenses[1]?.slice(0, 9)).toEqual([
+      '2026-12-21',
+      null,
+      '저녁',
+      '지영',
+      'KRW',
+      30000,
+      null,
+      30000,
+      '지출',
+    ]);
+    expect(book.shares[0]).toEqual(['날짜', '내용', '원화 금액', '지영', '민수', '수진']);
+    expect(book.shares[2]).toEqual(['2026-12-21', '택시', 9000, 4500, 4500, null]);
+    expect(book.shares[3]).toEqual(['합계', null, 39000, 14500, 14500, 10000]);
+  });
+
+  it('외화, 환율, 회비 환불, 확정 상태', async () => {
+    const view = sampleView();
+    const base = view.expenses[0];
+    if (!base) throw new Error('fixture');
+    const book = await roundTrip(
+      sampleView({
+        expenses: [
+          {
+            ...base,
+            paid_from_pool: true,
+            amount_krw: -16875,
+            currency: 'USD',
+            original_amount: -1250,
+            original_minor_digits: 2,
+            fx_rate_snapshot: 1_350_000_000,
+          },
+        ],
+        settlement: {
+          ...view.settlement,
+          basis: 'snapshot',
+          settled_at: Date.parse('2026-12-22T03:00:00Z'),
+          applied_unit: 10,
+        },
+      }),
+      null,
+    );
+    expect(rowOf(book.summary, '확정 상태')).toEqual(['확정 상태', '확정 (2026-12-22)']);
+    expect(rowOf(book.summary, '반올림')[1]).toContain('10원 단위로 적용');
+    expect(book.expenses[1]?.slice(4, 9)).toEqual(['USD', -12.5, 1350, -16875, '회비 환불']);
+  });
+
+  it('모든 글자 칸의 수식을 무력화하고 수식 칸을 만들지 않는다', async () => {
+    const view = sampleView();
+    const base = view.expenses[0];
+    const host = view.members[0];
+    if (!base || !host) throw new Error('fixture');
+    const book = await roundTrip(
+      sampleView({
+        room: { ...view.room, title: '=제목' },
+        members: [{ ...host, name: '=이름' }, ...view.members.slice(1)],
+        expenses: FORMULAS.map((value) => ({
+          ...base,
+          title: value,
+          memo: value,
+          round_label: value,
+        })),
+      }),
+      {
+        accounts: PAY_INFO.accounts.map((account) => ({
+          ...account,
+          account_holder: '@예금주',
+          bank_name: '+은행',
+        })),
+        kakaopay: [],
+      },
+    );
+    const cells = [book.summary, book.expenses, book.shares]
+      .flat(2)
+      .filter((cell): cell is string => typeof cell === 'string');
+    expect(cells.filter((cell) => /^[=+\-@＝\t\r]/.test(cell))).toEqual([]);
+    for (const value of ["'=1+1", "'+82", "'-cmd", "'@SUM(A1)", "'=tab", "'=cr", "'＝전각"]) {
+      expect(cells).toContain(value);
+    }
+    for (const value of ["'=제목", "'=이름", "'@예금주", "'+은행", '<b>&"\'</b>']) {
+      expect(cells).toContain(value);
+    }
+    expect(book.xml).not.toMatch(/<f[ >/]/);
+  });
+
+  it('계좌번호와 카카오페이 링크는 payInfo 를 넘길 때만 파일에 들어간다', async () => {
+    const without = await roundTrip(sampleView(), null);
+    for (const secret of [FAKE_ACCOUNT, KAKAO, '김지영', '계좌번호']) {
+      expect(without.xml).not.toContain(secret);
+    }
+    const included = await roundTrip(sampleView(), PAY_INFO);
+    expect(included.summary).toContainEqual(
+      expect.arrayContaining(['민수', '지영', '국민', FAKE_ACCOUNT, '김지영', KAKAO]),
+    );
+  });
+
+  it('파일 이름의 쓸 수 없는 글자를 바꾼다', () => {
+    expect(workbookName('제주 여행', '2026-12-22')).toBe('DutchDay_제주_여행_20261222.xlsx');
+    expect(workbookName('../a\\b:c*?"<>|d', '2026-01-02')).toBe('DutchDay_a_b_c_d_20260102.xlsx');
+    expect(workbookName('...', '2026-01-02')).toBe('DutchDay_정산_20260102.xlsx');
+    expect([...workbookName('가'.repeat(60), '2026-01-02')]).toHaveLength(9 + 40 + 1 + 8 + 5);
+  });
+});

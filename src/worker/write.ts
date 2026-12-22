@@ -2,7 +2,7 @@ import { isHostCredential } from './auth';
 import type { Credential } from './auth';
 import { sha256Hex } from './crypto';
 import { badRequest, HttpError, json } from './http';
-import { ACTIVE_TTL_MS } from './limits';
+import { ACTIVE_TTL_MS, OCR_LIMITS } from './limits';
 import type { RoomRow, WriteOpRow } from './rows';
 import { asToken } from './validate';
 
@@ -287,4 +287,59 @@ async function explainFailure(
     throw new HttpError(409, 'ID_TAKEN', '이미 사용한 ID 입니다.');
   }
   throw new HttpError(409, 'WRITE_CONFLICT', '동시에 다른 변경이 있었습니다. 다시 시도하세요.');
+}
+
+// ─── 영수증 OCR 호출 수 ──────────────────────────────────────
+
+/** write_ops.request_hash 의 표시. 쓰기의 해시는 16진수라 겹치지 않는다. */
+const OCR_MARK = 'receipt-ocr';
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+/**
+ * OCR 호출 한 번을 write_ops 에 적는다. 방과 접속 주소의 상한을 넘으면 적지 않고 false 를 돌려준다.
+ * 세기와 적기가 한 문장이라 동시에 들어온 요청이 상한을 넘지 못한다. 방의 내용·버전·보관 기간은 바꾸지 않는다.
+ *
+ * clientKey 는 접속 주소와 날짜를 시크릿으로 해시한 값이다. 주소 원문은 저장하지 않는다.
+ * 토큰에 없는 ':' 을 붙여 다른 항목의 entity_id 와 겹치지 않게 한다.
+ */
+export async function reserveOcrCall(
+  db: D1Database,
+  { roomId, clientKey, now }: { roomId: string; clientKey: string; now: number },
+): Promise<boolean> {
+  const entityId = `ocr:${clientKey}`;
+  const inRoom = `(SELECT COUNT(*) FROM write_ops
+                   WHERE room_id = ? AND request_hash = '${OCR_MARK}' AND created_at > ?) < ?`;
+  const byClient = `(SELECT COUNT(*) FROM write_ops WHERE entity_id = ? AND created_at > ?) < ?`;
+  const { results } = await db
+    .prepare(
+      `INSERT INTO write_ops (op_id, room_id, entity_id, base_version, request_hash, guard, created_at)
+       SELECT ?, ?, ?,
+         (SELECT COALESCE(MAX(base_version), 0) + 1 FROM write_ops WHERE entity_id = ?),
+         '${OCR_MARK}', 1, ?
+       WHERE ${inRoom} AND ${inRoom} AND ${byClient} AND ${byClient}
+       RETURNING op_id`,
+    )
+    .bind(
+      `ocr:${crypto.randomUUID()}`,
+      roomId,
+      entityId,
+      entityId,
+      now,
+      roomId,
+      now - MINUTE_MS,
+      OCR_LIMITS.room.minute,
+      roomId,
+      now - DAY_MS,
+      OCR_LIMITS.room.day,
+      entityId,
+      now - MINUTE_MS,
+      OCR_LIMITS.client.minute,
+      // client 키에 날짜가 들어 있으므로 하루치는 그 키의 전부다.
+      entityId,
+      0,
+      OCR_LIMITS.client.day,
+    )
+    .all();
+  return results.length > 0;
 }

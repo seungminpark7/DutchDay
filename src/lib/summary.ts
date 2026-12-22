@@ -18,6 +18,18 @@ export interface SummaryInput {
   readonly appliedUnit: number;
 }
 
+export type SummaryExpense = SummaryInput['expenses'][number];
+
+export const expenseLine = ({
+  label,
+  amountKrw,
+  payerName,
+  participantCount,
+}: SummaryExpense): string =>
+  amountKrw < 0
+    ? `- ${label} 환불 ${formatWon(-amountKrw)} (${payerName} 받음, ${participantCount}명)`
+    : `- ${label} ${formatWon(amountKrw)} (${payerName} 결제, ${participantCount}명)`;
+
 export function buildSummaryText({
   title,
   memberCount,
@@ -38,11 +50,7 @@ export function buildSummaryText({
         )),
     '',
     '■ 지출',
-    ...expenses.map(({ label, amountKrw, payerName, participantCount }) =>
-      amountKrw < 0
-        ? `- ${label} 환불 ${formatWon(-amountKrw)} (${payerName} 받음, ${participantCount}명)`
-        : `- ${label} ${formatWon(amountKrw)} (${payerName} 결제, ${participantCount}명)`,
-    ),
+    ...expenses.map(expenseLine),
     ...(appliedUnit > 1 ? ['', `※ ${appliedUnit}원 단위로 맞췄어요`] : []),
   ].join('\n');
 }

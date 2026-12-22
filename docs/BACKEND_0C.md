@@ -30,6 +30,7 @@
 | --- | --- | --- |
 | `POST` (방 생성) | 새 키 2개를 헤더로 | `room_id, title, mode, members[{member_id, name, default_weight?}]`, 선택: `rounding_unit, rounding_mode, transfer_mode`. 첫 멤버가 방장 |
 | `GET /:roomId` | 초대 | 멤버별 계좌는 끝 4자리만, 카카오페이는 `has_kakaopay`만 |
+| `POST /:roomId/receipt-ocr` | 초대 | 압축한 사진 바이트(`image/webp`, `image/jpeg`, `image/png`, 500KB까지). 지출 초안만 돌려준다. §10.1 |
 | `GET /:roomId/transfer-sheet` | 초대 | 송금 계획 + `accounts`(전체 계좌번호), `kakaopay`(링크). 둘 다 계획의 받는 사람 것만 |
 | `PATCH /:roomId` | 방장 | `title, mode, rounding_unit, rounding_mode, transfer_mode, host_member_id`(방장 위임) 중 일부 |
 | `DELETE /:roomId` | 방장 | 없음. 즉시 전부 삭제 |
@@ -162,3 +163,30 @@
 
 - `amount_krw > 0` CHECK를 바꿀 수 없어 `expenses`와 `expense_shares`를 새로 만들어 옮긴다. 부모를 먼저 지우면 CASCADE로 분담 행이 사라지므로 파일의 순서를 지킨다. 빈 DB와 0001 데이터가 있는 DB를 `migration.test.ts`가 확인한다.
 - 배포는 마이그레이션 → Worker 순서다. 그 사이 옛 Worker가 새 스키마에서 하는 쓰기는 그대로 동작한다.
+
+## 10. Phase 3
+
+D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enabled`(키 설정 여부)가 늘었고 옛 화면은 무시한다.
+
+### 10.1 영수증 OCR
+
+- 순서: 방 확인 → 초대키 이상 → 키 설정(없으면 503 `OCR_DISABLED`) → 확정 여부(409 `ROOM_LOCKED`) → 형식과 앞부분 바이트(415) → 크기(413) → 호출 상한(429 `RATE_LIMITED`) → Gemini.
+- 사진, 인식 결과, Gemini의 응답 원문은 D1·R2·로그에 남기지 않는다. 로그는 `{"event":"ocr_error","code":...}`뿐이다. 키는 `x-goog-api-key` 헤더로만 보낸다.
+- 응답은 `{ draft: { total, currency, merchant, date, items[{name, price}] } }`다. 서버가 필드마다 다시 검사하고 9자리 이상 이어지는 숫자는 가린다. 화면은 지출 폼에 채우기만 하며 저장은 사용자가 누를 때 `POST /expenses`로 한다.
+- 오류: 422 `OCR_NO_RECEIPT`, 429 `OCR_QUOTA`(Google 한도), 502 `OCR_FAILED`.
+
+### 10.2 호출 상한
+
+| 기준 | 1분 | 하루 |
+| --- | --- | --- |
+| 방 | 5 | 30 (최근 24시간) |
+| 접속 주소(IP) | 5 | 40 (UTC 날짜) |
+
+- 스키마를 바꾸지 않고 `write_ops`에 호출 한 번당 한 행을 적는다(`request_hash = 'receipt-ocr'`). `commitWrite`를 거치지 않는 예외이며 `write.ts`의 `reserveOcrCall`만 쓴다. 세기와 적기가 한 문장이라 동시 요청도 상한을 넘지 못한다. 방의 `revision`·만료 시각·`audit_logs`는 바뀌지 않는다.
+- IP는 저장하지 않는다. `entity_id`는 `ocr:` + HMAC-SHA256(키 = `GEMINI_API_KEY`, `날짜|IP`)다. 날짜가 들어 있어 날이 바뀌면 같은 주소인지 알 수 없다.
+- 행은 방과 함께 지워지고 만료 정리의 5,000행 예산과 `admin-stats.sql`의 `write_ops` 수에 포함된다. 방을 지우면 그 방에서 센 IP 횟수도 사라진다. 전체 상한은 Google의 한도다.
+
+### 10.3 전달 메시지와 엑셀
+
+- 서버에는 새 API가 없다. 화면이 방 조회 결과로 만든다. 계좌번호·카카오페이 링크는 사용자가 켠 경우에만 `transfer-sheet`를 받아 메모리에서 글·파일에 넣는다.
+- 엑셀은 `write-excel-file`(버전 고정)을 내려받을 때 동적 import한다. 글자 칸은 `neutralizeFormula`를 거치고 수식 칸은 만들지 않는다.

@@ -8,6 +8,7 @@ import type { RoomRow, WriteOpRow } from './rows';
 import { createExpense, deleteExpense, patchExpense } from './routes/expenses';
 import { lockRoom, unlockRoom } from './routes/lock';
 import { addMember, patchMember, removeMember } from './routes/members';
+import { scanReceipt } from './routes/receipt';
 import {
   createRoom,
   deleteRoom,
@@ -38,7 +39,7 @@ interface WriteRoute {
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
-const READS: Record<string, (state: RoomState) => Response> = {
+const READS: Record<string, (state: RoomState, env: Env) => Response> = {
   '': getRoom,
   '/transfer-sheet': getTransferSheet,
 };
@@ -149,6 +150,11 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
   requireSupportedClient(request);
   const [, roomId = '', section = '', id = ''] = match;
   const suffix = id === '' ? section : `${section}/:id`;
+  // 영수증 인식은 방의 내용을 바꾸지 않으므로 쓰기 경로(write_ops·버전)를 타지 않는다.
+  if (suffix === '/receipt-ocr') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    return scanReceipt(request, env, now, roomId, client);
+  }
   const read = READS[suffix];
   const write = WRITES[`${method} ${suffix}`];
 
@@ -156,7 +162,7 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
     const state = await loadState(env.DB, roomId);
     if (!state || state.room.expires_at <= now) throw roomNotFound();
     await authenticate(request, state.room, 'member');
-    return read(state);
+    return read(state, env);
   }
   if (!write) {
     const allowed = (['POST', 'PATCH', 'DELETE'] as const).filter(

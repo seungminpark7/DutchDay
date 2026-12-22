@@ -5,6 +5,7 @@ import type {
   PatchExpenseBody,
   PatchMemberBody,
   PatchRoomBody,
+  ReceiptDraft,
   ReissueKeysBody,
   RoomView,
   TransferSheetView,
@@ -39,6 +40,8 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 export const CLIENT_VERSION = 2;
 
 const TIMEOUT_MS = 15_000;
+/** 영수증 인식은 사진을 올리고 모델의 답을 기다리므로 더 길게 잡는다. */
+const OCR_TIMEOUT_MS = 45_000;
 
 export interface ApiClientOptions {
   /** 서버가 426 을 돌려주면 부른다. 화면은 새 버전으로 갱신한다. */
@@ -70,9 +73,12 @@ export function createApiClient(
     path: string,
     headers: Record<string, string>,
     body?: unknown,
+    timeoutMs = TIMEOUT_MS,
   ): Promise<T> {
+    // Blob 은 그대로, 나머지는 JSON 으로 보낸다.
+    const binary = body instanceof Blob;
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
     let status = 0;
     let ok: boolean | undefined;
     let data: unknown;
@@ -82,9 +88,9 @@ export function createApiClient(
         headers: {
           ...headers,
           'X-Client-Version': String(CLIENT_VERSION),
-          ...(body !== undefined && { 'Content-Type': 'application/json' }),
+          ...(body !== undefined && { 'Content-Type': binary ? body.type : 'application/json' }),
         },
-        ...(body !== undefined && { body: JSON.stringify(body) }),
+        ...(body !== undefined && { body: binary ? body : JSON.stringify(body) }),
         cache: 'no-store',
         signal: abort.signal,
       });
@@ -151,6 +157,16 @@ export function createApiClient(
         'GET',
         `${roomPath(roomId)}/transfer-sheet`,
         keyHeaders(keys),
+      );
+    },
+    /** 사진은 요청 본문으로만 보내고 어디에도 저장하지 않는다. */
+    scanReceipt(roomId: string, keys: RoomKeys, image: Blob) {
+      return request<{ draft: ReceiptDraft }>(
+        'POST',
+        `${roomPath(roomId)}/receipt-ocr`,
+        keyHeaders(keys),
+        image,
+        OCR_TIMEOUT_MS,
       );
     },
     patchRoom(roomId: string, keys: RoomKeys, options: WriteOptions, body: PatchRoomBody) {

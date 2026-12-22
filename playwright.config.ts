@@ -22,6 +22,8 @@ export default defineConfig({
     timezoneId: 'Asia/Seoul',
     // 요청을 가로채 볼 수 있게 서비스 워커는 끈다. /api/* 는 워커도 캐시하지 않는다.
     serviceWorkers: 'block',
+    // 시스템 로케일이 비어 있으면 Chromium 이 한글 내려받기 이름을 'download' 로 바꾼다.
+    launchOptions: { env: { ...(process.env as Record<string, string>), LANG: 'C.UTF-8' } },
     trace: 'retain-on-failure',
   },
   webServer: {
@@ -29,7 +31,8 @@ export default defineConfig({
       `node -e "require('fs').rmSync('${STATE}',{recursive:true,force:true})"`,
       'npm run build',
       `npx --no-install wrangler d1 migrations apply DB --local --persist-to ${STATE}`,
-      `npx --no-install wrangler dev --ip 127.0.0.1 --port ${PORT} --persist-to ${STATE}`,
+      // 개발자의 .dev.vars 에 OCR 키가 있어도 E2E 는 키 없는 서버로 돌고 외부 API 를 부르지 않는다.
+      `npx --no-install wrangler dev --ip 127.0.0.1 --port ${PORT} --persist-to ${STATE} --var GEMINI_API_KEY:`,
     ].join(' && '),
     url: `http://127.0.0.1:${PORT}`,
     timeout: 120_000,

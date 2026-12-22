@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { ApiError } from '../../../lib/api';
-import type { RoomExpense, RoomView } from '../../../lib/api-types';
+import type { ReceiptDraft, RoomExpense, RoomView } from '../../../lib/api-types';
 import {
   amountOf,
   appliedOptions,
@@ -21,6 +21,7 @@ import { formatForeign, parseForeign } from '../../../lib/currency';
 import { formatWon, localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
+import { fillFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
 import { activeMembers, hostId, poolOf } from '../../../lib/room-view';
 import { TITLE_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
@@ -28,6 +29,7 @@ import { Sheet } from '../../components/Sheet';
 import { Button, Chip, ErrorText, TextInput } from '../../components/ui';
 import { api, storage } from '../../services';
 import { ExpenseOptions } from './ExpenseOptions';
+import { ReceiptScan } from './ReceiptScan';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
 
@@ -114,6 +116,8 @@ export function ExpenseSheet({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  /** 영수증에서 채웠으면 덧붙일 안내. null 이면 채운 적이 없다. */
+  const [scanned, setScanned] = useState<readonly string[] | null>(null);
 
   const close = (): void => {
     // 새 지출의 입력값은 남겨 두고, 수정은 취소로 본다.
@@ -142,6 +146,23 @@ export function ExpenseSheet({
     const next = { ...draft, form: { ...form, ...patch } };
     setDraft(next);
     drafts.put(target, next);
+  };
+
+  /** 인식을 기다리는 동안 적은 값 위에 읽은 항목만 덮는다. 저장은 사용자가 누를 때 한다. */
+  const applyReceipt = (receipt: ReceiptDraft): void => {
+    if (running.current) return;
+    setError(null);
+    setDraft((current) => {
+      const { patch, warnings } = fillFromReceipt(current.form, receipt, {
+        expenses: view.expenses,
+        today,
+      });
+      const next = { ...current, form: { ...current.form, ...patch } };
+      drafts.put(target, next);
+      setScanned(warnings);
+      if (patch.currency || patch.memo || (patch.date && patch.date !== today)) setMore(true);
+      return next;
+    });
   };
 
   const fail = async (caught: unknown): Promise<void> => {
@@ -250,6 +271,24 @@ export function ExpenseSheet({
         <p role="status" className="font-semibold text-accent">
           정산이 확정돼 바꿀 수 없어요.
         </p>
+      )}
+      {isNew && !locked && view.ocr_enabled === true && (
+        <ReceiptScan
+          roomId={roomId}
+          keys={keys}
+          onStart={() => drafts.put(target, draft)}
+          onDraft={applyReceipt}
+        />
+      )}
+      {scanned && (
+        <div role="status" className="rounded-xl border border-send p-3 font-semibold text-send">
+          {RECEIPT_NOTICE}
+          {scanned.map((warning) => (
+            <span key={warning} className="block text-sm">
+              {warning}
+            </span>
+          ))}
+        </div>
       )}
       {form.currency === '' ? (
         <AmountInput

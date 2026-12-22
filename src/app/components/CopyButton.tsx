@@ -8,10 +8,15 @@ export function CopyButton({
   label,
   text,
   variant = 'secondary',
+  ariaLabel,
+  disabled = false,
 }: {
   label: string;
   text: string;
   variant?: 'primary' | 'secondary';
+  /** 같은 이름의 버튼이 여러 개일 때 누구의 것인지 알린다. */
+  ariaLabel?: string;
+  disabled?: boolean;
 }) {
   const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
   const current = result?.text === text ? result : null;
@@ -20,6 +25,8 @@ export function CopyButton({
       <Button
         variant={variant}
         className="flex items-center justify-center gap-2"
+        aria-label={ariaLabel}
+        disabled={disabled}
         onClick={() => void copyText(text).then((ok) => setResult({ text, ok }))}
       >
         {current?.ok ? <Check aria-hidden size={20} /> : <Copy aria-hidden size={20} />}
@@ -32,7 +39,7 @@ export function CopyButton({
       {current?.ok === false && (
         <textarea
           readOnly
-          aria-label={`${label} 직접 복사`}
+          aria-label={`${ariaLabel ?? label} 직접 복사`}
           rows={4}
           value={text}
           className="w-full rounded-xl border border-line p-3 text-base"

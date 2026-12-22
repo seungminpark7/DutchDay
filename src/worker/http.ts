@@ -48,6 +48,31 @@ export function errorCode(error: unknown): string {
   return 'UNKNOWN';
 }
 
+/** 바이너리 본문을 상한까지만 읽는다. Content-Length 는 없거나 틀릴 수 있어 실제 바이트로 센다. */
+export async function readBytes(request: Request, max: number): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body?.getReader();
+  while (reader) {
+    const { done, value } = (await reader.read()) as { done: boolean; value?: Uint8Array };
+    if (done) break;
+    if (!value) continue;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      throw new HttpError(413, 'BODY_TOO_LARGE', '요청 본문이 너무 큽니다.');
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
 /** 본문을 상한까지만 읽는다. Content-Length 는 없거나 틀릴 수 있어 실제 바이트로 센다. */
 export async function readBody(request: Request): Promise<string> {
   if (!request.body) return '';

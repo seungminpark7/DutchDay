@@ -65,7 +65,32 @@ npx wrangler deploy --env production
 - 화면을 고치며 볼 때는 `npx wrangler dev`를 띄운 채 `npm run dev`를 쓴다(`/api`는 8787로 넘긴다).
 - GitHub Actions로 배포하려면 저장소 Secrets에 `CLOUDFLARE_API_TOKEN`(Workers 편집 + D1 편집 권한)과 `CLOUDFLARE_ACCOUNT_ID`를 넣고 `ci-deploy.yml`의 `deploy` job 주석을 푼다.
 
-## 5. 운영 조회
+## 5. 영수증 OCR 키 (선택)
+
+`GEMINI_API_KEY`가 없어도 배포와 모든 기능이 동작한다. 영수증 촬영 버튼만 보이지 않고 `receipt-ocr` API는 503 `OCR_DISABLED`를 돌려준다.
+
+1. Google AI Studio(https://aistudio.google.com)에서 API 키를 만든다. 결제를 연결하지 않으면 무료 티어다.
+2. 환경마다 Worker 시크릿으로 등록한다. 값은 명령이 물어볼 때 붙여넣는다. `wrangler.toml`, 코드, 문서에 넣지 않는다.
+
+```
+npx wrangler secret put GEMINI_API_KEY --env preview
+npx wrangler secret put GEMINI_API_KEY --env production
+```
+
+- 로컬에서 시험할 때는 저장소 루트의 `.dev.vars`(Git 제외)에 `GEMINI_API_KEY=...` 한 줄을 적는다.
+- 끄려면 `npx wrangler secret delete GEMINI_API_KEY --env production`.
+- 모델은 기본 `gemini-2.5-flash`다. 바꾸려면 `GEMINI_MODEL` 변수를 환경의 `[env.*.vars]`에 적는다. Google은 2026-12-01부터 `gemini-2.5-flash` 요청을 `gemini-3.5-flash-lite`로 넘긴다고 공지했다. 배포 전에 [모델 목록](https://ai.google.dev/gemini-api/docs/models)을 확인한다.
+
+**개인정보**: 서버는 사진을 저장하지 않지만 사진은 Google로 전송된다. [Gemini API 추가 약관](https://ai.google.dev/gemini-api/terms)에 따르면 무료 티어의 입력과 결과는 제품 개선에 쓰이고 사람이 검토할 수 있으며, 민감한 정보나 개인정보를 보내지 말라고 안내한다. 영수증에는 카드번호 일부·이름·전화번호가 있을 수 있다. 실사용자에게 열기 전에 개인정보 안내에 적거나 결제를 연결한 유료 티어를 쓴다.
+
+배포 뒤 확인할 것:
+
+- 방 조회 응답의 `ocr_enabled`가 `true`이고 지출 추가 화면에 "영수증 촬영"이 보인다.
+- 실제 영수증을 찍어 금액이 채워지고, 촬영한 사진이 휴대폰 갤러리에 남지 않는지 iOS·Android에서 확인한다.
+- 실패하면 `npx wrangler tail --env production`의 `ocr_error` 코드를 본다. `HTTP_400`·`HTTP_403`은 키 또는 지원 지역 문제(Worker가 Gemini 미지원 지역의 데이터센터에서 실행될 수 있다), `HTTP_404`는 모델 이름, `HTTP_429`는 Google의 한도다.
+- Worker 로그의 CPU 시간 초과(`Error 1102`)가 없는지 본다. 무료 플랜의 상한은 요청당 10ms다.
+
+## 6. 운영 조회
 
 ```
 npx wrangler d1 execute DB --env production --remote --file scripts/admin-stats.sql
