@@ -1,0 +1,334 @@
+import { useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import { ApiError } from '../../../lib/api';
+import type { RoomExpense, RoomView } from '../../../lib/api-types';
+import {
+  buildExpenseBody,
+  createExpenseDrafts,
+  emptySheetForm,
+  formFromExpense,
+  markSent,
+  MEMO_MAX,
+  NEW_EXPENSE,
+  newDraft,
+  participantsOf,
+  remainderOf,
+  resumeDraft,
+  selectableMembers,
+} from '../../../lib/expense-form';
+import type { ExpenseDraft, SheetForm } from '../../../lib/expense-form';
+import { formatWon, localDate } from '../../../lib/format';
+import { createToken } from '../../../lib/ids';
+import { isSubmitEnter } from '../../../lib/ime';
+import { hostId } from '../../../lib/room-view';
+import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
+import { AmountInput } from '../../components/AmountInput';
+import { Sheet } from '../../components/Sheet';
+import { Button, Chip, ErrorText, Segmented, TextInput } from '../../components/ui';
+import { api, storage } from '../../services';
+import type { RoomSession } from './session';
+import { writeMessage } from './useRoom';
+
+/** target 은 NEW_EXPENSE 또는 고치는 지출의 ID. */
+export function ExpenseSheet({
+  session: { roomId, view, keys, me, refresh },
+  target,
+  onClose,
+  onNotice,
+}: {
+  session: RoomSession;
+  target: string;
+  onClose: () => void;
+  onNotice: (message: string) => void;
+}) {
+  const drafts = createExpenseDrafts(storage, roomId);
+  const isNew = target === NEW_EXPENSE;
+  const expense = view.expenses.find((item) => item.expense_id === target);
+  const today = localDate(new Date());
+
+  const fresh = (current: RoomView, item?: RoomExpense): ExpenseDraft =>
+    newDraft(
+      item
+        ? formFromExpense(item, current.members)
+        : emptySheetForm(today, me || hostId(current.members)),
+      item,
+    );
+
+  const [draft, setDraft] = useState(() => {
+    const saved = drafts.get(target);
+    // 수정 중이던 값은 그 지출이 그대로일 때만 되살린다.
+    if (saved && isNew) return resumeDraft(saved, today);
+    if (saved && saved.baseVersion === expense?.version) return saved;
+    return fresh(view, expense);
+  });
+  const [more, setMore] = useState(() => {
+    const { form } = draft;
+    return (
+      form.splitType === 'exact' ||
+      form.memo !== '' ||
+      form.roundLabel !== '' ||
+      form.date !== today
+    );
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+
+  const close = (): void => {
+    // 새 지출의 입력값은 남겨 두고, 수정은 취소로 본다.
+    drafts.close(target, isNew);
+    onClose();
+  };
+
+  if (!isNew && !expense) {
+    return (
+      <Sheet title="지출 수정" onClose={close}>
+        <p role="alert">이 지출은 삭제됐어요.</p>
+        <Button onClick={close}>확인</Button>
+      </Sheet>
+    );
+  }
+
+  const members = selectableMembers(view.members, expense);
+  const { form } = draft;
+  const participants = participantsOf(form, members);
+  const remainder = remainderOf(form, members);
+  const locked = view.room.is_locked;
+
+  const change = (patch: Partial<SheetForm>): void => {
+    setError(null);
+    const next = { ...draft, form: { ...form, ...patch } };
+    setDraft(next);
+    drafts.put(target, next);
+  };
+
+  const fail = async (caught: unknown): Promise<void> => {
+    const code = caught instanceof ApiError ? caught.code : '';
+    if (code === 'VERSION_CONFLICT' || code === 'EXPENSE_NOT_FOUND') {
+      const latest = await refresh();
+      const item = latest?.expenses.find((entry) => entry.expense_id === target);
+      if (latest && item) {
+        const next = fresh(latest, item);
+        setDraft(next);
+        drafts.put(target, next);
+        setError('다른 사람이 먼저 고쳤어요. 최신 내용으로 바꿨으니 확인하고 다시 저장해 주세요.');
+      } else if (latest) {
+        drafts.close(target, false);
+        onNotice('다른 사람이 이 지출을 지웠어요. 최신 내용을 불러왔어요.');
+        onClose();
+      } else {
+        setError(writeMessage(caught));
+      }
+    } else if (code === 'ID_TAKEN' && isNew) {
+      await refresh();
+      drafts.close(target, false);
+      onNotice('이미 저장된 지출이에요. 목록에서 확인해 주세요.');
+      onClose();
+    } else {
+      if (code === 'ROOM_LOCKED') await refresh();
+      setError(writeMessage(caught));
+    }
+  };
+
+  const perform = async (work: () => Promise<unknown>): Promise<void> => {
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      drafts.close(target, false);
+      await refresh();
+      onClose();
+    } catch (caught) {
+      await fail(caught);
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+
+  const submit = (): void => {
+    if (running.current || locked) return;
+    const built = buildExpenseBody(form, members);
+    if (!built.ok) return setError(built.message);
+    // 보내기 전에 op_id 를 저장한다. 응답을 잃거나 새로고침해도 같은 요청으로 다시 보낸다.
+    const sending = markSent(draft, built.value);
+    setDraft(sending);
+    drafts.put(target, sending);
+    void perform(() =>
+      isNew
+        ? api.createExpense(roomId, keys, sending.opId, {
+            expense_id: sending.expenseId,
+            ...built.value,
+          })
+        : api.patchExpense(
+            roomId,
+            target,
+            keys,
+            { opId: sending.opId, version: sending.baseVersion },
+            built.value,
+          ),
+    );
+  };
+
+  const remove = (): void => {
+    if (running.current || locked) return;
+    if (!window.confirm('이 지출을 삭제할까요?')) return;
+    void perform(() =>
+      api.deleteExpense(roomId, target, keys, {
+        opId: createToken(),
+        version: draft.baseVersion,
+      }),
+    );
+  };
+
+  const submitOnEnter = (event: KeyboardEvent): void => {
+    if (isSubmitEnter(event.nativeEvent)) submit();
+  };
+
+  return (
+    <Sheet
+      title={isNew ? '지출 추가' : '지출 수정'}
+      onClose={close}
+      footer={
+        <>
+          <ErrorText>{error}</ErrorText>
+          <Button variant="primary" disabled={busy || locked} onClick={submit}>
+            {busy ? '저장 중…' : isNew ? '추가하기' : '저장하기'}
+          </Button>
+          {!isNew && (
+            <Button variant="danger" disabled={busy || locked} onClick={remove}>
+              이 지출 삭제
+            </Button>
+          )}
+        </>
+      }
+    >
+      {locked && (
+        <p role="status" className="font-semibold text-accent">
+          정산이 확정돼 바꿀 수 없어요.
+        </p>
+      )}
+      <AmountInput
+        large
+        autoFocus={isNew}
+        label="금액"
+        value={form.amount}
+        onChange={(amount) => change({ amount })}
+        onEnter={submit}
+      />
+      <TextInput
+        label="내용"
+        placeholder="저녁, 택시…"
+        maxLength={TITLE_MAX}
+        value={form.title}
+        enterKeyHint="done"
+        onChange={(event) => change({ title: event.target.value })}
+        onKeyDown={submitOnEnter}
+      />
+      <div role="group" aria-label="결제한 사람" className="flex flex-col gap-2">
+        <span className="text-sm font-semibold text-sub">결제한 사람</span>
+        <div className="flex flex-wrap gap-2">
+          {members.map((member) => (
+            <Chip
+              key={member.member_id}
+              selected={member.member_id === form.payerId}
+              onClick={() => change({ payerId: member.member_id })}
+            >
+              {member.name}
+            </Chip>
+          ))}
+        </div>
+      </div>
+      <div role="group" aria-label="함께한 사람" className="flex flex-col gap-2">
+        <span className="text-sm font-semibold text-sub">
+          함께한 사람 {participants.length}명 · 빠진 사람만 눌러 주세요
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {members.map((member) => {
+            const excluded = form.excludedIds.includes(member.member_id);
+            return (
+              <Chip
+                key={member.member_id}
+                selected={!excluded}
+                onClick={() =>
+                  change({
+                    excludedIds: excluded
+                      ? form.excludedIds.filter((id) => id !== member.member_id)
+                      : [...form.excludedIds, member.member_id],
+                  })
+                }
+              >
+                {member.name}
+              </Chip>
+            );
+          })}
+        </div>
+      </div>
+      <Button variant="plain" aria-expanded={more} onClick={() => setMore(!more)}>
+        날짜 · 차수 · 나누기 · 메모 {more ? '접기' : '더 보기'}
+      </Button>
+      {more && (
+        <>
+          <div className="flex gap-2">
+            <TextInput
+              label="날짜"
+              type="date"
+              value={form.date}
+              onChange={(event) => change({ date: event.target.value })}
+            />
+            <TextInput
+              label="차수"
+              placeholder="1차"
+              maxLength={ROUND_LABEL_MAX}
+              value={form.roundLabel}
+              onChange={(event) => change({ roundLabel: event.target.value })}
+              onKeyDown={submitOnEnter}
+            />
+          </div>
+          <Segmented
+            label="나누기"
+            value={form.splitType}
+            options={[
+              { value: 'equal', label: '균등' },
+              { value: 'exact', label: '직접 지정' },
+            ]}
+            onChange={(splitType) => change({ splitType })}
+          />
+          {form.splitType === 'exact' && (
+            <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+              {participants.map((member) => (
+                <AmountInput
+                  key={member.member_id}
+                  label={`${member.name} 몫`}
+                  value={form.exact[member.member_id] ?? ''}
+                  onChange={(value) =>
+                    change({ exact: { ...form.exact, [member.member_id]: value } })
+                  }
+                  onEnter={submit}
+                />
+              ))}
+              <p
+                role="status"
+                className={`font-semibold ${remainder === 0 ? 'text-sub' : 'text-send'}`}
+              >
+                {remainder === 0
+                  ? '금액이 딱 맞아요.'
+                  : remainder > 0
+                    ? `${formatWon(remainder)} 더 나눠야 해요.`
+                    : `${formatWon(-remainder)} 더 많이 나눴어요.`}
+              </p>
+            </div>
+          )}
+          <TextInput
+            label="메모"
+            maxLength={MEMO_MAX}
+            value={form.memo}
+            onChange={(event) => change({ memo: event.target.value })}
+            onKeyDown={submitOnEnter}
+          />
+        </>
+      )}
+    </Sheet>
+  );
+}

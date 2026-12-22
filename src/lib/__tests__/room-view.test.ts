@@ -1,0 +1,149 @@
+import { describe, expect, it } from 'vitest';
+import type { BalanceView, RoomExpense, RoomTransfer, RoomView } from '../api-types';
+import { breakdownOf, dateLabel, groupExpenses, progressTotals, transferGap } from '../room-view';
+import { token } from './memory';
+
+const host = token('host');
+const amy = token('amy');
+const bob = token('bob');
+
+const expense = (patch: Partial<RoomExpense>): RoomExpense => ({
+  expense_id: token('expense'),
+  payer_id: host,
+  amount_krw: 3000,
+  split_type: 'equal',
+  memo: null,
+  expense_date: '2026-12-22',
+  title: null,
+  round_label: null,
+  version: 1,
+  created_at: 1,
+  updated_at: 1,
+  shares: [],
+  ...patch,
+});
+
+const transfer = (from: string, to: string, amount: number, patch = {}): RoomTransfer => ({
+  transfer_id: token('transfer'),
+  from_member_id: from,
+  to_member_id: to,
+  amount_krw: amount,
+  status: 'confirmed',
+  snapshot_id: null,
+  version: 2,
+  created_at: 10,
+  updated_at: 10,
+  ...patch,
+});
+
+function view(
+  net: Record<string, number>,
+  transfers: RoomTransfer[],
+  {
+    mode = 'hub',
+    basis = 'live',
+    expenses = [] as RoomExpense[],
+  }: { mode?: 'hub' | 'min'; basis?: 'live' | 'snapshot'; expenses?: RoomExpense[] } = {},
+): RoomView {
+  return {
+    room: { transfer_mode: mode } as RoomView['room'],
+    members: [host, amy, bob].map((id) => ({
+      member_id: id,
+      is_host: id === host,
+    })) as RoomView['members'],
+    expenses,
+    transfers,
+    settlement: {
+      basis,
+      snapshot_id: basis === 'snapshot' ? token('snapshot') : null,
+      balances: Object.entries(net).map(([member_id, value]) => ({
+        member_id,
+        net_krw: value,
+      })) as BalanceView[],
+    } as RoomView['settlement'],
+  };
+}
+
+describe('송금 뒤 차액', () => {
+  it('보낸 사람에게 남은 순잔액만 센다. 아직 안 보낸 사람은 세지 않는다', () => {
+    const sent = [transfer(amy, host, 1000)];
+    expect(transferGap(view({ [host]: 1000, [amy]: 0, [bob]: -1000 }, sent))).toBe(0);
+    // 지출이 늘었다.
+    expect(transferGap(view({ [host]: 1500, [amy]: -500, [bob]: -1000 }, sent))).toBe(500);
+    // 지출이 지워져 돌려받아야 한다.
+    expect(transferGap(view({ [host]: -700, [amy]: 700 }, sent))).toBe(700);
+  });
+
+  it('확인 대기·취소 송금은 차액으로 보지 않는다', () => {
+    for (const status of ['pending', 'cancelled'] as const) {
+      const sent = [transfer(amy, host, 1000, { status })];
+      expect(transferGap(view({ [host]: 1000, [amy]: -1000 }, sent))).toBe(0);
+    }
+  });
+
+  it('확정 뒤의 송금은 스냅샷 순잔액에서 빼고 본다', () => {
+    const during = [transfer(amy, host, 1000, { snapshot_id: token('snapshot') })];
+    const snapshot = { [host]: 2000, [amy]: -1000, [bob]: -1000 };
+    expect(transferGap(view(snapshot, during, { basis: 'snapshot' }))).toBe(0);
+    // 확정 전에 보낸 뒤 지출이 바뀌어 다시 확정한 경우.
+    const before = [transfer(amy, host, 1000)];
+    const relocked = { [host]: 800, [amy]: -300, [bob]: -500 };
+    expect(transferGap(view(relocked, before, { basis: 'snapshot' }))).toBe(300);
+    // 차액까지 보내면 사라진다.
+    const paid = [...before, transfer(amy, host, 300, { snapshot_id: token('snapshot') })];
+    expect(transferGap(view(relocked, paid, { basis: 'snapshot' }))).toBe(0);
+  });
+
+  it('이체 줄이기에서 나눠 보내는 중인 것은 차액이 아니다', () => {
+    const half = [transfer(amy, host, 500)];
+    const net = { [host]: 500, [amy]: -500 };
+    expect(transferGap(view(net, half, { mode: 'min' }))).toBe(0);
+    const edited = [expense({ updated_at: 20 })];
+    expect(transferGap(view(net, half, { mode: 'min', expenses: edited }))).toBe(500);
+  });
+});
+
+describe('지출 묶음', () => {
+  it('날짜별, 차수별로 묶고 합계를 낸다', () => {
+    const groups = groupExpenses([
+      expense({ expense_date: '2026-12-22', round_label: '1차' }),
+      expense({ expense_date: '2026-12-21' }),
+      expense({ expense_date: '2026-12-22', round_label: '2차', amount_krw: 100 }),
+      expense({ expense_date: '2026-12-22', round_label: '1차' }),
+    ]);
+    expect(groups.map((group) => [group.date, group.total])).toEqual([
+      ['2026-12-21', 3000],
+      ['2026-12-22', 6100],
+    ]);
+    expect(groups[1]?.rounds.map((round) => [round.round, round.expenses.length])).toEqual([
+      ['1차', 2],
+      ['2차', 1],
+    ]);
+    expect(dateLabel('2026-12-22')).toBe('12월 22일 (화)');
+  });
+
+  it('산출 근거에는 냈거나 나눠 낸 지출만 담는다', () => {
+    const items = breakdownOf(
+      [
+        expense({ payer_id: amy }),
+        expense({ shares: [{ member_id: amy, amount_krw: 10 }] }),
+        expense({}),
+      ],
+      amy,
+    );
+    expect(items.map(({ shareKrw, paid }) => [shareKrw, paid])).toEqual([
+      [null, true],
+      [10, false],
+    ]);
+  });
+
+  it('송금 현황 합계', () => {
+    const line = { from_member_id: amy, to_member_id: host, amount_krw: 10 };
+    expect(
+      progressTotals([
+        { ...line, confirmed_krw: 1, pending_krw: 2, remaining_krw: 7 },
+        { ...line, confirmed_krw: 10, pending_krw: 0, remaining_krw: 0 },
+      ]),
+    ).toEqual({ confirmed: 11, pending: 2, remaining: 7 });
+  });
+});

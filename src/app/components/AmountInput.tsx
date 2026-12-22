@@ -8,12 +8,14 @@ export function AmountInput({
   onChange,
   onEnter,
   large = false,
+  autoFocus = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   onEnter?: () => void;
   large?: boolean;
+  autoFocus?: boolean;
 }) {
   return (
     <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-semibold text-sub">
@@ -21,6 +23,7 @@ export function AmountInput({
       <span className="flex items-center gap-2">
         <input
           type="text"
+          autoFocus={autoFocus}
           inputMode="numeric"
           aria-label={label}
           autoComplete="off"

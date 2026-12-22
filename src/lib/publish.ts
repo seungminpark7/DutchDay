@@ -6,6 +6,9 @@ import type { ApiClient } from './api';
 import type { CreateExpenseBody, CreateRoomBody } from './api-types';
 import { createToken } from './ids';
 
+/** 방과 지출을 만드는 데 필요한 API. */
+export type PublishApi = Pick<ApiClient, 'createRoom' | 'createExpense'>;
+
 export interface PublishPlan {
   readonly roomId: string;
   readonly inviteKey: string;
@@ -36,7 +39,7 @@ export const publishSteps = (plan: PublishPlan): number => 1 + plan.expenses.len
  * 실패하면 ApiError 를 던지고, 마지막으로 알린 plan 으로 다시 호출하면 이어서 보낸다.
  */
 export async function runPublishPlan(
-  api: ApiClient,
+  api: PublishApi,
   plan: PublishPlan,
   onProgress: (plan: PublishPlan) => void,
 ): Promise<PublishPlan> {
