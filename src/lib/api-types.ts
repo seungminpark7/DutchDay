@@ -214,6 +214,24 @@ export interface RoomView {
   expenses: RoomExpense[];
   transfers: RoomTransfer[];
   settlement: SettlementView;
+  /** 서버에 영수증 인식 키가 있는지. 없거나 false 면 촬영 버튼을 숨긴다. */
+  ocr_enabled?: boolean;
+}
+
+export interface ReceiptItem {
+  name: string;
+  /** 구분 기호 없는 금액 글자. 통화는 ReceiptDraft.currency 다. */
+  price: string | null;
+}
+
+/** POST /api/rooms/:roomId/receipt-ocr. 지출 폼을 채우는 초안일 뿐이며 저장하지 않는다. */
+export interface ReceiptDraft {
+  total: string | null;
+  /** ISO 4217. 지원하지 않는 통화일 수 있다. */
+  currency: string | null;
+  merchant: string | null;
+  date: string | null;
+  items: ReceiptItem[];
 }
 
 /** GET /api/rooms/:roomId/transfer-sheet. 전체 계좌번호가 있으므로 메모리에만 둔다. */

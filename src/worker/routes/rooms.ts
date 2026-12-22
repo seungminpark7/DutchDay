@@ -180,7 +180,7 @@ function toMemberView(member: MemberRow): Record<string, unknown> {
 }
 
 /** 방 전체 조회. 계좌는 끝 4자리만, 키 해시는 아예 내보내지 않는다. */
-export function getRoom(state: RoomState): Response {
+export function getRoom(state: RoomState, env: Env): Response {
   const { room, members, expenses, shares, transfers } = state;
   const sharesByExpense = Map.groupBy(shares, (share) => share.expense_id);
   return json({
@@ -215,6 +215,8 @@ export function getRoom(state: RoomState): Response {
     })),
     transfers,
     settlement: buildSettlement(state),
+    // 화면은 false 면 영수증 촬영 버튼을 숨긴다. 키 자체는 내보내지 않는다.
+    ocr_enabled: Boolean(env.GEMINI_API_KEY),
   });
 }
 

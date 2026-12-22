@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type {
   PlanLineView,
   RoomTransfer,
@@ -6,8 +7,8 @@ import type {
 } from '../../../lib/api-types';
 import { formatWon, localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
+import { buildGroupMessage, buildPersonalMessage } from '../../../lib/messages';
 import {
-  activeMembers,
   breakdownOf,
   dateLabel,
   expenseLabel,
@@ -17,12 +18,13 @@ import {
   transferGap,
   unpaidOf,
 } from '../../../lib/room-view';
-import { buildSummaryText } from '../../../lib/summary';
 import { CopyButton } from '../../components/CopyButton';
 import { Button, Card, ErrorText, Switch } from '../../components/ui';
 import { api } from '../../services';
+import { ExportCard } from './ExportCard';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
+import { usePayInfo } from './usePayInfo';
 
 const STATUS_LABEL: Record<TransferStatus, string> = {
   pending: '확인 대기',
@@ -265,6 +267,70 @@ function TransferRecords({ session }: { session: RoomSession }) {
   );
 }
 
+/** 단톡방 전체용 글과, 잔액 목록의 한 사람용 글. 계좌를 넣는 설정은 여기서 함께 정한다. */
+function ShareMessages({ session }: { session: RoomSession }) {
+  const { view } = session;
+  const { members, settlement } = view;
+  const [withAccounts, setWithAccounts] = useState(false);
+  const [withItems, setWithItems] = useState(true);
+  const { payInfo, pending, error, retry } = usePayInfo(session, withAccounts);
+  const balances = members.flatMap((member) =>
+    settlement.balances.filter((row) => row.member_id === member.member_id),
+  );
+
+  return (
+    <>
+      <Card title="전달 메시지">
+        <p className="text-sm text-sub">
+          링크를 열지 않는 사람에게도 정산 내용을 붙여넣어 보낼 수 있어요.
+        </p>
+        <Switch
+          label="계좌번호 · 카카오페이 링크 넣기"
+          description="복사하는 글에만 넣고 저장하지 않아요."
+          checked={withAccounts}
+          onChange={setWithAccounts}
+        />
+        <Switch
+          label="지출 항목 넣기"
+          description="단톡방 글에 지출 목록을 함께 적어요."
+          checked={withItems}
+          onChange={setWithItems}
+        />
+        {pending && !error && <p role="status">계좌 정보를 불러오는 중…</p>}
+        <ErrorText>{error}</ErrorText>
+        {error && <Button onClick={retry}>다시 불러오기</Button>}
+        <CopyButton
+          label="단톡방 전체 메시지 복사"
+          variant="primary"
+          disabled={pending}
+          text={buildGroupMessage(view, { includeItems: withItems, payInfo })}
+        />
+      </Card>
+      <Card title="전체 잔액">
+        <ul className="flex flex-col gap-3">
+          {balances.map((row) => {
+            const name = memberName(members, row.member_id);
+            return (
+              <li key={row.member_id} aria-label={`${name} 잔액`} className="flex flex-col gap-1">
+                <p className="flex justify-between gap-3">
+                  <span className="min-w-0">{name}</span>
+                  <Net net={row.net_krw} />
+                </p>
+                <CopyButton
+                  label="개인 메시지 복사"
+                  ariaLabel={`${name} 개인 메시지 복사`}
+                  disabled={pending}
+                  text={buildPersonalMessage(view, row.member_id, { payInfo })}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+    </>
+  );
+}
+
 export function SettlementTab({
   session,
   onSend,
@@ -279,15 +345,11 @@ export function SettlementTab({
 }) {
   const { roomId, view, keys, isHost } = session;
   const { busy, error, run } = useWrite(session);
-  const { room, members, expenses, settlement } = view;
-  const name = (id: string): string => memberName(members, id);
+  const { room, expenses, settlement } = view;
   const gap = transferGap(view);
   const totals = progressTotals(settlement.transfers);
   // 확정 전에는 확인된 송금이 이미 순잔액에 반영돼 있다. 확정한 계획은 끝난 줄도 보여 준다.
   const lines = settlement.transfers.filter((line) => room.is_locked || unpaidOf(line) > 0);
-  const balances = members.flatMap((member) =>
-    settlement.balances.filter((row) => row.member_id === member.member_id),
-  );
 
   return (
     <>
@@ -376,37 +438,8 @@ export function SettlementTab({
           </Card>
           <PoolCard session={session} onRecord={onRecord} />
           <TransferRecords session={session} />
-          <Card title="전체 잔액">
-            <ul className="flex flex-col gap-2">
-              {balances.map((row) => (
-                <li key={row.member_id} className="flex justify-between gap-3">
-                  <span className="min-w-0">{name(row.member_id)}</span>
-                  <Net net={row.net_krw} />
-                </li>
-              ))}
-            </ul>
-            <CopyButton
-              label="카톡 정산 요약 복사"
-              text={buildSummaryText({
-                title: room.title,
-                memberCount: activeMembers(members).length,
-                expenses: expenses.map((expense) => ({
-                  label: expenseLabel(expense),
-                  amountKrw: expense.amount_krw,
-                  payerName: name(expense.payer_id),
-                  participantCount: expense.shares.length,
-                })),
-                transfers: settlement.transfers
-                  .filter((line) => unpaidOf(line) > 0)
-                  .map((line) => ({
-                    fromName: name(line.from_member_id),
-                    toName: name(line.to_member_id),
-                    amountKrw: unpaidOf(line),
-                  })),
-                appliedUnit: settlement.applied_unit,
-              })}
-            />
-          </Card>
+          <ShareMessages session={session} />
+          <ExportCard session={session} />
         </>
       )}
     </>

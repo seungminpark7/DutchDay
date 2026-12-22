@@ -21,6 +21,7 @@
 - 규칙 변경 순서: `docs/RULES.md` 수정 → 골든 테스트 갱신 → 구현 수정.
 - fast-check 5의 `fc.assert`는 비동기입니다. 반드시 `await`를 붙입니다. 빠뜨리면 속성이 깨져도 해당 테스트는 통과로 표시됩니다(ESLint `no-floating-promises`가 차단).
 - DB 쓰기는 `src/worker/write.ts`의 `commitWrite`만 거칩니다(방 생성·삭제 제외). `write_ops` guard 없이 테이블을 바꾸지 않습니다.
+- 위 규칙의 예외는 receipt-ocr 호출 횟수(분당·일일 상한) 기록뿐입니다. 방 내용을 바꾸지 않으므로 `commitWrite` 대신 `write.ts`의 `reserveOcrCall`이 `write_ops`에 한 행을 적습니다.
 - 옛 화면과 섞이면 안 되는 API 변경은 `src/lib/api.ts`의 `CLIENT_VERSION`과 `src/worker/limits.ts`의 `MIN_CLIENT_VERSION`을 함께 올립니다.
 - 정산 엔진에는 `confirmed` 이체만 넘깁니다. 확정(잠금)된 방은 재계산하지 않고 스냅샷을 씁니다.
 
