@@ -3,6 +3,7 @@ import { formatWon } from '../../../lib/format';
 import {
   activeMembers,
   dateLabel,
+  expenseTags,
   groupExpenses,
   memberName,
   totalOf,
@@ -56,10 +57,11 @@ export function ExpensesTab({
                       onClick={() => onEdit(expense.expense_id)}
                     >
                       <span className="min-w-0">
-                        {expense.title ?? '지출'}
+                        {expense.title ?? (expense.amount_krw < 0 ? '환불' : '지출')}
                         <span className="block text-sm text-sub">
-                          {memberName(members, expense.payer_id)} 결제 · {expense.shares.length}명
-                          {expense.split_type === 'exact' && ' · 직접 지정'}
+                          {memberName(members, expense.payer_id)}{' '}
+                          {expense.amount_krw < 0 ? '환불받음' : '결제'} · {expense.shares.length}명
+                          {expenseTags(expense).map((tag) => ` · ${tag}`)}
                           {expense.memo !== null && ` · ${expense.memo}`}
                         </span>
                       </span>

@@ -8,19 +8,30 @@ export interface Member {
   readonly isHost: boolean;
 }
 
+export interface Share {
+  readonly memberId: MemberId;
+  readonly amountKrw: number;
+}
+
+/** 환불(지출액 < 0)이면 shares 와 deductions 의 금액도 0 이하다. */
 export type Split =
-  | { readonly method: 'equal'; readonly memberIds: readonly MemberId[] }
   | {
-      readonly method: 'exact';
-      readonly shares: readonly { readonly memberId: MemberId; readonly amountKrw: number }[];
+      readonly method: 'equal';
+      readonly memberIds: readonly MemberId[];
+      /** 혼자 먹은 것(선차감). 먼저 빼고 나머지를 나눈다. */
+      readonly deductions?: readonly Share[];
     }
+  | { readonly method: 'exact'; readonly shares: readonly Share[] }
   | {
       readonly method: 'weight';
       readonly weights: readonly { readonly memberId: MemberId; readonly weight: number }[];
+      readonly deductions?: readonly Share[];
     };
 
 export interface Expense {
+  /** 환불이면 환불금을 받은 사람. */
   readonly payerId: MemberId;
+  /** 음수는 환불. */
   readonly amountKrw: number;
   readonly split: Split;
 }
@@ -34,11 +45,6 @@ export interface Transfer {
   readonly status: TransferStatus;
   readonly fromId: MemberId;
   readonly toId: MemberId;
-  readonly amountKrw: number;
-}
-
-export interface Share {
-  readonly memberId: MemberId;
   readonly amountKrw: number;
 }
 

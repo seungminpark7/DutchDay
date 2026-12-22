@@ -21,6 +21,7 @@
 - 규칙 변경 순서: `docs/RULES.md` 수정 → 골든 테스트 갱신 → 구현 수정.
 - fast-check 5의 `fc.assert`는 비동기입니다. 반드시 `await`를 붙입니다. 빠뜨리면 속성이 깨져도 해당 테스트는 통과로 표시됩니다(ESLint `no-floating-promises`가 차단).
 - DB 쓰기는 `src/worker/write.ts`의 `commitWrite`만 거칩니다(방 생성·삭제 제외). `write_ops` guard 없이 테이블을 바꾸지 않습니다.
+- 옛 화면과 섞이면 안 되는 API 변경은 `src/lib/api.ts`의 `CLIENT_VERSION`과 `src/worker/limits.ts`의 `MIN_CLIENT_VERSION`을 함께 올립니다.
 - 정산 엔진에는 `confirmed` 이체만 넘깁니다. 확정(잠금)된 방은 재계산하지 않고 스냅샷을 씁니다.
 
 ## 3. 보안
@@ -28,7 +29,10 @@
 - 시크릿과 실계좌번호를 코드·문서·테스트에 넣지 않습니다. 테스트용 계좌번호는 숫자를 모두 0으로 씁니다.
 - `python3 scripts/scan_secrets.py`는 Git이 추적하는 파일만 검사합니다. 새 파일은 스테이징한 뒤 검사합니다.
 - 계좌번호와 서버 응답은 localStorage 에 저장하지 않습니다. 저장은 `src/lib/storage.ts` 를 거칩니다. PWA 는 `prompt` 방식이며 `/api/*` 를 캐시하지 않습니다.
-- 방 키는 헤더로만 받고 DB에는 SHA-256 해시만 저장합니다. 전체 계좌번호는 `transfer-sheet` API만 반환합니다.
+- 방 키는 헤더로만 받고 DB에는 SHA-256 해시만 저장합니다. 전체 계좌번호와 카카오페이 링크는 `transfer-sheet` API만 반환합니다.
+- 카카오페이 링크는 `src/lib/kakaopay.ts`의 검사를 거친 `https://qr.kakaopay.com/` 주소만 저장하고 엽니다.
+- 가져온 표의 글자는 `src/lib/import-rows.ts`의 `neutralizeFormula`를 거칩니다. 파일은 서버로 보내지 않습니다.
+- `audit_logs`에는 정해진 코드와 무작위 ID만 남기고 이름·금액·계좌·메모를 남기지 않습니다.
 - 앱 안에 관리자 화면, `/api/admin/*`, 관리자용 시크릿을 만들지 않습니다. 운영 조회는 `scripts/admin-stats.sql`로만 합니다.
 - 로그와 `system_meta`에는 오류 코드만 남깁니다. 방 ID·입력값·오류 원문을 남기지 않습니다.
 

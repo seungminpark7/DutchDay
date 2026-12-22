@@ -1,0 +1,158 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createHarness, migrate, newId, send } from './harness';
+import type { Harness } from './harness';
+
+// 0001 만 적용한 DB 에 Phase 1 데이터를 SQL 로 넣고 0002 를 올린다. 테스트마다 새 DB 를 쓴다.
+let h: Harness;
+beforeEach(async () => {
+  h = await createHarness(1);
+});
+afterEach(() => h.dispose());
+
+const rows = async (sql: string): Promise<Record<string, unknown>[]> =>
+  (await h.db.prepare(sql).all()).results;
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const [E1, E2, E3, E4] = [newId('e'), newId('e'), newId('e'), newId('e')];
+const OLD_EXPENSE = `expense_id, room_id, payer_id, amount_krw, split_type, memo, expense_date,
+  round_label, title, version, created_at, updated_at`;
+const OLD_SHARE = 'room_id, expense_id, member_id, amount_krw, weight';
+
+/** 방 하나, 멤버 3명, 원화·외화 지출, 이체 2종을 0001 스키마에 넣는다. */
+async function seedPhase1(): Promise<{ roomId: string; inviteKey: string }> {
+  const roomId = newId('room');
+  const inviteKey = newId('invite');
+  const [host, a, b] = [newId('m'), newId('m'), newId('m')];
+  const run = (sql: string, ...params: unknown[]): D1PreparedStatement =>
+    h.db.prepare(sql).bind(...params);
+  const expense = (id: string, amount: number, type: string, fx: unknown[]): D1PreparedStatement =>
+    run(
+      `INSERT INTO expenses (expense_id, room_id, payer_id, amount_krw, split_type, fx_currency,
+         fx_amount_minor, fx_minor_digits, fx_rate, memo, expense_date, round_label, title, version,
+         created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '메모', '2026-12-21', '1차', '저녁', 3, 11, 12)`,
+      ...[id, roomId, host, amount, type, ...fx],
+    );
+  const share = (id: string, member: string, amount: number, weight: number | null = null) =>
+    run(
+      `INSERT INTO expense_shares (${OLD_SHARE}) VALUES (?, ?, ?, ?, ?)`,
+      ...[roomId, id, member, amount, weight],
+    );
+  const noFx = [null, null, null, null];
+  await h.db.batch([
+    run('PRAGMA defer_foreign_keys = ON'),
+    run(
+      `INSERT INTO rooms (room_id, title, mode, host_member_id, invite_key_hash, host_key_hash,
+         share_row_count, created_at, updated_at, expires_at)
+       VALUES (?, '옛 방', 'trip', ?, ?, ?, 7, 1, 1, ?)`,
+      ...[roomId, host, await sha256(inviteKey), await sha256(newId('host'))],
+      Date.now() + 86_400_000,
+    ),
+    ...[host, a, b].map((id, index) =>
+      run(
+        `INSERT INTO members (member_id, room_id, name, is_host, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, 1)`,
+        ...[id, roomId, `멤버${index}`, index === 0 ? 1 : 0, index],
+      ),
+    ),
+    expense(E1, 10_000, 'equal', noFx),
+    ...[
+      [host, 3334],
+      [a, 3333],
+      [b, 3333],
+    ].map(([id, amount]) => share(E1, id as string, amount as number)),
+    expense(E2, 9_123, 'weight', ['JPY', 1000, 0, '9.1234']),
+    share(E2, host, 6_082, 20),
+    share(E2, a, 3_041, 10),
+    expense(E3, 1_385_123, 'exact', ['USD', 100_000, 2, '1385.123456']),
+    share(E3, b, 1_385_123),
+    expense(E4, 1, 'exact', ['VND', 20, 0, '0.050000']),
+    share(E4, b, 1),
+    run(
+      `INSERT INTO transfers (transfer_id, room_id, from_member_id, to_member_id, amount_krw,
+         transfer_type, status, created_at, updated_at)
+       VALUES ('t1', ?1, ?2, ?3, 500, 'settlement', 'confirmed', 1, 1),
+              ('t2', ?1, ?2, ?3, 700, 'settlement', 'pending', 1, 1)`,
+      ...[roomId, a, host],
+    ),
+  ]);
+  return { roomId, inviteKey };
+}
+
+describe('0002_phase2 마이그레이션', () => {
+  it('빈 DB 에 적용된다', async () => {
+    await migrate(h.db, 2);
+    expect(await rows('PRAGMA foreign_key_check')).toEqual([]);
+    const tables = await rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
+    const names = tables.map((row) => row.name);
+    expect(names).toEqual(expect.arrayContaining(['audit_logs', 'expenses', 'expense_shares']));
+    expect(names.filter((name) => String(name).endsWith('_v2'))).toEqual([]);
+  });
+
+  it('기존 데이터 DB 에서 한 행도 잃지 않고 외화 환율을 정확히 옮긴다', async () => {
+    const { roomId, inviteKey } = await seedPhase1();
+    const read = async (): Promise<unknown> => ({
+      rooms: await rows('SELECT * FROM rooms'),
+      members: await rows(
+        'SELECT member_id, room_id, name, sort_order, version FROM members ORDER BY member_id',
+      ),
+      expenses: await rows(`SELECT ${OLD_EXPENSE} FROM expenses ORDER BY expense_id`),
+      shares: await rows(`SELECT ${OLD_SHARE} FROM expense_shares ORDER BY expense_id, member_id`),
+      transfers: await rows('SELECT * FROM transfers ORDER BY transfer_id'),
+    });
+    const before = await read();
+    await migrate(h.db, 2);
+
+    expect(await read()).toEqual(before);
+    expect((await rows('SELECT * FROM expense_shares')).length).toBe(7);
+    expect(await rows('PRAGMA foreign_key_check')).toEqual([]);
+    const fx = await rows(
+      `SELECT currency, original_amount, original_minor_digits, fx_rate_snapshot,
+         billed_krw_amount, paid_from_pool FROM expenses ORDER BY expense_id`,
+    );
+    const rest = { billed_krw_amount: null, paid_from_pool: 0 };
+    expect(fx).toEqual(
+      [
+        [null, null, null, null],
+        ['JPY', 1000, 0, 9_123_400],
+        ['USD', 100_000, 2, 1_385_123_456],
+        ['VND', 20, 0, 50_000],
+      ].map(([currency, original_amount, original_minor_digits, fx_rate_snapshot]) => ({
+        currency,
+        original_amount,
+        original_minor_digits,
+        fx_rate_snapshot,
+        ...rest,
+      })),
+    );
+
+    // 옮긴 방을 API 로 읽고 이어서 쓸 수 있다.
+    const headers = { 'X-Invite-Key': inviteKey };
+    const view = await send(h.env, 'GET', `/api/rooms/${roomId}`, { headers });
+    expect(view.status).toBe(200);
+    expect(view.body.expenses).toHaveLength(4);
+    expect(view.body.members[0]).toMatchObject({ default_weight: 10, has_kakaopay: false });
+    const removed = await send(h.env, 'DELETE', `/api/rooms/${roomId}/expenses/${E1}`, {
+      headers: { ...headers, 'X-Op-Id': newId('op'), 'X-Base-Version': '3' },
+    });
+    expect(removed.status).toBe(200);
+    expect((await rows('SELECT * FROM expense_shares')).length).toBe(4);
+  });
+
+  it('방을 지우면 새 테이블의 하위 데이터도 함께 지워진다', async () => {
+    const { roomId } = await seedPhase1();
+    await migrate(h.db, 2);
+    await h.db
+      .prepare("INSERT INTO audit_logs VALUES (?, 1, 'expense.create', 'x', 'invite', 1)")
+      .bind(roomId)
+      .run();
+    await h.db.prepare('DELETE FROM rooms WHERE room_id = ?').bind(roomId).run();
+    for (const table of ['members', 'expenses', 'expense_shares', 'transfers', 'audit_logs']) {
+      expect(await rows(`SELECT * FROM ${table}`), table).toEqual([]);
+    }
+  });
+});

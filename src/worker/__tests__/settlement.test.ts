@@ -54,7 +54,7 @@ describe('정산 확정 스냅샷', () => {
     const client = await roundedRoom();
     expect((await client.lock()).status).toBe(200);
     const locked = await client.view();
-    expect(locked.settlement).toMatchObject({ basis: 'snapshot', rules_version: 'RULES-1.0.0' });
+    expect(locked.settlement).toMatchObject({ basis: 'snapshot', rules_version: 'RULES-1.1.0' });
     expect(lines(client, locked)).toEqual(PLAN);
 
     for (const member of client.members.slice(2, 5)) {
@@ -102,6 +102,7 @@ describe('정산 확정 스냅샷', () => {
     const { transferId } = await client.addTransfer(a, host, 9300);
     expect((await client.view()).settlement.transfers[0].remaining_krw).toBe(0);
     const cancel = await client.call('PATCH', `/transfers/${transferId}`, {
+      key: 'host',
       version: 1,
       body: { status: 'cancelled' },
     });
@@ -116,7 +117,10 @@ describe('정산 확정 스냅샷', () => {
     const before = await client.addTransfer(a, host, 100);
     await client.lock();
     const blocked = [
-      await client.call('POST', '/members', { body: { member_id: newId('m'), name: '새멤버' } }),
+      await client.call('POST', '/members', {
+        key: 'host',
+        body: { member_id: newId('m'), name: '새멤버' },
+      }),
       await client.call('DELETE', `/members/${a}`, { key: 'host', version: 1 }),
       await client.call('POST', '/expenses', {
         body: {
@@ -133,6 +137,7 @@ describe('정산 확정 스냅샷', () => {
       await client.call('PATCH', '', { key: 'host', version: 2, body: { host_member_id: a } }),
       // 확정 전 이체는 스냅샷의 근거이므로 취소할 수 없다.
       await client.call('PATCH', `/transfers/${before.transferId}`, {
+        key: 'host',
         version: 1,
         body: { status: 'cancelled' },
       }),
@@ -193,7 +198,7 @@ describe('이체 상태와 계산', () => {
     });
 
     const patch = (version: number, status: string): ReturnType<RoomClient['call']> =>
-      client.call('PATCH', `/transfers/${transferId}`, { version, body: { status } });
+      client.call('PATCH', `/transfers/${transferId}`, { key: 'host', version, body: { status } });
     await patch(1, 'confirmed');
     expect(await net()).toBe(0);
     await patch(2, 'cancelled');

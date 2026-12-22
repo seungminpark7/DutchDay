@@ -1,6 +1,6 @@
 import { CalcError } from './errors';
 import type { MemberId, Share, Split } from './types';
-import { assertAmountKrw, compareId, isNonNegativeInteger } from './validate';
+import { assertExpenseAmount, compareId, isNonNegativeInteger } from './validate';
 
 function assertUniqueMembers(ids: readonly MemberId[]): void {
   if (ids.length === 0) throw new CalcError('SPLIT_EMPTY', '분담자가 없습니다.');
@@ -83,17 +83,80 @@ function splitWeight(
     .sort((a, b) => compareId(a.memberId, b.memberId));
 }
 
-/** 지출 1건을 분담액으로 나눈다. 결과는 member_id 오름차순이고 합계는 항상 amountKrw 와 같다. */
-export function splitExpense(amountKrw: number, split: Split): Share[] {
-  assertAmountKrw(amountKrw);
+/** 선차감: 혼자 먹은 금액을 먼저 빼고 나머지를 나눈 뒤, 그 사람 몫에 도로 더한다. */
+function withDeductions(
+  amountKrw: number,
+  memberIds: readonly MemberId[],
+  deductions: readonly Share[],
+  splitRest: (restKrw: number) => Share[],
+): Share[] {
+  const deducted = new Map<MemberId, number>();
+  let sum = 0n;
+  for (const { memberId, amountKrw: deduction } of deductions) {
+    if (!isNonNegativeInteger(deduction)) {
+      throw new CalcError(
+        'SPLIT_DEDUCTION_INVALID',
+        `선차감액은 0 이상의 정수여야 합니다: ${String(deduction)}`,
+      );
+    }
+    if (deducted.has(memberId) || !memberIds.includes(memberId)) {
+      throw new CalcError(
+        'SPLIT_DEDUCTION_MEMBER_INVALID',
+        `선차감 대상자는 중복 없이 분담자여야 합니다: ${String(memberId)}`,
+      );
+    }
+    deducted.set(memberId, deduction);
+    sum += BigInt(deduction);
+  }
+  if (sum > BigInt(amountKrw)) {
+    throw new CalcError('SPLIT_DEDUCTION_EXCEEDED', `선차감 합계 ${sum}원 > 지출액 ${amountKrw}원`);
+  }
+  return splitRest(amountKrw - Number(sum)).map((share) => ({
+    memberId: share.memberId,
+    amountKrw: share.amountKrw + (deducted.get(share.memberId) ?? 0),
+  }));
+}
+
+/** 양수 지출. */
+function splitPositive(amountKrw: number, split: Split): Share[] {
   switch (split.method) {
     case 'equal':
-      return splitEqual(amountKrw, split.memberIds);
+      return withDeductions(amountKrw, split.memberIds, split.deductions ?? [], (rest) =>
+        splitEqual(rest, split.memberIds),
+      );
     case 'exact':
       return splitExact(amountKrw, split.shares);
     case 'weight':
-      return splitWeight(amountKrw, split.weights);
+      return withDeductions(
+        amountKrw,
+        split.weights.map((entry) => entry.memberId),
+        split.deductions ?? [],
+        (rest) => splitWeight(rest, split.weights),
+      );
     default:
       throw new CalcError('SPLIT_METHOD_INVALID', '알 수 없는 분담 방식입니다.');
   }
+}
+
+/** 부호를 뒤집는다. -0 을 만들지 않고, 정수가 아닌 값은 뒤의 검증이 거부하도록 그대로 둔다. */
+const negate = (shares: readonly Share[]): Share[] =>
+  shares.map(({ memberId, amountKrw }) => ({
+    memberId,
+    amountKrw: Number.isSafeInteger(amountKrw) ? 0 - amountKrw : amountKrw,
+  }));
+
+function negateSplit(split: Split): Split {
+  if (split.method === 'exact') return { ...split, shares: negate(split.shares) };
+  return split.deductions ? { ...split, deductions: negate(split.deductions) } : split;
+}
+
+/**
+ * 지출 1건을 분담액으로 나눈다. 결과는 member_id 오름차순이고 합계는 항상 amountKrw 와 같다.
+ * 환불(음수)은 절댓값으로 나눈 뒤 부호를 뒤집으므로, 같은 조건의 지출과 1원까지 상쇄된다.
+ */
+export function splitExpense(amountKrw: number, split: Split): Share[] {
+  assertExpenseAmount(amountKrw);
+  return amountKrw > 0
+    ? splitPositive(amountKrw, split)
+    : negate(splitPositive(-amountKrw, negateSplit(split)));
 }

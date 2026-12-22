@@ -234,7 +234,7 @@ describe('지출·송금·복제', () => {
       host,
       keys,
       { opId: createToken(), version: 1 },
-      { bank_name: '국민', account_no: FAKE_ACCOUNT, account_holder: '예금주' },
+      { bank: { bank_name: '국민', account_no: FAKE_ACCOUNT, account_holder: '예금주' } },
     );
     const masked = await view();
     expect(masked.members[0]?.bank?.account_no_masked).toBe('****0000');
@@ -309,7 +309,7 @@ describe('지출·송금·복제', () => {
       host,
       keys,
       { opId: createToken(), version: 1 },
-      { bank_name: '국민', account_no: FAKE_ACCOUNT, account_holder: '예금주' },
+      { bank: { bank_name: '국민', account_no: FAKE_ACCOUNT, account_holder: '예금주' } },
     );
     await send(amy, 3000);
     const source = await view();

@@ -43,6 +43,7 @@ export async function lockRoom(
   const result = calculateLive(state);
   const snapshotId = crypto.randomUUID();
   return commitWrite(context, {
+    action: 'room.lock',
     entityId: room.room_id,
     baseVersion,
     conditions: [unlocked, revisionIs(baseRevision), roomVersionIs(baseVersion)],
@@ -83,6 +84,7 @@ export async function unlockRoom(context: WriteContext, body: unknown): Promise<
   const { db, now, room, headers } = context;
   const baseVersion = readCounter(headers, BASE_VERSION_HEADER);
   return commitWrite(context, {
+    action: 'room.unlock',
     entityId: room.room_id,
     baseVersion,
     conditions: [

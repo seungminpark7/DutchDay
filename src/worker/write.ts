@@ -1,3 +1,4 @@
+import { isHostCredential } from './auth';
 import type { Credential } from './auth';
 import { sha256Hex } from './crypto';
 import { badRequest, HttpError, json } from './http';
@@ -34,7 +35,25 @@ export interface Condition {
   readonly error: HttpError;
 }
 
+/** audit_logs.action. 값이나 이름을 섞지 않고 정해진 코드만 남긴다. */
+export type AuditAction =
+  | 'room.update'
+  | 'room.delegate'
+  | 'room.lock'
+  | 'room.unlock'
+  | 'room.rekey'
+  | 'member.create'
+  | 'member.update'
+  | 'member.delete'
+  | 'expense.create'
+  | 'expense.update'
+  | 'expense.delete'
+  | 'transfer.create'
+  | 'transfer.confirm'
+  | 'transfer.cancel';
+
 export interface WritePlan {
+  readonly action: AuditAction;
   readonly entityId: string;
   /** 새로 만드는 항목은 0. */
   readonly baseVersion: number;
@@ -170,7 +189,8 @@ export function insertOp(
  *
  * 1. write_ops INSERT 의 guard 가 커밋 시점의 상태(만료·키·잠금·버전)를 검사한다.
  * 2. rooms.revision 을 올린다.
- * 3. 실제 변경을 실행한다.
+ * 3. audit_logs 에 변경 이력 한 줄을 남긴다.
+ * 4. 실제 변경을 실행한다.
  *
  * D1 batch 는 한 트랜잭션이라 어느 하나라도 제약을 어기면 전부 롤백된다.
  */
@@ -206,6 +226,18 @@ export async function commitWrite(context: WriteContext, plan: WritePlan): Promi
            WHERE room_id = ? RETURNING version, revision`,
         )
         .bind(now, expiresAt ?? now + ACTIVE_TTL_MS, ...params, room.room_id),
+      db
+        .prepare(
+          `INSERT INTO audit_logs (room_id, revision, action, entity_id, actor, created_at)
+           SELECT room_id, revision, ?, ?, ?, ? FROM rooms WHERE room_id = ?`,
+        )
+        .bind(
+          plan.action,
+          plan.entityId,
+          isHostCredential(credential) ? 'host' : 'invite',
+          now,
+          room.room_id,
+        ),
       ...plan.statements,
     ]);
   } catch (error) {

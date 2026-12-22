@@ -1,10 +1,36 @@
-/** 새 방으로 복제. 계좌와 송금 기록은 옮기지 않는다. */
-import type { CreateExpenseBody, RoomView } from './api-types';
+/**
+ * 새 방으로 복제. 계좌·카카오페이 링크·송금 기록(회비 포함)은 옮기지 않는다.
+ * 회비로 낸 지출은 걷은 회비가 새 방에 없으므로 총무가 낸 보통 지출이 된다.
+ */
+import type { CreateExpenseBody, RoomExpense, RoomView, SplitBody } from './api-types';
 import { createToken } from './ids';
 import { buildPublishPlan } from './publish';
 import type { PublishPlan } from './publish';
 import { activeMembers } from './room-view';
 import { NAME_MAX } from './text';
+
+function splitBody(expense: RoomExpense, rename: (id: string) => string): SplitBody {
+  const shares = expense.shares.map((share) => ({ ...share, member_id: rename(share.member_id) }));
+  const deductions = shares
+    .filter((share) => share.deducted_amount !== 0)
+    .map((share) => ({ member_id: share.member_id, amount_krw: share.deducted_amount }));
+  const extra = deductions.length > 0 ? { deductions } : {};
+  switch (expense.split_type) {
+    case 'equal':
+      return { type: 'equal', member_ids: shares.map((share) => share.member_id), ...extra };
+    case 'weight':
+      return {
+        type: 'weight',
+        weights: shares.map(({ member_id, weight }) => ({ member_id, weight: weight ?? 0 })),
+        ...extra,
+      };
+    case 'exact':
+      return {
+        type: 'exact',
+        shares: shares.map(({ member_id, amount_krw }) => ({ member_id, amount_krw })),
+      };
+  }
+}
 
 export function buildClonePlan(
   view: RoomView,
@@ -46,16 +72,17 @@ export function buildClonePlan(
     payer_id: rename(expense.payer_id),
     amount_krw: expense.amount_krw,
     expense_date: expense.expense_date,
-    split:
-      expense.split_type === 'equal'
-        ? { type: 'equal', member_ids: expense.shares.map((s) => rename(s.member_id)) }
-        : {
-            type: 'exact',
-            shares: expense.shares.map((s) => ({
-              member_id: rename(s.member_id),
-              amount_krw: s.amount_krw,
-            })),
-          },
+    split: splitBody(expense, rename),
+    ...(expense.currency !== null &&
+      expense.original_amount !== null &&
+      expense.fx_rate_snapshot !== null && {
+        fx: {
+          currency: expense.currency,
+          original_amount: expense.original_amount,
+          fx_rate_snapshot: expense.fx_rate_snapshot,
+          billed_krw_amount: expense.billed_krw_amount,
+        },
+      }),
     ...(expense.title !== null && { title: expense.title }),
     ...(expense.round_label !== null && { round_label: expense.round_label }),
     ...(expense.memo !== null && { memo: expense.memo }),
@@ -66,7 +93,11 @@ export function buildClonePlan(
     {
       title,
       mode: room.mode,
-      members: source.map((m) => ({ member_id: rename(m.member_id), name: uniqueName(m.name) })),
+      members: source.map((m) => ({
+        member_id: rename(m.member_id),
+        name: uniqueName(m.name),
+        default_weight: m.default_weight,
+      })),
       rounding_unit: room.rounding_unit,
       rounding_mode: room.rounding_mode,
       transfer_mode: room.transfer_mode,

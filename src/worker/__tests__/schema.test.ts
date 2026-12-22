@@ -108,12 +108,17 @@ describe('방장은 방마다 정확히 1명', () => {
 });
 
 describe('금액과 이체 CHECK', () => {
-  it.each([0, -1])('amount_krw %i 를 거부한다', async (amount) => {
+  it('이체는 양수만, 지출은 0 이 아닌 1조 원 이하만 허용한다(음수는 환불)', async () => {
     const client = await RoomClient.create(h.env);
-    await expect(insertTransfer(client, { amount }).run()).rejects.toThrow(/CHECK/);
-    await expect(
-      insertExpense(client.roomId, client.members[0] as string, amount).run(),
-    ).rejects.toThrow(/CHECK/);
+    for (const amount of [0, -1]) {
+      await expect(insertTransfer(client, { amount }).run()).rejects.toThrow(/CHECK/);
+    }
+    const expense = (amount: number): Promise<unknown> =>
+      insertExpense(client.roomId, client.members[0] as string, amount).run();
+    for (const amount of [0, 1e12 + 1, -1e12 - 1]) {
+      await expect(expense(amount)).rejects.toThrow(/CHECK/);
+    }
+    await expense(-1);
   });
 
   it('소수 금액을 거부한다', async () => {
@@ -199,6 +204,7 @@ describe('방 경계와 삭제', () => {
       'transfers',
       'settlement_snapshots',
       'write_ops',
+      'audit_logs',
     ]) {
       expect(await countRows(table, client.roomId), table).toBe(0);
     }

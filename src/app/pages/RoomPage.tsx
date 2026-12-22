@@ -10,8 +10,10 @@ import { Button, Card } from '../components/ui';
 import { appUrl, rooms, storage } from '../services';
 import { ExpenseSheet } from './room/ExpenseSheet';
 import { ExpensesTab } from './room/ExpensesTab';
+import { ImportSheet } from './room/ImportSheet';
 import { KakaoBanner } from './room/KakaoBanner';
 import { NamePicker } from './room/NamePicker';
+import { RecordSheet } from './room/RecordSheet';
 import type { RoomSession } from './room/session';
 import { SettingsSheet } from './room/SettingsSheet';
 import { SettlementTab } from './room/SettlementTab';
@@ -25,6 +27,8 @@ type Overlay =
   | { type: 'transfer'; from: string; to: string }
   | { type: 'settings' }
   | { type: 'name' }
+  | { type: 'record' }
+  | { type: 'import' }
   | null;
 
 const TABS = [
@@ -194,6 +198,7 @@ function Room({ roomId }: { roomId: string }) {
                   session={session}
                   onSend={(from, to) => setOverlay({ type: 'transfer', from, to })}
                   onPickName={() => setOverlay({ type: 'name' })}
+                  onRecord={() => setOverlay({ type: 'record' })}
                 />
               )}
             </div>
@@ -257,8 +262,15 @@ function Room({ roomId }: { roomId: string }) {
           session={session}
           onClose={close}
           onPickName={() => setOverlay({ type: 'name' })}
+          onImport={() => setOverlay({ type: 'import' })}
           onNotice={setNotice}
         />
+      )}
+      {session && open?.type === 'record' && (
+        <RecordSheet session={session} onClose={close} onNotice={setNotice} />
+      )}
+      {session && open?.type === 'import' && (
+        <ImportSheet session={session} onClose={close} onNotice={setNotice} />
       )}
     </>
   );

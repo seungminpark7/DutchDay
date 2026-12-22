@@ -3,31 +3,71 @@ import type { KeyboardEvent } from 'react';
 import { ApiError } from '../../../lib/api';
 import type { RoomExpense, RoomView } from '../../../lib/api-types';
 import {
+  amountOf,
+  appliedOptions,
   buildExpenseBody,
   createExpenseDrafts,
   emptySheetForm,
   formFromExpense,
   markSent,
-  MEMO_MAX,
   NEW_EXPENSE,
   newDraft,
   participantsOf,
-  remainderOf,
   resumeDraft,
   selectableMembers,
 } from '../../../lib/expense-form';
 import type { ExpenseDraft, SheetForm } from '../../../lib/expense-form';
+import { formatForeign, parseForeign } from '../../../lib/currency';
 import { formatWon, localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
-import { hostId } from '../../../lib/room-view';
-import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
+import { activeMembers, hostId, poolOf } from '../../../lib/room-view';
+import { TITLE_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
 import { Sheet } from '../../components/Sheet';
-import { Button, Chip, ErrorText, Segmented, TextInput } from '../../components/ui';
+import { Button, Chip, ErrorText, TextInput } from '../../components/ui';
 import { api, storage } from '../../services';
+import { ExpenseOptions } from './ExpenseOptions';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
+
+/** 외화 지출의 금액 칸. 바로 아래에 원화로 얼마인지 보여 준다. */
+function ForeignAmount({
+  form,
+  change,
+  onKeyDown,
+}: {
+  form: SheetForm;
+  change: (patch: Partial<SheetForm>) => void;
+  onKeyDown: (event: KeyboardEvent) => void;
+}) {
+  const { currency } = form;
+  const krw = amountOf(form);
+  if (currency === '') return null;
+  return (
+    <>
+      <TextInput
+        label={`현지 금액 (${currency})`}
+        inputMode="decimal"
+        placeholder="0"
+        maxLength={20}
+        className="min-h-14 text-right text-2xl! font-bold!"
+        value={form.foreign}
+        onChange={(event) => change({ foreign: event.target.value.replace(/[^\d.,]/g, '') })}
+        onBlur={() => {
+          const minor = parseForeign(form.foreign, currency);
+          if (minor !== null) change({ foreign: formatForeign(minor, currency) });
+        }}
+        onKeyDown={onKeyDown}
+      />
+      <p role="status" className="text-right font-semibold">
+        {krw === null
+          ? '환율을 적으면 원화로 바꿔 드려요.'
+          : `${form.billed === '' ? '환산 금액' : '카드 청구액'} ${formatWon(krw)}`}
+      </p>
+    </>
+  );
+}
 
 /** target 은 NEW_EXPENSE 또는 고치는 지출의 ID. */
 export function ExpenseSheet({
@@ -50,7 +90,7 @@ export function ExpenseSheet({
     newDraft(
       item
         ? formFromExpense(item, current.members)
-        : emptySheetForm(today, me || hostId(current.members)),
+        : emptySheetForm(today, me || hostId(current.members), activeMembers(current.members)),
       item,
     );
 
@@ -65,6 +105,7 @@ export function ExpenseSheet({
     const { form } = draft;
     return (
       form.splitType === 'exact' ||
+      form.currency !== '' ||
       form.memo !== '' ||
       form.roundLabel !== '' ||
       form.date !== today
@@ -92,8 +133,9 @@ export function ExpenseSheet({
   const members = selectableMembers(view.members, expense);
   const { form } = draft;
   const participants = participantsOf(form, members);
-  const remainder = remainderOf(form, members);
+  const applied = more ? [] : appliedOptions(form, members);
   const locked = view.room.is_locked;
+  const payerLabel = form.refund ? '환불받은 사람' : '결제한 사람';
 
   const change = (patch: Partial<SheetForm>): void => {
     setError(null);
@@ -209,14 +251,18 @@ export function ExpenseSheet({
           정산이 확정돼 바꿀 수 없어요.
         </p>
       )}
-      <AmountInput
-        large
-        autoFocus={isNew}
-        label="금액"
-        value={form.amount}
-        onChange={(amount) => change({ amount })}
-        onEnter={submit}
-      />
+      {form.currency === '' ? (
+        <AmountInput
+          large
+          autoFocus={isNew}
+          label="금액"
+          value={form.amount}
+          onChange={(amount) => change({ amount })}
+          onEnter={submit}
+        />
+      ) : (
+        <ForeignAmount form={form} change={change} onKeyDown={submitOnEnter} />
+      )}
       <TextInput
         label="내용"
         placeholder="저녁, 택시…"
@@ -226,14 +272,20 @@ export function ExpenseSheet({
         onChange={(event) => change({ title: event.target.value })}
         onKeyDown={submitOnEnter}
       />
-      <div role="group" aria-label="결제한 사람" className="flex flex-col gap-2">
-        <span className="text-sm font-semibold text-sub">결제한 사람</span>
+      <div role="group" aria-label={payerLabel} className="flex flex-col gap-2">
+        <span className="text-sm font-semibold text-sub">{payerLabel}</span>
         <div className="flex flex-wrap gap-2">
           {members.map((member) => (
             <Chip
               key={member.member_id}
               selected={member.member_id === form.payerId}
-              onClick={() => change({ payerId: member.member_id })}
+              onClick={() =>
+                // 회비는 총무가 맡고 있으므로 다른 사람을 고르면 회비에서 낸 것이 아니다.
+                change({
+                  payerId: member.member_id,
+                  ...(member.member_id !== form.payerId && { fromPool: false }),
+                })
+              }
             >
               {member.name}
             </Chip>
@@ -266,68 +318,23 @@ export function ExpenseSheet({
         </div>
       </div>
       <Button variant="plain" aria-expanded={more} onClick={() => setMore(!more)}>
-        날짜 · 차수 · 나누기 · 메모 {more ? '접기' : '더 보기'}
+        외화 · 인분 · 환불 · 날짜 {more ? '접기' : '더 보기'}
       </Button>
+      {applied.length > 0 && (
+        <p role="status" className="text-center text-sm font-semibold text-accent">
+          적용 중: {applied.join(' · ')}
+        </p>
+      )}
       {more && (
-        <>
-          <div className="flex gap-2">
-            <TextInput
-              label="날짜"
-              type="date"
-              value={form.date}
-              onChange={(event) => change({ date: event.target.value })}
-            />
-            <TextInput
-              label="차수"
-              placeholder="1차"
-              maxLength={ROUND_LABEL_MAX}
-              value={form.roundLabel}
-              onChange={(event) => change({ roundLabel: event.target.value })}
-              onKeyDown={submitOnEnter}
-            />
-          </div>
-          <Segmented
-            label="나누기"
-            value={form.splitType}
-            options={[
-              { value: 'equal', label: '균등' },
-              { value: 'exact', label: '직접 지정' },
-            ]}
-            onChange={(splitType) => change({ splitType })}
-          />
-          {form.splitType === 'exact' && (
-            <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
-              {participants.map((member) => (
-                <AmountInput
-                  key={member.member_id}
-                  label={`${member.name} 몫`}
-                  value={form.exact[member.member_id] ?? ''}
-                  onChange={(value) =>
-                    change({ exact: { ...form.exact, [member.member_id]: value } })
-                  }
-                  onEnter={submit}
-                />
-              ))}
-              <p
-                role="status"
-                className={`font-semibold ${remainder === 0 ? 'text-sub' : 'text-send'}`}
-              >
-                {remainder === 0
-                  ? '금액이 딱 맞아요.'
-                  : remainder > 0
-                    ? `${formatWon(remainder)} 더 나눠야 해요.`
-                    : `${formatWon(-remainder)} 더 많이 나눴어요.`}
-              </p>
-            </div>
-          )}
-          <TextInput
-            label="메모"
-            maxLength={MEMO_MAX}
-            value={form.memo}
-            onChange={(event) => change({ memo: event.target.value })}
-            onKeyDown={submitOnEnter}
-          />
-        </>
+        <ExpenseOptions
+          form={form}
+          members={members}
+          expenses={view.expenses}
+          hostMemberId={hostId(view.members)}
+          showPool={form.fromPool || poolOf(view).deposited > 0}
+          change={change}
+          onEnter={submit}
+        />
       )}
     </Sheet>
   );

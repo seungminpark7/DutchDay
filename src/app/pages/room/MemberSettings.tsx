@@ -3,14 +3,16 @@
  * 계좌번호 입력값은 컴포넌트 상태에만 두고 저장하지 않는다.
  */
 import { useState } from 'react';
-import type { RoomMember } from '../../../lib/api-types';
+import type { PatchMemberBody, RoomMember } from '../../../lib/api-types';
 import { accountProblem, BANKS, HOLDER_MAX } from '../../../lib/banks';
 import { formatWon } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { nameProblem } from '../../../lib/quick';
-import { activeMembers } from '../../../lib/room-view';
+import { isKakaoPayLink } from '../../../lib/kakaopay';
+import { ONE_PORTION, portionLabel, PORTIONS } from '../../../lib/expense-form';
+import { activeMembers, poolOf } from '../../../lib/room-view';
 import { NameAdder } from '../../components/NameAdder';
-import { Button, ErrorText, INPUT_CLASS, TextInput } from '../../components/ui';
+import { Button, ErrorText, SelectInput, TextInput } from '../../components/ui';
 import { api } from '../../services';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
@@ -49,26 +51,21 @@ function AccountForm({
   const save = (): void => {
     const problem = accountProblem({ bank, accountNo, holder });
     if (problem) return setError(problem);
-    patch({ bank_name: bank, account_no: accountNo.trim(), account_holder: holder.trim() });
+    patch({
+      bank: { bank_name: bank, account_no: accountNo.trim(), account_holder: holder.trim() },
+    });
   };
 
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
-      <label className="flex flex-col gap-1 text-sm font-semibold text-sub">
-        은행
-        <select
-          value={bank}
-          className={`${INPUT_CLASS} font-normal text-ink`}
-          onChange={(event) => setBank(event.target.value)}
-        >
-          <option value="">골라 주세요</option>
-          {BANKS.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SelectInput label="은행" value={bank} onChange={(event) => setBank(event.target.value)}>
+        <option value="">골라 주세요</option>
+        {BANKS.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </SelectInput>
       <TextInput
         label="계좌번호"
         inputMode="numeric"
@@ -91,10 +88,109 @@ function AccountForm({
           variant="danger"
           disabled={busy}
           onClick={() => {
-            if (window.confirm(`${member.name} 님의 계좌를 지울까요?`)) patch(null);
+            if (window.confirm(`${member.name} 님의 계좌를 지울까요?`)) patch({ bank: null });
           }}
         >
           계좌 삭제
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** 카카오페이 송금 링크와 기본 인분. 링크 원문은 송금 화면에서만 받으므로 여기서는 새로 적기만 한다. */
+function ExtraForm({
+  session: { roomId, keys },
+  member,
+  write: { busy, error, setError, run },
+  onDone,
+}: {
+  session: RoomSession;
+  member: RoomMember;
+  write: ReturnType<typeof useWrite>;
+  onDone: () => void;
+}) {
+  const [link, setLink] = useState('');
+  const [weight, setWeight] = useState(member.default_weight);
+
+  const patch = (body: PatchMemberBody): void => {
+    void run(() =>
+      api.patchMember(
+        roomId,
+        member.member_id,
+        keys,
+        { opId: createToken(), version: member.version },
+        body,
+      ),
+    ).then((ok) => {
+      if (ok) onDone();
+    });
+  };
+
+  const save = (): void => {
+    const text = link.trim();
+    if (text !== '' && !isKakaoPayLink(text)) {
+      return setError('https://qr.kakaopay.com/ 으로 시작하는 링크만 넣을 수 있어요.');
+    }
+    patch({
+      ...(text !== '' && { kakaopay_link: text }),
+      ...(weight !== member.default_weight && { default_weight: weight }),
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+      <TextInput
+        label="카카오페이 송금 링크"
+        type="url"
+        inputMode="url"
+        placeholder={
+          member.has_kakaopay ? '바꾸려면 새 링크 붙여넣기' : 'https://qr.kakaopay.com/…'
+        }
+        value={link}
+        onChange={(event) => {
+          setError(null);
+          setLink(event.target.value);
+        }}
+      />
+      <p className="text-sm text-sub">
+        카카오페이의 내 송금 코드에서 링크를 복사해 붙여넣어 주세요.
+      </p>
+      <SelectInput
+        label="새 지출의 기본 인분"
+        value={weight}
+        onChange={(event) => setWeight(Number(event.target.value))}
+      >
+        {(PORTIONS.some((item) => item.value === member.default_weight)
+          ? PORTIONS
+          : [
+              ...PORTIONS,
+              { value: member.default_weight, label: portionLabel(member.default_weight) },
+            ]
+        ).map(({ value, label }) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </SelectInput>
+      <ErrorText>{error}</ErrorText>
+      <Button
+        disabled={busy || (link.trim() === '' && weight === member.default_weight)}
+        onClick={save}
+      >
+        저장
+      </Button>
+      {member.has_kakaopay && (
+        <Button
+          variant="danger"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm(`${member.name} 님의 카카오페이 링크를 지울까요?`)) {
+              patch({ kakaopay_link: null });
+            }
+          }}
+        >
+          카카오페이 링크 삭제
         </Button>
       )}
     </div>
@@ -106,7 +202,8 @@ export function MemberSettings({ session }: { session: RoomSession }) {
   const { room, members, transfers, settlement } = view;
   const { busy, error, run } = useWrite(session);
   const account = useWrite(session);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; form: 'account' | 'extra' } | null>(null);
+  const poolLeft = poolOf(view).left;
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const active = activeMembers(members);
@@ -158,25 +255,45 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                   {member.bank
                     ? `${member.bank.bank_name} ${member.bank.account_no_masked} · ${member.bank.account_holder}`
                     : '계좌 없음'}
+                  {member.has_kakaopay && ' · 카카오페이'}
+                  {member.default_weight !== ONE_PORTION &&
+                    ` · 기본 ${portionLabel(member.default_weight)}`}
                 </span>
               </p>
               {isHost && (
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    aria-expanded={editing === member.member_id}
-                    onClick={() => {
-                      account.setError(null);
-                      setEditing(editing === member.member_id ? null : member.member_id);
-                    }}
-                  >
-                    {member.bank ? '계좌 수정' : '계좌 등록'}
-                  </Button>
+                  {(
+                    [
+                      ['account', member.bank ? '계좌 수정' : '계좌 등록'],
+                      ['extra', '카카오페이 · 인분'],
+                    ] as const
+                  ).map(([form, label]) => {
+                    const expanded = editing?.id === member.member_id && editing.form === form;
+                    return (
+                      <Button
+                        key={form}
+                        aria-expanded={expanded}
+                        onClick={() => {
+                          account.setError(null);
+                          setEditing(expanded ? null : { id: member.member_id, form });
+                        }}
+                      >
+                        {label}
+                      </Button>
+                    );
+                  })}
                   {!member.is_host && (
                     <>
                       <Button
                         disabled={busy || locked}
                         onClick={() => {
-                          if (!window.confirm(`${member.name} 님에게 총무를 넘길까요?`)) return;
+                          const warning =
+                            poolLeft > 0
+                              ? ` 남은 회비 ${formatWon(poolLeft)}도 직접 전해 주고, '미리 보낸 돈'으로 적어 주세요.`
+                              : '';
+                          if (!window.confirm(`${member.name} 님에게 총무를 넘길까요?${warning}`)) {
+                            return;
+                          }
                           void run(() =>
                             api.patchRoom(
                               roomId,
@@ -215,7 +332,16 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                     : '확인 대기 송금이 있어 삭제할 수 없어요.'}
                 </p>
               )}
-              {isHost && editing === member.member_id && (
+              {isHost && editing?.id === member.member_id && editing.form === 'extra' && (
+                <ExtraForm
+                  key={member.version}
+                  session={session}
+                  member={member}
+                  write={account}
+                  onDone={() => setEditing(null)}
+                />
+              )}
+              {isHost && editing?.id === member.member_id && editing.form === 'account' && (
                 <AccountForm
                   key={member.version}
                   session={session}

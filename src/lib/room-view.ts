@@ -1,8 +1,24 @@
 /** 방 조회 응답을 화면에 보일 모양으로 바꾸는 순수 함수. */
 import type { PlanLineView, RoomExpense, RoomMember, RoomView } from './api-types';
+import { foreignLabel } from './currency';
 
 export const expenseLabel = (expense: Pick<RoomExpense, 'round_label' | 'title'>): string =>
   [expense.round_label, expense.title].filter(Boolean).join(' ') || '지출';
+
+/** 목록에서 보통 지출과 다른 점. 외화는 현지 금액을 보여 준다. */
+export function expenseTags(expense: RoomExpense): string[] {
+  const foreign = foreignLabel(expense);
+  return [
+    expense.paid_from_pool && '회비에서',
+    foreign !== null && foreign,
+    foreign !== null && expense.billed_krw_amount !== null && '청구액 반영',
+    expense.split_type === 'exact' && '직접 지정',
+    expense.split_type === 'weight' &&
+      new Set(expense.shares.map((share) => share.weight)).size > 1 &&
+      '인분',
+    expense.shares.some((share) => share.deducted_amount !== 0) && '혼자 먹은 것',
+  ].filter((tag) => tag !== false);
+}
 
 export const memberName = (members: readonly RoomMember[], id: string): string =>
   members.find((member) => member.member_id === id)?.name ?? '?';
@@ -25,6 +41,15 @@ export function dateLabel(date: string): string {
 
 export const totalOf = (expenses: readonly RoomExpense[]): number =>
   expenses.reduce((sum, expense) => sum + expense.amount_krw, 0);
+
+/** 모아둔 회비. 확인된 회비에서 회비로 낸 지출을 뺀다. 표시용이며 정산 계산에는 쓰지 않는다. */
+export function poolOf({ transfers, expenses }: Pick<RoomView, 'transfers' | 'expenses'>) {
+  const deposited = transfers
+    .filter((item) => item.transfer_type === 'pool_deposit' && item.status === 'confirmed')
+    .reduce((sum, item) => sum + item.amount_krw, 0);
+  const spent = totalOf(expenses.filter((expense) => expense.paid_from_pool));
+  return { deposited, spent, left: deposited - spent };
+}
 
 export interface RoundGroup {
   readonly round: string | null;
@@ -69,11 +94,13 @@ export function progressTotals(lines: readonly PlanLineView[]) {
  * 송금한 뒤 내용이 바뀌어 더 주고받아야 하는 금액. 없으면 0.
  *
  * 이미 송금이 확인된 사람(총무 제외)에게 남아 있는 순잔액을 센다. 아직 보내지 않은 사람의 금액은
- * 원래 남은 금액이므로 세지 않는다.
+ * 원래 남은 금액이므로 세지 않는다. 회비와 미리 보낸 돈은 정산 전에 오간 돈이라 보지 않는다.
  */
 export function transferGap({ room, members, expenses, transfers, settlement }: RoomView): number {
   const host = hostId(members);
-  const confirmed = transfers.filter((transfer) => transfer.status === 'confirmed');
+  const confirmed = transfers.filter(
+    ({ status, transfer_type }) => status === 'confirmed' && transfer_type === 'settlement',
+  );
   const net = new Map(settlement.balances.map((row) => [row.member_id, row.net_krw]));
   const settled = new Map<string, { at: number; sent: boolean; received: boolean }>();
   for (const transfer of confirmed) {

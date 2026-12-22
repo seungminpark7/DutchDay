@@ -14,6 +14,12 @@ export interface Credential {
   readonly hash: string;
 }
 
+export function hostKeyRequired(): HttpError {
+  return new HttpError(403, 'HOST_KEY_REQUIRED', '방장키가 필요합니다.');
+}
+
+export const isHostCredential = ({ column }: Credential): boolean => column === 'host_key_hash';
+
 async function matches(
   key: string | null,
   expectedHash: string,
@@ -31,7 +37,7 @@ export async function authenticate(
 ): Promise<Credential> {
   const hostHash = await matches(request.headers.get(HOST_KEY_HEADER), room.host_key_hash);
   if (hostHash) return { column: 'host_key_hash', hash: hostHash };
-  if (need === 'host') throw new HttpError(403, 'HOST_KEY_REQUIRED', '방장키가 필요합니다.');
+  if (need === 'host') throw hostKeyRequired();
   const inviteHash = await matches(request.headers.get(INVITE_KEY_HEADER), room.invite_key_hash);
   if (inviteHash) return { column: 'invite_key_hash', hash: inviteHash };
   throw new HttpError(401, 'INVITE_KEY_INVALID', '초대키가 없거나 올바르지 않습니다.');

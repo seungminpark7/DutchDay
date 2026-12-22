@@ -1,5 +1,5 @@
 import { getPlatformProxy, unstable_splitSqlQuery } from 'wrangler';
-import migration from '../../../migrations/0001_init.sql?raw';
+import { CLIENT_VERSION } from '../../lib/api';
 import type { Env } from '../env';
 import worker from '../index';
 
@@ -14,8 +14,27 @@ export interface Harness {
   dispose(): Promise<void>;
 }
 
+const MIGRATIONS = Object.entries(
+  import.meta.glob<string>('../../../migrations/*.sql', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }),
+).sort(([a], [b]) => (a < b ? -1 : 1));
+
+/** 번호(1부터) from 이상 through 이하의 마이그레이션을 파일마다 한 트랜잭션으로 적용한다. */
+export async function migrate(
+  db: D1Database,
+  from = 1,
+  through = MIGRATIONS.length,
+): Promise<void> {
+  for (const [, sql] of MIGRATIONS.slice(from - 1, through)) {
+    await db.batch(unstable_splitSqlQuery(sql).map((statement) => db.prepare(statement)));
+  }
+}
+
 /** wrangler.toml 의 DB 바인딩을 메모리 D1(workerd SQLite)로 띄우고 마이그레이션을 적용한다. */
-export async function createHarness(): Promise<Harness> {
+export async function createHarness(through = MIGRATIONS.length): Promise<Harness> {
   const proxy = await getPlatformProxy<{ DB: D1Database }>({
     configPath: 'wrangler.toml',
     persist: false,
@@ -23,7 +42,7 @@ export async function createHarness(): Promise<Harness> {
     envFiles: [],
   });
   const db = proxy.env.DB;
-  await db.batch(unstable_splitSqlQuery(migration).map((sql) => db.prepare(sql)));
+  await migrate(db, 1, through);
   return { db, env: { DB: db }, dispose: () => proxy.dispose() };
 }
 
@@ -59,7 +78,11 @@ export async function send(
   { headers = {}, body }: { headers?: Record<string, string>; body?: string } = {},
 ): Promise<Reply> {
   const response = await worker.fetch(
-    new Request(`https://dutchday.test${path}`, { method, headers, body: body ?? null }),
+    new Request(`https://dutchday.test${path}`, {
+      method,
+      headers: { 'X-Client-Version': String(CLIENT_VERSION), ...headers },
+      body: body ?? null,
+    }),
     env,
   );
   return {
@@ -165,22 +188,25 @@ export class RoomClient {
     });
   }
 
+  /** 확인 완료로 적는 것은 방장키로, 확인 대기는 초대키로 보낸다. */
   async addTransfer(
     from: string,
     to: string,
     amountKrw: number,
     status: 'pending' | 'confirmed' = 'confirmed',
     transferId = newId('transfer'),
+    type: 'settlement' | 'pool_deposit' | 'advance' = 'settlement',
   ): Promise<Reply & { transferId: string }> {
     const { room } = await this.view();
     const reply = await this.call('POST', '/transfers', {
+      key: status === 'confirmed' ? 'host' : 'invite',
       revision: room.revision,
       body: {
         transfer_id: transferId,
         from_member_id: from,
         to_member_id: to,
         amount_krw: amountKrw,
-        transfer_type: 'settlement',
+        transfer_type: type,
         status,
       },
     });

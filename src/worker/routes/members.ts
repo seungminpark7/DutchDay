@@ -2,7 +2,14 @@ import { badRequest, HttpError } from '../http';
 import { MAX_ACTIVE_MEMBERS, MAX_MEMBER_ROWS } from '../limits';
 import { calculateLive } from '../settlement';
 import type { RoomState } from '../state';
-import { asBankAccount, asFields, asText, asToken } from '../validate';
+import {
+  asBankAccount,
+  asDefaultWeight,
+  asFields,
+  asKakaoPayLink,
+  asText,
+  asToken,
+} from '../validate';
 import {
   BASE_VERSION_HEADER,
   commitWrite,
@@ -19,6 +26,7 @@ export async function addMember(context: WriteContext, body: unknown): Promise<R
   const memberId = asToken(fields.member_id, 'member_id');
   const name = asText(fields.name, 'name', 20);
   return commitWrite(context, {
+    action: 'member.create',
     entityId: memberId,
     baseVersion: 0,
     conditions: [
@@ -43,8 +51,8 @@ export async function addMember(context: WriteContext, body: unknown): Promise<R
 }
 
 /**
- * 멤버 계좌 등록·변경·삭제(방장키 필수). 총무가 대신 입력한다.
- * 정산 결과를 바꾸지 않으므로 확정된 방에서도 할 수 있다.
+ * 멤버 정보 수정(방장키 필수): 계좌, 카카오페이 링크, 기본 인분. 총무가 대신 입력한다.
+ * 이미 적은 지출의 정산 결과를 바꾸지 않으므로 확정된 방에서도 할 수 있다.
  */
 export async function patchMember(
   context: WriteContext,
@@ -52,21 +60,42 @@ export async function patchMember(
   memberId: string,
 ): Promise<Response> {
   const { db, now, room, headers } = context;
-  const { bank: input } = asFields(body, '본문', ['bank']);
-  if (input === undefined) throw badRequest('bank 가 필요합니다. 지우려면 null 을 보냅니다.');
-  const bank =
-    input === null ? null : asFields(input, 'bank', ['bank_name', 'account_no', 'account_holder']);
-  const values = bank
-    ? [
-        asText(bank.bank_name, 'bank_name', 20),
-        asBankAccount(bank.account_no),
-        asText(bank.account_holder, 'account_holder', 30),
-      ]
-    : [null, null, null];
+  const fields = asFields(body, '본문', ['bank', 'default_weight', 'kakaopay_link']);
+  if (Object.keys(fields).length === 0) throw badRequest('수정할 필드가 없습니다.');
+
+  const sets = ['version = version + 1'];
+  const params: unknown[] = [];
+  if ('bank' in fields) {
+    const bank =
+      fields.bank === null
+        ? null
+        : asFields(fields.bank, 'bank', ['bank_name', 'account_no', 'account_holder']);
+    sets.push('bank_name = ?', 'account_no = ?', 'account_holder = ?', 'account_updated_at = ?');
+    params.push(
+      ...(bank
+        ? [
+            asText(bank.bank_name, 'bank_name', 20),
+            asBankAccount(bank.account_no),
+            asText(bank.account_holder, 'account_holder', 30),
+          ]
+        : [null, null, null]),
+      now,
+    );
+  }
+  if ('kakaopay_link' in fields) {
+    const link = fields.kakaopay_link;
+    sets.push('kakaopay_link = ?', 'kakaopay_updated_at = ?');
+    params.push(link === null ? null : asKakaoPayLink(link), now);
+  }
+  if ('default_weight' in fields) {
+    sets.push('default_weight = ?');
+    params.push(asDefaultWeight(fields.default_weight));
+  }
   const baseVersion = readCounter(headers, BASE_VERSION_HEADER);
   const active = `SELECT 1 FROM members m
     WHERE m.room_id = r.room_id AND m.member_id = ? AND m.deleted_at IS NULL`;
   return commitWrite(context, {
+    action: 'member.update',
     entityId: memberId,
     baseVersion,
     conditions: [
@@ -83,12 +112,8 @@ export async function patchMember(
     ],
     statements: [
       db
-        .prepare(
-          `UPDATE members SET bank_name = ?, account_no = ?, account_holder = ?,
-             account_updated_at = ?, version = version + 1
-           WHERE room_id = ? AND member_id = ?`,
-        )
-        .bind(...values, now, room.room_id, memberId),
+        .prepare(`UPDATE members SET ${sets.join(', ')} WHERE room_id = ? AND member_id = ?`)
+        .bind(...params, room.room_id, memberId),
     ],
   });
 }
@@ -126,6 +151,7 @@ export async function removeMember(
     );
   }
   return commitWrite(context, {
+    action: 'member.delete',
     entityId: memberId,
     baseVersion,
     // 순잔액은 이 revision 의 상태로 계산했다. 버전·방장 여부가 바뀌어도 revision 이 달라진다.
@@ -133,9 +159,9 @@ export async function removeMember(
     statements: [
       db
         .prepare(
-          // 삭제한 멤버의 계좌는 더 쓰지 않으므로 함께 지운다.
+          // 삭제한 멤버의 계좌와 송금 링크는 더 쓰지 않으므로 함께 지운다.
           `UPDATE members SET deleted_at = ?, version = version + 1,
-             bank_name = NULL, account_no = NULL, account_holder = NULL
+             bank_name = NULL, account_no = NULL, account_holder = NULL, kakaopay_link = NULL
            WHERE room_id = ? AND member_id = ?`,
         )
         .bind(now, room.room_id, memberId),

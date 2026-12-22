@@ -2,6 +2,7 @@ import { authenticate } from './auth';
 import type { Need } from './auth';
 import type { Env, RateLimiter } from './env';
 import { errorCode, errorResponse, HttpError, parseJson, readBody } from './http';
+import { MIN_CLIENT_VERSION } from './limits';
 import { purgeExpired, recordPurgeFailure } from './purge';
 import type { RoomRow, WriteOpRow } from './rows';
 import { createExpense, deleteExpense, patchExpense } from './routes/expenses';
@@ -63,7 +64,7 @@ const WRITES: Record<string, WriteRoute> = {
     run: ({ context, body }) => reissueKeys(context, body),
   },
   'POST /members': {
-    need: 'member',
+    need: 'host',
     body: true,
     run: ({ context, body }) => addMember(context, body),
   },
@@ -99,6 +100,7 @@ const WRITES: Record<string, WriteRoute> = {
     state: true,
     run: ({ context, body, state }) => createTransfer(context, body, state),
   },
+  // 확인과 확인 취소는 방장키가 필요하다. 상태에 따라 다르므로 patchTransfer 가 검사한다.
   'PATCH /transfers/:id': {
     need: 'member',
     body: true,
@@ -106,6 +108,7 @@ const WRITES: Record<string, WriteRoute> = {
   },
 };
 
+const CLIENT_VERSION_HEADER = 'X-Client-Version';
 const ID = '[A-Za-z0-9_-]{22,86}';
 const ROOM_PATH = new RegExp(`^/api/rooms/(${ID})(/[a-z-]+)?(?:/(${ID}))?$`);
 
@@ -115,6 +118,13 @@ async function limit(limiter: RateLimiter | undefined, key: string): Promise<voi
   if (!success) {
     throw new HttpError(429, 'RATE_LIMITED', '요청이 너무 많습니다. 잠시 뒤 다시 시도하세요.');
   }
+}
+
+/** 옛 화면(캐시된 PWA)의 요청은 본문을 읽기 전에 막는다. 화면은 426 을 받으면 새 버전으로 갱신한다. */
+function requireSupportedClient(request: Request): void {
+  const version = request.headers.get(CLIENT_VERSION_HEADER) ?? '';
+  if (/^\d{1,9}$/.test(version) && Number(version) >= MIN_CLIENT_VERSION) return;
+  throw new HttpError(426, 'UPGRADE_REQUIRED', '새 버전이 필요합니다. 화면을 새로고침하세요.');
 }
 
 function notFound(): HttpError {
@@ -129,12 +139,14 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
 
   if (pathname === '/api/rooms') {
     if (method !== 'POST') return methodNotAllowed(['POST']);
+    requireSupportedClient(request);
     await limit(env.CREATE_RATE_LIMITER, client);
     return createRoom(request, env, now);
   }
 
   const match = ROOM_PATH.exec(pathname);
   if (!match) throw notFound();
+  requireSupportedClient(request);
   const [, roomId = '', section = '', id = ''] = match;
   const suffix = id === '' ? section : `${section}/:id`;
   const read = READS[suffix];

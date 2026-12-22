@@ -1,4 +1,5 @@
 import type {
+  FxCurrency,
   PlanAlgorithm,
   PlanMode,
   RoundingMode,
@@ -6,7 +7,7 @@ import type {
   TransferType,
 } from '../core/calc';
 
-/** migrations/0001_init.sql 의 행 타입. */
+/** migrations/ 를 모두 적용한 뒤의 행 타입. */
 export interface RoomRow {
   room_id: string;
   title: string;
@@ -37,6 +38,9 @@ export interface MemberRow {
   account_no: string | null;
   account_holder: string | null;
   account_updated_at: number | null;
+  default_weight: number;
+  kakaopay_link: string | null;
+  kakaopay_updated_at: number | null;
   version: number;
   created_at: number;
   deleted_at: number | null;
@@ -47,6 +51,12 @@ export interface ExpenseRow {
   payer_id: string;
   amount_krw: number;
   split_type: 'equal' | 'exact' | 'weight';
+  paid_from_pool: 0 | 1;
+  currency: FxCurrency | null;
+  original_amount: number | null;
+  original_minor_digits: number | null;
+  fx_rate_snapshot: number | null;
+  billed_krw_amount: number | null;
   memo: string | null;
   expense_date: string;
   round_label: string | null;
@@ -61,6 +71,7 @@ export interface ShareRow {
   member_id: string;
   amount_krw: number;
   weight: number | null;
+  deducted_amount: number;
 }
 
 export type TransferStatus = 'pending' | 'confirmed' | 'cancelled';

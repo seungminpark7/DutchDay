@@ -1,4 +1,9 @@
-import type { PlanLineView, RoomTransfer, TransferStatus } from '../../../lib/api-types';
+import type {
+  PlanLineView,
+  RoomTransfer,
+  TransferStatus,
+  TransferType,
+} from '../../../lib/api-types';
 import { formatWon, localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import {
@@ -7,6 +12,7 @@ import {
   dateLabel,
   expenseLabel,
   memberName,
+  poolOf,
   progressTotals,
   transferGap,
   unpaidOf,
@@ -22,6 +28,12 @@ const STATUS_LABEL: Record<TransferStatus, string> = {
   pending: '확인 대기',
   confirmed: '확인 완료',
   cancelled: '취소됨',
+};
+
+const TYPE_LABEL: Record<TransferType, string | null> = {
+  settlement: null,
+  pool_deposit: '모아둔 회비',
+  advance: '미리 보낸 돈',
 };
 
 function Net({ net }: { net: number }) {
@@ -140,8 +152,44 @@ function PlanLine({
   );
 }
 
+/** 회비를 쓰지 않는 방에서는 한 줄 안내와 버튼만 보인다. */
+function PoolCard({ session: { view }, onRecord }: { session: RoomSession; onRecord: () => void }) {
+  const { deposited, spent, left } = poolOf(view);
+  if (view.room.is_locked && deposited === 0) return null;
+  return (
+    <Card title="회비 · 미리 보낸 돈">
+      {deposited > 0 ? (
+        <dl aria-label="회비 현황" className="grid grid-cols-3 gap-2 text-center text-sm">
+          {(
+            [
+              ['모은 회비', deposited],
+              ['쓴 회비', spent],
+              ['남은 회비', left],
+            ] as const
+          ).map(([label, amount]) => (
+            <div key={label} className="rounded-xl bg-page p-2">
+              <dt className="text-sub">{label}</dt>
+              <dd className={`font-bold ${amount < 0 ? 'text-send' : ''}`}>{formatWon(amount)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="text-sm text-sub">
+          여행 전에 모은 회비나 먼저 보낸 돈이 있으면 적어 주세요. 정산할 때 빼 드려요.
+        </p>
+      )}
+      {left < 0 && (
+        <p className="text-sm font-semibold text-send">
+          회비보다 {formatWon(-left)} 더 썼어요. 모자란 돈은 총무가 낸 것으로 정산해요.
+        </p>
+      )}
+      {!view.room.is_locked && <Button onClick={onRecord}>회비 · 미리 보낸 돈 적기</Button>}
+    </Card>
+  );
+}
+
 function TransferRecords({ session }: { session: RoomSession }) {
-  const { roomId, view, keys, isHost } = session;
+  const { roomId, view, keys, isHost, me } = session;
   const { busy, error, run } = useWrite(session);
   const { room, members, transfers, settlement } = view;
   if (transfers.length === 0) return null;
@@ -172,13 +220,18 @@ function TransferRecords({ session }: { session: RoomSession }) {
             members,
             transfer.to_member_id,
           )} ${formatWon(transfer.amount_krw)}`;
-          // 확정된 방에서는 지금 계획에 대한 송금만 바꿀 수 있다.
+          const type = TYPE_LABEL[transfer.transfer_type];
+          // 확정된 방에서는 지금 계획에 대한 송금만 바꿀 수 있다. 참여자는 내가 보낸 확인 대기만 취소한다.
           const editable =
-            isHost && (!room.is_locked || transfer.snapshot_id === settlement.snapshot_id);
+            (isHost || (transfer.status === 'pending' && transfer.from_member_id === me)) &&
+            (!room.is_locked || transfer.snapshot_id === settlement.snapshot_id);
           return (
             <li key={transfer.transfer_id} aria-label={label} className="flex flex-col gap-1">
               <p className="flex justify-between gap-3">
-                <span className="min-w-0">{label}</span>
+                <span className="min-w-0">
+                  {label}
+                  {type !== null && <span className="block text-sm text-sub">{type}</span>}
+                </span>
                 <span
                   className={`shrink-0 text-sm font-semibold ${
                     transfer.status === 'confirmed' ? 'text-receive' : 'text-sub'
@@ -189,7 +242,7 @@ function TransferRecords({ session }: { session: RoomSession }) {
               </p>
               {editable && transfer.status !== 'cancelled' && (
                 <div className="flex gap-2">
-                  {transfer.status === 'pending' && (
+                  {isHost && transfer.status === 'pending' && (
                     <Button disabled={busy} onClick={() => change(transfer, 'confirmed')}>
                       받음 확인
                     </Button>
@@ -216,10 +269,13 @@ export function SettlementTab({
   session,
   onSend,
   onPickName,
+  onRecord,
 }: {
   session: RoomSession;
   onSend: (from: string, to: string) => void;
   onPickName: () => void;
+  /** 회비·미리 보낸 돈을 적는 시트를 연다. */
+  onRecord: () => void;
 }) {
   const { roomId, view, keys, isHost } = session;
   const { busy, error, run } = useWrite(session);
@@ -242,9 +298,12 @@ export function SettlementTab({
         </p>
       )}
       {expenses.length === 0 && view.transfers.length === 0 ? (
-        <Card>
-          <p>아직 지출이 없어요.</p>
-        </Card>
+        <>
+          <Card>
+            <p>아직 지출이 없어요.</p>
+          </Card>
+          <PoolCard session={session} onRecord={onRecord} />
+        </>
       ) : (
         <>
           <MyShare session={session} onPickName={onPickName} />
@@ -315,6 +374,7 @@ export function SettlementTab({
               </ul>
             )}
           </Card>
+          <PoolCard session={session} onRecord={onRecord} />
           <TransferRecords session={session} />
           <Card title="전체 잔액">
             <ul className="flex flex-col gap-2">

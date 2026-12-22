@@ -21,6 +21,36 @@ export function scaleFxRate(fxRate: string | number): bigint {
   return scaled;
 }
 
+/** 저장한 환율 정수를 10진 표기로 되돌린다. scaleFxRate 의 역이다. */
+export function formatFxRate(scaled: number): string {
+  if (!isPositiveInteger(scaled)) {
+    throw new CalcError('FX_RATE_INVALID', `환율 정수가 올바르지 않습니다: ${String(scaled)}`);
+  }
+  const value = BigInt(scaled);
+  const fraction = String(value % FX_RATE_SCALE)
+    .padStart(6, '0')
+    .replace(/0+$/, '');
+  return `${value / FX_RATE_SCALE}${fraction === '' ? '' : `.${fraction}`}`;
+}
+
+/** 지원하는 외화와 소수 자릿수(ISO 4217). KRW 는 외화가 아니다. */
+export const FX_MINOR_DIGITS = {
+  JPY: 0,
+  USD: 2,
+  EUR: 2,
+  VND: 0,
+  THB: 2,
+  CNY: 2,
+  TWD: 2,
+  HKD: 2,
+  SGD: 2,
+  PHP: 2,
+  GBP: 2,
+  AUD: 2,
+} as const;
+
+export type FxCurrency = keyof typeof FX_MINOR_DIGITS;
+
 export interface FxInput {
   /** 외화 최소 단위 정수. 예: USD 12.34 → 1234, JPY 1000 → 1000 */
   readonly amountMinor: number;

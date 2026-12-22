@@ -23,6 +23,7 @@ const CHILD_TABLES = [
   'expense_shares',
   'transfers',
   'settlement_snapshots',
+  'audit_logs',
   'write_ops',
 ];
 

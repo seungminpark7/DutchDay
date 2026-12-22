@@ -1,9 +1,9 @@
-# DutchDay 백엔드 설계 (Phase 0-C)
+# DutchDay 백엔드 설계 (Phase 0-C, Phase 2 확장)
 
 | 항목 | 내용 |
 | --- | --- |
 | 기준 | v1.5 설계서 + Phase 0-C 착수 지시. 둘이 다르면 착수 지시를 따른다(§8) |
-| 구현 | `src/worker/`, `migrations/0001_init.sql`, `wrangler.toml` |
+| 구현 | `src/worker/`, `migrations/0001_init.sql`, `migrations/0002_phase2.sql`, `wrangler.toml` |
 | 검증 | `src/worker/__tests__/` (메모리 D1 = 실제 workerd SQLite) |
 
 ## 1. 요청 규약
@@ -12,6 +12,7 @@
 | --- | --- |
 | `X-Invite-Key` | 초대키. 조회와 일반 쓰기 |
 | `X-Host-Key` | 방장키. 초대키 권한을 포함한다 |
+| `X-Client-Version` | 방 API 전부에 필수. 화면의 API 세대(정수). 서버의 `MIN_CLIENT_VERSION`보다 낮거나 없으면 426 |
 | `X-Op-Id` | 모든 쓰기에 필수. 클라이언트가 만든 요청 ID(멱등성) |
 | `X-Base-Version` | 수정·삭제·잠금·해제·키 재발급. 화면에서 보던 항목의 `version` |
 | `X-Base-Revision` | 이체 생성, 잠금. 화면에서 보던 방의 `revision` |
@@ -27,27 +28,27 @@
 
 | 메서드·경로 (`/api/rooms` 이하) | 키 | 본문 |
 | --- | --- | --- |
-| `POST` (방 생성) | 새 키 2개를 헤더로 | `room_id, title, mode, members[{member_id, name}]`, 선택: `rounding_unit, rounding_mode, transfer_mode`. 첫 멤버가 방장 |
-| `GET /:roomId` | 초대 | 멤버별 계좌는 끝 4자리만 |
-| `GET /:roomId/transfer-sheet` | 초대 | 송금 계획 + `accounts`(계획의 받는 사람 계좌, 전체 번호) |
+| `POST` (방 생성) | 새 키 2개를 헤더로 | `room_id, title, mode, members[{member_id, name, default_weight?}]`, 선택: `rounding_unit, rounding_mode, transfer_mode`. 첫 멤버가 방장 |
+| `GET /:roomId` | 초대 | 멤버별 계좌는 끝 4자리만, 카카오페이는 `has_kakaopay`만 |
+| `GET /:roomId/transfer-sheet` | 초대 | 송금 계획 + `accounts`(전체 계좌번호), `kakaopay`(링크). 둘 다 계획의 받는 사람 것만 |
 | `PATCH /:roomId` | 방장 | `title, mode, rounding_unit, rounding_mode, transfer_mode, host_member_id`(방장 위임) 중 일부 |
 | `DELETE /:roomId` | 방장 | 없음. 즉시 전부 삭제 |
 | `POST /:roomId/lock`, `/unlock` | 방장 | `{}` |
 | `POST /:roomId/reissue-keys` | 방장 | `new_invite_key`, `new_host_key` 중 하나 이상 |
-| `POST /:roomId/members` | 초대 | `member_id, name` |
-| `PATCH /:roomId/members/:id` | 방장 | `bank: {bank_name, account_no, account_holder}` 또는 `null`(계좌 삭제) |
+| `POST /:roomId/members` | 방장 | `member_id, name` |
+| `PATCH /:roomId/members/:id` | 방장 | `bank: {bank_name, account_no, account_holder}` 또는 `null`, `kakaopay_link` 또는 `null`, `default_weight`(1~100) 중 일부 |
 | `DELETE /:roomId/members/:id` | 방장 | 없음 |
-| `POST /:roomId/expenses` | 초대 | `expense_id, payer_id, amount_krw, split, expense_date`, 선택: `title, round_label, memo` |
-| `PATCH /:roomId/expenses/:id` | 초대 | `payer_id`, `expense_date`, `title`, `round_label`, `memo`, `amount_krw`+`split`(함께) 중 일부 |
+| `POST /:roomId/expenses` | 초대 | `expense_id, payer_id, amount_krw, split, expense_date`, 선택: `fx, paid_from_pool, title, round_label, memo` |
+| `PATCH /:roomId/expenses/:id` | 초대 | `payer_id`, `expense_date`, `title`, `round_label`, `memo`, `paid_from_pool`, `amount_krw`+`split`+`fx`(한 묶음) 중 일부 |
 | `DELETE /:roomId/expenses/:id` | 초대 | 없음 |
-| `POST /:roomId/transfers` | 초대 | `transfer_id, from_member_id, to_member_id, amount_krw, transfer_type, status?`(기본 `pending`) |
-| `PATCH /:roomId/transfers/:id` | 초대 | `status`: `confirmed` 또는 `cancelled` |
+| `POST /:roomId/transfers` | 초대. `confirmed`로 만들면 방장 | `transfer_id, from_member_id, to_member_id, amount_krw, transfer_type, status?`(기본 `pending`) |
+| `PATCH /:roomId/transfers/:id` | 방장. 확인 대기의 취소만 초대 | `status`: `confirmed` 또는 `cancelled` |
 
 - `expense_date`는 사용자의 현지 날짜 `YYYY-MM-DD`다. 서버는 시간대를 모르므로 채워 주지 않는다. `title`은 60자, `round_label`은 20자까지이며 `null`로 비운다. 지출은 날짜, 생성 시각 순으로 돌려준다.
 - 계좌는 멤버마다 하나다. 방 조회는 `members[].bank`에 `account_no_masked`만 담는다. 멤버를 삭제하면 계좌도 지운다.
-- `split`은 `{type:'equal', member_ids}` 또는 `{type:'exact', shares:[{member_id, amount_krw}]}`.
+- `split`은 `{type:'equal', member_ids, deductions?}`, `{type:'exact', shares:[{member_id, amount_krw}]}`, `{type:'weight', weights:[{member_id, weight}], deductions?}`. `deductions`는 `[{member_id, amount_krw}]`(혼자 먹은 것)이다.
 - 키가 없거나 틀리면 방장 작업은 403, 그 밖은 401. 없는 방과 만료된 방은 404.
-- v1.5 단계 구분에 따라 `transfer_type`은 `settlement`만, 분담은 `equal`·`exact`만 받는다. 나머지는 400이다. 스키마에는 자리가 있으므로 Phase 2에서 `limits.ts`와 라우트를 열면 된다.
+- `transfer_type`은 `settlement`(정산 송금), `pool_deposit`(모아둔 회비), `advance`(미리 보낸 돈)다. 자세한 규칙은 §9.
 - 없는 `/api/*`와 정적 자산에 없는 경로는 JSON 404다. 관리자 API는 없다.
 
 ## 3. 쓰기 경로 (`write_ops`)
@@ -56,7 +57,8 @@
 
 1. `write_ops` INSERT. `guard`에 "만료 전, 같은 키, 잠금 상태, 버전·revision 일치, 상한 이내"를 한 번에 계산해 넣는다. 1이 아니면 CHECK 위반으로 전부 롤백된다.
 2. `rooms.revision + 1`, 만료 시각 갱신, `share_row_count` 갱신(5,000 초과 시 CHECK 위반).
-3. 실제 변경.
+3. `audit_logs`에 변경 이력 한 줄(§9.5).
+4. 실제 변경.
 
 실패하면 같은 `op_id`가 이미 처리됐는지 먼저 본다. 요청 해시까지 같으면 성공(`replayed: true`), 다르면 `OP_ID_REUSED`다. 처리된 적이 없으면 어긋난 조건을 찾아 코드로 알린다.
 
@@ -68,6 +70,7 @@
 | `TRANSFER_EXCEEDS_PLAN` | 확정된 계획에 없거나 남은 금액 초과 |
 | `PENDING_TRANSFERS_EXIST` | 확인 대기 이체가 있어 확정 불가 |
 | `SHARE_ROW_LIMIT`, `MEMBER_LIMIT`, `EXPENSE_LIMIT`, `TRANSFER_LIMIT` | 상한 5,000행 / 50명 / 500건 / 1,000건 |
+| `POOL_RECEIVER_NOT_HOST`, `POOL_PAYER_NOT_HOST` | 회비를 총무가 아닌 사람에게 맡김 / 회비 지출의 결제자가 총무가 아님 |
 | `MEMBER_NOT_SETTLED`, `HOST_NOT_REMOVABLE` | 순잔액 ≠ 0 / 방장 삭제 |
 
 방 삭제는 op 기록까지 지우므로 `write_ops`를 쓰지 않는다. 재시도의 404는 삭제 완료를 뜻한다. 키 재발급은 응답을 잃을 수 있으므로 클라이언트가 새 키를 먼저 저장하고, 옛 키가 거부되면 새 키로 같은 요청을 재시도한다.
@@ -101,7 +104,7 @@
 - `purgeExpired()`: 하루 한 번(04:10 KST). `system_meta` 60초 임대 잠금을 얻은 실행만 진행하며, 끝나도 풀지 않는다.
 - 만료 후 5분이 지난 방을 오래된 순서로, 하위 행까지 합쳐 회당 5,000행 이내로 지운다. 예산보다 큰 방은 하위 행부터 나눠 지운다.
 - 로컬 D1 실측: 분담 행 위주 4,912행 삭제 → `rows_written` 4,912, op 기록 위주 4,921행 삭제 → 4,921. 로컬 값은 인덱스 쓰기를 세지 않는다.
-- 인덱스를 모두 세도 행당 쓰기는 `write_ops`·스냅샷 3, 분담·이체 2, 지출·방 3, 멤버(방당 100행 이하) 최대 5다. 5,000행이면 약 15,000으로 하루 예산 30,000의 절반이다. 실제 값은 Preview 배포 뒤 `system_meta.last_rows_written`으로 확인한다.
+- 인덱스를 모두 세도 행당 쓰기는 `write_ops`·스냅샷 3, 분담·이체 2, `audit_logs` 1, 지출·방 3, 멤버(방당 100행 이하) 최대 5다. 5,000행이면 약 15,000으로 하루 예산 30,000의 절반이다. 실제 값은 Preview 배포 뒤 `system_meta.last_rows_written`으로 확인한다.
 
 ## 8. v1.5 설계서와 다른 점
 
@@ -112,3 +115,50 @@
 | 추천안 저장 | 저장하지 않음 | 확정한 방만 스냅샷 저장 |
 | 결제자 | `expense_payers`(여러 명) | 지출당 1명(RULES.md DD-4) |
 | 지출 삭제 | 삭제 표시 | 행 삭제. 멤버는 v1.5대로 삭제 표시 |
+
+## 9. Phase 2 확장
+
+계산 규칙은 `docs/RULES.md` §2.1, §3.3~3.5, §4가 기준이다. 여기에는 저장과 API만 적는다.
+
+### 9.1 권한과 426
+
+- 멤버 추가, 송금 확인(`confirmed`), 확인한 송금의 취소는 방장키가 필요하다(403 `HOST_KEY_REQUIRED`).
+- 초대키로는 확인 대기 송금을 만들고, 확인 전의 송금을 취소할 수 있다. 취소하는 사이 방장이 확인했으면 커밋 시점 검사로 403이 된다.
+- 초대키는 방에 하나라서 서버는 참여자끼리를 구분하지 못한다. "내가 보낸 것만 취소"는 화면이 고른 이름으로 버튼을 숨기는 것이며 서버 보장이 아니다.
+- `X-Client-Version`은 `src/lib/api.ts`의 `CLIENT_VERSION`이다. 옛 화면이 잘못 해석하거나 보낼 수 없는 변경을 하면 `CLIENT_VERSION`과 `src/worker/limits.ts`의 `MIN_CLIENT_VERSION`을 함께 올린다. 화면은 426을 받으면 `src/app/upgrade.ts`의 흐름으로 한 번만 새로고침하며, 작성 중인 지출은 남는다.
+
+### 9.2 회비와 미리 보낸 돈
+
+- 회비(`pool_deposit`)는 받는 사람이 현재 방장이어야 한다. 방장 본인의 회비(from = to)도 기록한다.
+- 회비로 낸 지출(`paid_from_pool`)은 결제자가 방장이어야 한다. 계산에서는 방장이 낸 보통 지출과 같고, 화면의 회비 잔액(확인된 회비 − 회비로 낸 지출)에만 쓴다.
+- 방장을 넘긴 뒤에도 옛 방장이 회비로 낸 지출은 고칠 수 있다. 남은 회비를 새 방장에게 전하면 `advance`로 기록한다.
+- 확정된 방에서는 두 종류 모두 `ROOM_LOCKED`다. 순잔액을 바꾸기 때문이다.
+
+### 9.3 환불·선차감·인분·외화
+
+- 금액은 0이 아닌 ±1조 원이다. 음수는 환불이며 `split`과 `fx`의 금액도 모두 0 이하여야 한다.
+- 가중치는 정수이고 10이 1인분이다. `expense_shares`에 `weight`와 `deducted_amount`를 함께 저장하지만, 계산에는 최종 분담액 `amount_krw`만 쓴다(§5).
+- `fx`: `{currency, original_amount, fx_rate_snapshot, billed_krw_amount?}`. 환율은 외화 1단위당 원화 × 1,000,000 정수다. 서버는 같은 엔진으로 다시 환산해 `amount_krw`와 다르면 400 `FX_AMOUNT_MISMATCH`로 거부하고 고쳐 쓰지 않는다. `billed_krw_amount`가 있으면 그 값이 `amount_krw`여야 한다.
+- 수정할 때 `amount_krw`를 보내면서 `fx`를 빼면 원화 지출이 된다. 환율은 사용자가 적으며 외부 환율 API를 부르지 않는다.
+
+### 9.4 카카오페이 링크
+
+- `https://qr.kakaopay.com/` 뒤에 영문·숫자·`_`·`-` 4~100자만 받는다. 서버와 화면이 `src/lib/kakaopay.ts` 하나를 쓰며, 화면은 버튼을 그리기 직전에 한 번 더 검사한다.
+- 원문은 송금 시트에서만 돌려준다. 멤버를 삭제하면 링크도 지운다. 바꾼 지 얼마 안 된 링크는 계좌와 같이 경고한다.
+
+### 9.5 변경 이력 (`audit_logs`)
+
+- 쓰기 하나에 한 줄: `action`(정해진 코드), `entity_id`(무작위 ID), `actor`(`host`/`invite` 키 종류), `revision`, 시각. 이름·금액·계좌·메모를 담을 컬럼이 없고, `action`에는 영문 소문자와 `.`, `_`만 들어간다(CHECK).
+- 거부된 쓰기와 재시도는 남지 않는다. 방 생성은 `rooms.created_at`으로 알 수 있어 남기지 않는다.
+- 조회 API와 화면은 없다. 방과 함께 지워지며(외래 키 CASCADE) `purgeExpired`의 5,000행 예산에 포함된다.
+
+### 9.6 엑셀·CSV 가져오기
+
+- 서버에는 파일을 받는 API가 없다. 화면이 파일을 읽어 고른 줄을 `POST /expenses`로 한 건씩 보낸다.
+- 건마다 `op_id`와 `expense_id`를 미리 정해 두고 1분에 90건까지 보낸다(서버 한도 120). 429와 연결 실패는 같은 요청으로 다시 보낸다.
+- 파일은 2MB, 압축을 푼 크기 30MB, 2,000줄까지다. `=`, `+`, `-`, `@`로 시작하는 글자는 앞의 제어 문자를 떼고 `'`를 붙인다.
+
+### 9.7 마이그레이션 0002
+
+- `amount_krw > 0` CHECK를 바꿀 수 없어 `expenses`와 `expense_shares`를 새로 만들어 옮긴다. 부모를 먼저 지우면 CASCADE로 분담 행이 사라지므로 파일의 순서를 지킨다. 빈 DB와 0001 데이터가 있는 DB를 `migration.test.ts`가 확인한다.
+- 배포는 마이그레이션 → Worker 순서다. 그 사이 옛 Worker가 새 스키마에서 하는 쓰기는 그대로 동작한다.

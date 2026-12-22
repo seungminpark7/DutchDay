@@ -8,6 +8,7 @@ import type { TransferSheetView } from '../../../lib/api-types';
 import { changedRecently, tossUrl, transferClipboard } from '../../../lib/banks';
 import { formatWon, localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
+import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { dateLabel, memberName } from '../../../lib/room-view';
 import { copyNow } from '../../clipboard';
 import { CopyButton } from '../../components/CopyButton';
@@ -48,7 +49,7 @@ export function TransferSheet({
   const [question, setQuestion] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
-  /** 토스를 열며 복사한 금액. 돌아오면 이 금액을 보냈는지 묻는다. */
+  /** 토스·카카오페이를 열며 복사한 금액. 돌아오면 이 금액을 보냈는지 묻는다. */
   const opened = useRef<number | null>(null);
   const { inviteKey, hostKey } = keys;
 
@@ -90,6 +91,9 @@ export function TransferSheet({
     (item) => item.from_member_id === from && item.to_member_id === to,
   );
   const account = sheet?.accounts.find((item) => item.member_id === to);
+  const kakao = sheet?.kakaopay.find((item) => item.member_id === to);
+  // 서버도 검사하지만, 여는 순간에 한 번 더 확인한다.
+  const kakaoLink = kakao && isKakaoPayLink(kakao.link) ? kakao.link : null;
   const amount = line?.remaining_krw ?? 0;
   const fromName = memberName(view.members, from);
   const toName = memberName(view.members, to);
@@ -163,7 +167,10 @@ export function TransferSheet({
             </div>
           ) : (
             <p className="rounded-xl bg-page p-3">
-              {toName} 님의 계좌가 아직 없어요. 총무에게 등록을 부탁하거나 직접 물어봐 주세요.
+              {toName} 님의 계좌가 아직 없어요.{' '}
+              {kakaoLink
+                ? '카카오페이로 보내 주세요.'
+                : '총무에게 등록을 부탁하거나 직접 물어봐 주세요.'}
             </p>
           )}
           {account && changedRecently(account.account_updated_at, loaded.at) && (
@@ -184,6 +191,34 @@ export function TransferSheet({
             >
               토스로 송금
             </a>
+          )}
+          {kakao && kakaoLink && amount > 0 && (
+            <>
+              {changedRecently(kakao.updated_at, loaded.at) && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-send p-3 font-semibold text-send"
+                >
+                  {dateLabel(localDate(new Date(kakao.updated_at ?? 0)))}에 등록·변경된 카카오페이
+                  링크예요. 받는 사람 이름을 꼭 확인해 주세요.
+                </p>
+              )}
+              <a
+                href={kakaoLink}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="flex min-h-13 items-center justify-center rounded-xl border border-line bg-card text-[19px] font-bold text-ink"
+                onClick={() => {
+                  copyNow(String(amount));
+                  opened.current = amount;
+                }}
+              >
+                카카오페이로 송금
+              </a>
+              <p className="text-sm text-sub">
+                누르면 금액 {formatWon(amount)}을 복사해요. 카카오페이에서 붙여넣어 주세요.
+              </p>
+            </>
           )}
           {account && <CopyButton label="계좌번호 복사" text={account.account_no} />}
           {amount > 0 && <CopyButton label="금액 복사" text={String(amount)} />}

@@ -1,5 +1,6 @@
+import { isKakaoPayLink } from '../lib/kakaopay';
 import { badRequest } from './http';
-import { MAX_AMOUNT_KRW } from './limits';
+import { MAX_AMOUNT_KRW, MAX_DEFAULT_WEIGHT } from './limits';
 
 export type Fields = Record<string, unknown>;
 
@@ -71,6 +72,28 @@ export function asAmount(value: unknown, name: string, min = 1): number {
   return value as number;
 }
 
+/** 0 이 아닌 금액. 음수는 환불이다. */
+export function asSignedAmount(value: unknown, name: string): number {
+  const amount = asAmount(value, name, -MAX_AMOUNT_KRW);
+  if (amount === 0) throw badRequest(`${name}은(는) 0 이 될 수 없습니다.`, 'AMOUNT_INVALID');
+  return amount;
+}
+
+export function asInteger(value: unknown, name: string, min: number, max: number): number {
+  if (!Number.isSafeInteger(value) || (value as number) < min || (value as number) > max) {
+    throw badRequest(`${name}은(는) ${min}~${max} 정수여야 합니다.`);
+  }
+  return value as number;
+}
+
+export const asDefaultWeight = (value: unknown): number =>
+  asInteger(value, 'default_weight', 1, MAX_DEFAULT_WEIGHT);
+
+export function asBoolean(value: unknown, name: string): boolean {
+  if (typeof value !== 'boolean') throw badRequest(`${name}은(는) true 또는 false 여야 합니다.`);
+  return value;
+}
+
 export function asOneOf<const T extends string | number>(
   value: unknown,
   name: string,
@@ -100,6 +123,17 @@ export function asBankAccount(value: unknown): string {
     !/^\d{7,20}$/.test(value.replaceAll('-', ''))
   ) {
     throw badRequest('account_no 는 숫자 7~20자리(하이픈 허용)여야 합니다.');
+  }
+  return value;
+}
+
+/** https://qr.kakaopay.com/ 링크만 받는다. 다른 주소는 고치지 않고 거부한다. */
+export function asKakaoPayLink(value: unknown): string {
+  if (!isKakaoPayLink(value)) {
+    throw badRequest(
+      '카카오페이 송금 링크는 https://qr.kakaopay.com/ 주소만 등록할 수 있습니다.',
+      'KAKAOPAY_LINK_INVALID',
+    );
   }
   return value;
 }
