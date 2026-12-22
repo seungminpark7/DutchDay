@@ -1,0 +1,140 @@
+import { useState } from 'react';
+import { localDate, formatWon } from '../../../lib/format';
+import { isSubmitEnter } from '../../../lib/ime';
+import { emptyForm, exactRemainder, nextRoundLabel, submitExpense } from '../../../lib/quick';
+import type { ExpenseForm } from '../../../lib/quick';
+import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
+import { AmountInput } from '../../components/AmountInput';
+import { Button, Card, Chip, ErrorText, Segmented, TextInput } from '../../components/ui';
+import { useQuickStore } from '../../stores/useQuickStore';
+
+export function ExpenseFormCard() {
+  const draft = useQuickStore(({ draft }) => draft);
+  const update = useQuickStore(({ update }) => update);
+  const attempt = useQuickStore(({ attempt }) => attempt);
+  const [error, setError] = useState<string | null>(null);
+  const { form, members } = draft;
+  const payerId = form.payerId || members[0]?.id;
+  const participants = members.filter((member) => !form.excludedIds.includes(member.id));
+  const remainder = exactRemainder(draft);
+
+  const change = (patch: Partial<ExpenseForm>): void => {
+    setError(null);
+    update((current) => ({ ...current, form: { ...current.form, ...patch } }));
+  };
+  const submit = (): void => {
+    setError(attempt((current) => submitExpense(current, localDate(new Date()))));
+  };
+  const submitOnEnter = (event: React.KeyboardEvent): void => {
+    if (isSubmitEnter(event.nativeEvent)) submit();
+  };
+
+  return (
+    <Card title={form.editingId ? '지출 수정' : '지출 입력'}>
+      <div className="flex gap-2">
+        <div className="w-24 shrink-0">
+          <TextInput
+            label="차수"
+            placeholder={nextRoundLabel(draft)}
+            maxLength={ROUND_LABEL_MAX}
+            value={form.roundLabel}
+            onChange={(event) => change({ roundLabel: event.target.value })}
+            onKeyDown={submitOnEnter}
+          />
+        </div>
+        <TextInput
+          label="내용"
+          placeholder="저녁, 택시…"
+          maxLength={TITLE_MAX}
+          value={form.title}
+          onChange={(event) => change({ title: event.target.value })}
+          onKeyDown={submitOnEnter}
+        />
+      </div>
+      <AmountInput
+        large
+        label="금액"
+        value={form.amount}
+        onChange={(amount) => change({ amount })}
+        onEnter={submit}
+      />
+      <div role="group" aria-label="결제한 사람" className="flex flex-col gap-2">
+        <span className="text-sm font-semibold text-sub">결제한 사람</span>
+        <div className="flex flex-wrap gap-2">
+          {members.map((member) => (
+            <Chip
+              key={member.id}
+              selected={member.id === payerId}
+              onClick={() => change({ payerId: member.id })}
+            >
+              {member.name}
+            </Chip>
+          ))}
+        </div>
+      </div>
+      <div role="group" aria-label="함께한 사람" className="flex flex-col gap-2">
+        <span className="text-sm font-semibold text-sub">
+          함께한 사람 {participants.length}명 · 빠진 사람만 눌러 주세요
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {members.map((member) => (
+            <Chip
+              key={member.id}
+              selected={!form.excludedIds.includes(member.id)}
+              onClick={() =>
+                change({
+                  excludedIds: form.excludedIds.includes(member.id)
+                    ? form.excludedIds.filter((id) => id !== member.id)
+                    : [...form.excludedIds, member.id],
+                })
+              }
+            >
+              {member.name}
+            </Chip>
+          ))}
+        </div>
+      </div>
+      <Segmented
+        label="나누기"
+        value={form.splitType}
+        options={[
+          { value: 'equal', label: '균등' },
+          { value: 'exact', label: '직접 지정' },
+        ]}
+        onChange={(splitType) => change({ splitType })}
+      />
+      {form.splitType === 'exact' && (
+        <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+          {participants.map((member) => (
+            <AmountInput
+              key={member.id}
+              label={member.name}
+              value={form.exact[member.id] ?? ''}
+              onChange={(value) => change({ exact: { ...form.exact, [member.id]: value } })}
+              onEnter={submit}
+            />
+          ))}
+          <p
+            role="status"
+            className={`font-semibold ${remainder === 0 ? 'text-sub' : 'text-send'}`}
+          >
+            {remainder === 0
+              ? '금액이 딱 맞아요.'
+              : remainder > 0
+                ? `${formatWon(remainder)} 더 나눠야 해요.`
+                : `${formatWon(-remainder)} 더 많이 나눴어요.`}
+          </p>
+        </div>
+      )}
+      <ErrorText>{error}</ErrorText>
+      <Button variant="primary" onClick={submit}>
+        {form.editingId ? '수정 완료' : '지출 추가'}
+      </Button>
+      {form.editingId && (
+        <Button variant="plain" onClick={() => change(emptyForm())}>
+          수정 취소
+        </Button>
+      )}
+    </Card>
+  );
+}

@@ -1,5 +1,6 @@
 import js from '@eslint/js';
 import prettier from 'eslint-config-prettier';
+import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
 /** 정산 엔진은 순수 함수여야 한다: 외부 모듈·브라우저·네트워크·시간·난수 금지 (AGENTS.md §2). */
@@ -25,9 +26,19 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   {
     // fast-check 5 의 assert 는 비동기다. await 를 빠뜨리면 실패해도 테스트가 통과하므로 린트로 막는다.
-    files: ['src/**/*.ts'],
+    files: ['src/core/**/*.ts', 'src/worker/**/*.ts'],
     languageOptions: { parserOptions: { projectService: true } },
     rules: { '@typescript-eslint/no-floating-promises': 'error' },
+  },
+  {
+    files: ['src/app/**/*.{ts,tsx}', 'src/lib/**/*.ts'],
+    languageOptions: { parserOptions: { project: './tsconfig.app.json' } },
+    rules: { '@typescript-eslint/no-floating-promises': 'error' },
+  },
+  {
+    files: ['src/app/**/*.{ts,tsx}'],
+    plugins: { 'react-hooks': reactHooks },
+    rules: reactHooks.configs.recommended.rules,
   },
   {
     files: ['src/core/calc/**/*.ts'],

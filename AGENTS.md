@@ -5,6 +5,8 @@
 ## 1. 구조
 
 - `src/core/calc/`: 정산 계산 엔진. 브라우저·DOM·Worker·D1 의존성이 없는 순수 TypeScript이며 외부 런타임 의존성은 0입니다.
+- `src/app/`: React 프론트엔드(Vite + Tailwind + PWA). 진입점은 `index.html` → `src/app/main.tsx`.
+- `src/lib/`: 화면이 쓰는 API 클라이언트·키·링크·로컬 저장소·빠른 N빵 로직. React 와 DOM 에 의존하지 않습니다.
 - `docs/RULES.md`: 정산 규칙 명세. 구현과 1:1로 대응합니다.
 - `src/worker/`: 단일 Worker의 API(`/api/*`)와 만료 정리 Cron. 설계는 `docs/BACKEND_0C.md`.
 - `migrations/`: D1 스키마. 이미 병합된 파일은 수정하지 않고 새 번호로 추가합니다.
@@ -25,6 +27,7 @@
 
 - 시크릿과 실계좌번호를 코드·문서·테스트에 넣지 않습니다. 테스트용 계좌번호는 숫자를 모두 0으로 씁니다.
 - `python3 scripts/scan_secrets.py`는 Git이 추적하는 파일만 검사합니다. 새 파일은 스테이징한 뒤 검사합니다.
+- 계좌번호와 서버 응답은 localStorage 에 저장하지 않습니다. 저장은 `src/lib/storage.ts` 를 거칩니다. PWA 는 `prompt` 방식이며 `/api/*` 를 캐시하지 않습니다.
 - 방 키는 헤더로만 받고 DB에는 SHA-256 해시만 저장합니다. 전체 계좌번호는 `transfer-sheet` API만 반환합니다.
 - 앱 안에 관리자 화면, `/api/admin/*`, 관리자용 시크릿을 만들지 않습니다. 운영 조회는 `scripts/admin-stats.sql`로만 합니다.
 - 로그와 `system_meta`에는 오류 코드만 남깁니다. 방 ID·입력값·오류 원문을 남기지 않습니다.
@@ -42,6 +45,7 @@
   - `python3 scripts/sync_ai_docs.py --check`
   - `python3 scripts/scan_secrets.py`
   - `python3 scripts/check_infra.py`
+  - `npm run build`
   - `npm run deploy:dry-run`
 
 ## 5. 보고 형식 (필수)

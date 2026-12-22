@@ -1,0 +1,64 @@
+import { ChevronLeft } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { defaultQuickTitle } from '../../lib/format';
+import { Button, Card, Segmented, Switch } from '../components/ui';
+import { useQuickStore } from '../stores/useQuickStore';
+import { ExpenseFormCard } from './quick/ExpenseFormCard';
+import { ExpenseListCard } from './quick/ExpenseListCard';
+import { MembersCard } from './quick/MembersCard';
+import { ResultCard } from './quick/ResultCard';
+import { ShareCard } from './quick/ShareCard';
+
+export function QuickPage() {
+  const { draft, publishing, update, reset } = useQuickStore();
+  const fallbackTitle = defaultQuickTitle(new Date());
+  return (
+    <main className="flex flex-col gap-3">
+      <header className="flex items-center gap-1 py-2">
+        <Link to="/" aria-label="홈으로" className="flex size-11 items-center justify-center">
+          <ChevronLeft aria-hidden />
+        </Link>
+        <h1 className="mr-auto text-xl font-bold">빠른 N빵</h1>
+        <Button
+          variant="plain"
+          disabled={publishing || draft.pending !== null}
+          onClick={() => {
+            if (window.confirm('입력한 내용을 모두 지우고 새로 계산할까요?')) reset();
+          }}
+        >
+          새로 계산
+        </Button>
+      </header>
+      {/* 저장을 시작한 뒤에는 보낸 내용과 화면이 달라지지 않게 편집을 막는다. */}
+      <fieldset disabled={draft.pending !== null} className="flex min-w-0 flex-col gap-3">
+        <MembersCard />
+        <ExpenseFormCard />
+        <ExpenseListCard />
+        <Card title="계산 방식">
+          <Segmented
+            label="금액 맞춤 단위"
+            value={draft.roundingUnit}
+            options={[
+              { value: 1, label: '1원' },
+              { value: 10, label: '10원' },
+              { value: 100, label: '100원' },
+            ]}
+            onChange={(roundingUnit) => update((current) => ({ ...current, roundingUnit }))}
+          />
+          <Switch
+            label="이체 줄이기"
+            description="끄면 총무에게 모아서 주고받아요."
+            checked={draft.mergeTransfers}
+            onChange={(mergeTransfers) => update((current) => ({ ...current, mergeTransfers }))}
+          />
+        </Card>
+      </fieldset>
+      {draft.expenses.length > 0 && (
+        <>
+          <ResultCard draft={draft} title={draft.title.trim() || fallbackTitle} />
+          <ShareCard fallbackTitle={fallbackTitle} />
+        </>
+      )}
+    </main>
+  );
+}
