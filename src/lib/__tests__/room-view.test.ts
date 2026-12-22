@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { BalanceView, RoomExpense, RoomTransfer, RoomView } from '../api-types';
-import { breakdownOf, dateLabel, groupExpenses, progressTotals, transferGap } from '../room-view';
-import { token } from './memory';
+import {
+  breakdownOf,
+  dateLabel,
+  groupExpenses,
+  poolOf,
+  progressTotals,
+  transferGap,
+} from '../room-view';
+import { PLAIN_EXPENSE, token } from './memory';
 
 const host = token('host');
 const amy = token('amy');
@@ -12,6 +19,7 @@ const expense = (patch: Partial<RoomExpense>): RoomExpense => ({
   payer_id: host,
   amount_krw: 3000,
   split_type: 'equal',
+  ...PLAIN_EXPENSE,
   memo: null,
   expense_date: '2026-12-22',
   title: null,
@@ -28,6 +36,7 @@ const transfer = (from: string, to: string, amount: number, patch = {}): RoomTra
   from_member_id: from,
   to_member_id: to,
   amount_krw: amount,
+  transfer_type: 'settlement',
   status: 'confirmed',
   snapshot_id: null,
   version: 2,
@@ -72,6 +81,13 @@ describe('송금 뒤 차액', () => {
     expect(transferGap(view({ [host]: 1500, [amy]: -500, [bob]: -1000 }, sent))).toBe(500);
     // 지출이 지워져 돌려받아야 한다.
     expect(transferGap(view({ [host]: -700, [amy]: 700 }, sent))).toBe(700);
+  });
+
+  it('회비와 미리 보낸 돈은 정산 송금이 아니므로 차액으로 보지 않는다', () => {
+    for (const transfer_type of ['pool_deposit', 'advance'] as const) {
+      const sent = [transfer(amy, host, 1000, { transfer_type })];
+      expect(transferGap(view({ [host]: 500, [amy]: -500 }, sent))).toBe(0);
+    }
   });
 
   it('확인 대기·취소 송금은 차액으로 보지 않는다', () => {
@@ -126,7 +142,7 @@ describe('지출 묶음', () => {
     const items = breakdownOf(
       [
         expense({ payer_id: amy }),
-        expense({ shares: [{ member_id: amy, amount_krw: 10 }] }),
+        expense({ shares: [{ member_id: amy, amount_krw: 10, weight: null, deducted_amount: 0 }] }),
         expense({}),
       ],
       amy,
@@ -146,4 +162,24 @@ describe('지출 묶음', () => {
       ]),
     ).toEqual({ confirmed: 11, pending: 2, remaining: 7 });
   });
+});
+
+it('회비 잔액은 확인된 회비에서 회비로 낸 지출을 뺀다', () => {
+  const pool = { transfer_type: 'pool_deposit' };
+  const paid = { paid_from_pool: true };
+  expect(
+    poolOf({
+      transfers: [
+        transfer(host, host, 5000, pool),
+        transfer(amy, host, 5000, pool),
+        transfer(bob, host, 5000, { ...pool, status: 'pending' }),
+        transfer(bob, host, 700),
+      ],
+      expenses: [
+        expense({ ...paid, amount_krw: 6000 }),
+        expense({ ...paid, amount_krw: -500 }),
+        expense({ amount_krw: 9999 }),
+      ],
+    }),
+  ).toEqual({ deposited: 10_000, spent: 5500, left: 4500 });
 });

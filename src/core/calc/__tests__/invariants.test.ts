@@ -2,7 +2,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { applyRounding, calculateSettlement, createTransferPlan, splitExpense } from '../index';
 import type { NetBalance, RoundingMode, RoundingUnit } from '../index';
-import { settlementInput, smallBalances } from './arbitraries';
+import { refundOf, settlementInput, smallBalances } from './arbitraries';
 import { settle } from './helpers';
 
 const RUNS = { numRuns: 1_000 };
@@ -152,6 +152,21 @@ describe('보조 속성', () => {
           ).toEqual(splitExpense(amount, { method: 'equal', memberIds }));
         },
       ),
+      RUNS,
+    );
+  });
+
+  it('모든 지출을 같은 조건으로 환불하면 이체만 남는다', async () => {
+    await fc.assert(
+      fc.property(settlementInput, (input) => {
+        // 이미 환불인 지출은 부호를 다시 뒤집으면 원래 지출이 된다.
+        const undone = [...input.expenses, ...input.expenses.map(refundOf)];
+        expect(
+          calculateSettlement({ ...input, expenses: undone }).rawBalances.map(({ net }) => net),
+        ).toEqual(
+          calculateSettlement({ ...input, expenses: [] }).rawBalances.map(({ net }) => net),
+        );
+      }),
       RUNS,
     );
   });

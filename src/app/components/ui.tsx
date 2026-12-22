@@ -1,4 +1,9 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+} from 'react';
 
 /**
  * primary 는 흰 글자 대 #3182F6 대비가 3.7:1 이라, WCAG 의 큰 글자 기준(19px 굵게, 3:1)으로 쓴다.
@@ -50,6 +55,18 @@ export function TextInput({
         className={`${INPUT_CLASS} font-normal text-ink ${className}`}
         {...props}
       />
+    </label>
+  );
+}
+
+export function SelectInput({
+  label,
+  ...props
+}: SelectHTMLAttributes<HTMLSelectElement> & { label: string }) {
+  return (
+    <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-semibold text-sub">
+      {label}
+      <select aria-label={label} className={`${INPUT_CLASS} font-normal text-ink`} {...props} />
     </label>
   );
 }

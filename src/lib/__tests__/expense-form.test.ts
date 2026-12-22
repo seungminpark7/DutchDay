@@ -1,19 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import type { RoomExpense, RoomMember } from '../api-types';
 import {
+  amountOf,
+  appliedOptions,
   buildExpenseBody,
   createExpenseDrafts,
   emptySheetForm,
   formFromExpense,
   markSent,
   newDraft,
+  previewShares,
   remainderOf,
   resumeDraft,
   selectableMembers,
 } from '../expense-form';
 import type { SheetForm } from '../expense-form';
 import { createJsonStorage } from '../storage';
-import { memoryStore, token } from './memory';
+import { memoryStore, PLAIN_EXPENSE, token } from './memory';
 
 const member = (label: string, deleted = false): RoomMember => ({
   member_id: token(label),
@@ -22,6 +25,8 @@ const member = (label: string, deleted = false): RoomMember => ({
   sort_order: 0,
   bank: null,
   account_updated_at: null,
+  default_weight: 10,
+  has_kakaopay: false,
   version: 1,
   deleted_at: deleted ? 1 : null,
 });
@@ -41,6 +46,7 @@ const expense: RoomExpense = {
   payer_id: c,
   amount_krw: 9000,
   split_type: 'exact',
+  ...PLAIN_EXPENSE,
   memo: '메모',
   expense_date: '2026-12-21',
   title: '저녁',
@@ -49,8 +55,8 @@ const expense: RoomExpense = {
   created_at: 1,
   updated_at: 1,
   shares: [
-    { member_id: a, amount_krw: 9000 },
-    { member_id: c, amount_krw: 0 },
+    { member_id: a, amount_krw: 9000, weight: null, deducted_amount: 0 },
+    { member_id: c, amount_krw: 0, weight: null, deducted_amount: 0 },
   ],
 };
 
@@ -66,6 +72,8 @@ describe('지출 입력', () => {
         title: null,
         round_label: null,
         memo: null,
+        fx: null,
+        paid_from_pool: false,
       },
     });
   });
@@ -114,6 +122,137 @@ describe('지출 입력', () => {
     });
   });
 
+  it('기본 인분이 다른 멤버가 있으면 처음부터 인분으로 나눈다', () => {
+    const couple = active.map((item, index) => ({ ...item, default_weight: index ? 20 : 10 }));
+    const start = { ...emptySheetForm('2026-12-22', a, couple), amount: '30,000' };
+    expect(start.splitType).toBe('weight');
+    expect(emptySheetForm('2026-12-22', a, active).splitType).toBe('equal');
+    expect(previewShares(start, couple)).toEqual(
+      new Map([
+        [a, 10000],
+        [b, 20000],
+      ]),
+    );
+    expect(buildExpenseBody({ ...start, portions: { [a]: 5 } }, couple)).toMatchObject({
+      value: {
+        split: {
+          type: 'weight',
+          weights: [
+            { member_id: a, weight: 5 },
+            { member_id: b, weight: 20 },
+          ],
+        },
+      },
+    });
+  });
+
+  it('혼자 먹은 것은 참여자 것만 보내고, 지출보다 크면 거부한다', () => {
+    const solo = form({ deductions: { [a]: '4,000', [b]: '', [c]: '9,999' } });
+    expect(buildExpenseBody(solo, active)).toMatchObject({
+      value: {
+        split: { type: 'equal', deductions: [{ member_id: a, amount_krw: 4000 }] },
+      },
+    });
+    expect(previewShares(solo, active)?.get(a)).toBe(7000);
+    const over = buildExpenseBody(form({ deductions: { [a]: '10,001' } }), active);
+    expect(over).toEqual({ ok: false, message: '혼자 먹은 금액이 지출 금액보다 커요.' });
+  });
+
+  it('환불은 금액·선차감·직접 지정·외화의 부호를 모두 바꾸고 -0 을 만들지 않는다', () => {
+    const refund = buildExpenseBody(
+      form({
+        refund: true,
+        deductions: { [a]: '1,000' },
+        currency: 'JPY',
+        foreign: '1,000',
+        rate: '912.34',
+        billed: '9,300',
+      }),
+      active,
+    );
+    expect(refund).toMatchObject({
+      value: {
+        amount_krw: -9300,
+        split: { deductions: [{ member_id: a, amount_krw: -1000 }] },
+        fx: { original_amount: -1000, fx_rate_snapshot: 9_123_400, billed_krw_amount: -9300 },
+      },
+    });
+    const exact = buildExpenseBody(
+      form({ refund: true, splitType: 'exact', exact: { [a]: '10,000', [b]: '0' } }),
+      active,
+    );
+    expect(exact).toMatchObject({
+      value: {
+        split: {
+          shares: [
+            { member_id: a, amount_krw: -10000 },
+            { member_id: b, amount_krw: 0 },
+          ],
+        },
+      },
+    });
+  });
+
+  it('외화는 청구액이 있으면 청구액, 없으면 환산 금액을 쓴다', () => {
+    const fx = form({ amount: '1', currency: 'USD', foreign: '19.99', rate: '1,385.5' });
+    expect(amountOf(fx)).toBe(27_696);
+    expect(amountOf({ ...fx, billed: '28,000' })).toBe(28_000);
+    expect(buildExpenseBody({ ...fx, foreign: '19.999' }, active)).toMatchObject({ ok: false });
+    expect(buildExpenseBody({ ...fx, rate: '' }, active)).toMatchObject({ ok: false });
+    expect(buildExpenseBody({ ...fx, foreign: '0.01', rate: '1' }, active)).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it('저장된 지출을 폼으로 읽었다가 그대로 보내면 같은 내용이 된다', () => {
+    const saved: RoomExpense = {
+      ...expense,
+      payer_id: a,
+      amount_krw: -93_000,
+      split_type: 'weight',
+      paid_from_pool: true,
+      currency: 'JPY',
+      original_amount: -10_000,
+      original_minor_digits: 0,
+      fx_rate_snapshot: 9_123_400,
+      billed_krw_amount: -93_000,
+      shares: [
+        { member_id: a, amount_krw: -63_000, weight: 20, deducted_amount: -3000 },
+        { member_id: b, amount_krw: -30_000, weight: 10, deducted_amount: 0 },
+      ],
+    };
+    const read = formFromExpense(saved, members);
+    expect(read).toMatchObject({ refund: true, foreign: '10,000', rate: '912.34' });
+    expect(buildExpenseBody(read, active)).toMatchObject({
+      ok: true,
+      value: {
+        amount_krw: -93_000,
+        paid_from_pool: true,
+        split: {
+          type: 'weight',
+          weights: [
+            { member_id: a, weight: 20 },
+            { member_id: b, weight: 10 },
+          ],
+          deductions: [{ member_id: a, amount_krw: -3000 }],
+        },
+        fx: {
+          currency: 'JPY',
+          original_amount: -10_000,
+          fx_rate_snapshot: 9_123_400,
+          billed_krw_amount: -93_000,
+        },
+      },
+    });
+    expect(appliedOptions(read, members)).toEqual([
+      '환불',
+      '회비에서',
+      'JPY',
+      '인분',
+      '혼자 먹은 것',
+    ]);
+  });
+
   it('본문이 같으면 op_id 를 다시 쓰고, 바뀌면 새로 만든다', () => {
     const body = buildExpenseBody(form(), active);
     if (!body.ok) throw new Error(body.message);
@@ -151,6 +290,44 @@ describe('작성 중 지출 임시 저장', () => {
     expect(resumeDraft(picked, '2026-12-22').form.date).toBe('2026-12-19');
     // 이미 보낸 요청은 같은 본문으로 다시 보내야 한다.
     expect(resumeDraft({ ...untouched, sent: '{}' }, '2026-12-22').form.date).toBe('2026-12-20');
+  });
+
+  it('Phase 2 칸도 저장하고, 그 전에 저장한 값은 기본값으로 읽는다', () => {
+    const backend = memoryStore();
+    const drafts = createExpenseDrafts(createJsonStorage(backend), token('room'));
+    const filled = form({
+      refund: true,
+      splitType: 'weight',
+      portions: { [a]: 20 },
+      deductions: { [b]: '1,000' },
+      currency: 'VND',
+      foreign: '1500000000',
+      rate: '5.43',
+      billed: '81,450,000',
+    });
+    drafts.put('new', newDraft(filled));
+    // 긴 금액이 계좌번호로 가려지지 않는다.
+    expect(drafts.get('new')?.form).toEqual({ ...filled, foreign: '1,500,000,000' });
+
+    const key = `dutchday:expense-draft:v1:${token('room')}`;
+    const old = JSON.parse(backend.getItem(key) ?? '') as {
+      drafts: { new: { form: Record<string, unknown> } };
+    };
+    for (const field of ['refund', 'fromPool', 'portions', 'deductions', 'currency', 'foreign']) {
+      delete old.drafts.new.form[field];
+    }
+    old.drafts.new.form.splitType = 'equal';
+    backend.setItem(key, JSON.stringify(old));
+    expect(drafts.get('new')?.form).toMatchObject({
+      amount: '10,000',
+      splitType: 'equal',
+      refund: false,
+      fromPool: false,
+      portions: {},
+      deductions: {},
+      currency: '',
+      foreign: '',
+    });
   });
 
   it('깨진 저장값은 무시한다', () => {

@@ -13,6 +13,7 @@ import {
   openTab,
   storageDump,
   storedRoom,
+  VERSION_HEADER,
 } from './helpers';
 
 test.beforeEach(({ page }) => {
@@ -95,6 +96,7 @@ test('2) 초대 키만 가진 참여자: 이름 선택, 총무 전용 액션 비
   // 화면을 우회해도 서버가 막는다.
   const forbidden = await guest.request.patch(`/api/rooms/${room.roomId}`, {
     headers: {
+      ...VERSION_HEADER,
       'X-Invite-Key': room.inviteKey,
       'X-Op-Id': room.hostKey,
       'X-Base-Version': '1',
@@ -123,7 +125,7 @@ test('3) 계좌 등록 → 마스킹 → 송금 시트 전체 계좌(no-store, �
   await expect(me).not.toContainText(FAKE_ACCOUNT);
 
   const view = await page.request.get(`/api/rooms/${room.roomId}`, {
-    headers: { 'X-Invite-Key': room.inviteKey },
+    headers: { ...VERSION_HEADER, 'X-Invite-Key': room.inviteKey },
   });
   expect(await view.text()).not.toContain(FAKE_ACCOUNT);
 

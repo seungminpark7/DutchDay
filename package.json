@@ -28,6 +28,7 @@
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.8",
+    "@types/papaparse": "^5.5.3",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
@@ -35,6 +36,7 @@
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "fast-check": "^5.0.1",
+    "fflate": "0.8.4",
     "jsdom": "^31.3.0",
     "prettier": "^3.10.3",
     "tailwindcss": "^4.3.5",
@@ -49,9 +51,11 @@
   },
   "dependencies": {
     "lucide-react": "^1.95.0",
+    "papaparse": "5.7.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8",
+    "read-excel-file": "9.3.19",
     "zustand": "^5.1.1"
   }
 }

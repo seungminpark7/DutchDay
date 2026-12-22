@@ -1,4 +1,5 @@
 /** docs/BACKEND_0C.md 의 요청·응답 모양. 서버 타입과의 일치는 worker 계약 테스트가 확인한다. */
+import type { FxCurrency } from '../core/calc';
 
 export type RoomMode = 'quick' | 'trip';
 export type RoundingUnit = 1 | 10 | 100 | 1000;
@@ -10,28 +11,54 @@ export interface CreateRoomBody {
   title: string;
   mode: RoomMode;
   /** 첫 번째가 방장이다. */
-  members: { member_id: string; name: string }[];
+  members: { member_id: string; name: string; default_weight?: number }[];
   rounding_unit?: RoundingUnit;
   rounding_mode?: RoundingMode;
   transfer_mode?: TransferMode;
 }
 
+export interface MemberAmount {
+  member_id: string;
+  amount_krw: number;
+}
+
+/** 환불이면 금액이 모두 0 이하다. deductions 는 혼자 먹은 것(선차감). */
 export type SplitBody =
-  | { type: 'equal'; member_ids: string[] }
-  | { type: 'exact'; shares: { member_id: string; amount_krw: number }[] };
+  | { type: 'equal'; member_ids: string[]; deductions?: MemberAmount[] }
+  | { type: 'exact'; shares: MemberAmount[] }
+  | {
+      type: 'weight';
+      /** 10 = 1인분. */
+      weights: { member_id: string; weight: number }[];
+      deductions?: MemberAmount[];
+    };
+
+export interface FxBody {
+  currency: FxCurrency;
+  /** 통화 최소 단위 정수. 환불이면 음수. */
+  original_amount: number;
+  /** 외화 1단위당 원화 × 1,000,000. */
+  fx_rate_snapshot: number;
+  /** 실제 카드 청구액. 있으면 amount_krw 와 같아야 한다. */
+  billed_krw_amount?: number | null;
+}
 
 export interface CreateExpenseBody {
   expense_id: string;
   payer_id: string;
+  /** 음수는 환불. */
   amount_krw: number;
   split: SplitBody;
+  /** 빼거나 null 이면 원화 지출이다. */
+  fx?: FxBody | null;
+  paid_from_pool?: boolean;
   expense_date: string;
   title?: string | null;
   round_label?: string | null;
   memo?: string | null;
 }
 
-/** 지출 수정. amount_krw 와 split 은 함께 보낸다. null 은 지운다는 뜻이다. */
+/** 지출 수정. amount_krw, split, fx 는 한 묶음으로 보낸다. null 은 지운다는 뜻이다. */
 export type PatchExpenseBody = Omit<CreateExpenseBody, 'expense_id'>;
 
 export interface PatchRoomBody {
@@ -48,17 +75,30 @@ export interface BankBody {
   account_holder: string;
 }
 
+/** 보낸 항목만 바꾼다. null 은 지운다. */
+export interface PatchMemberBody {
+  bank?: BankBody | null;
+  kakaopay_link?: string | null;
+  /** 새 지출의 기본 인분. 10 = 1인분. */
+  default_weight?: number;
+}
+
 export interface ReissueKeysBody {
   new_invite_key?: string;
   new_host_key?: string;
 }
+
+/** settlement: 정산 송금, pool_deposit: 모아둔 회비, advance: 미리 보낸 돈. */
+export type TransferType = 'settlement' | 'pool_deposit' | 'advance';
 
 export interface CreateTransferBody {
   transfer_id: string;
   from_member_id: string;
   to_member_id: string;
   amount_krw: number;
-  transfer_type: 'settlement';
+  transfer_type: TransferType;
+  /** 생략하면 pending. confirmed 는 총무 키가 필요하다. */
+  status?: 'pending' | 'confirmed';
 }
 
 export interface WriteResult {
@@ -78,6 +118,9 @@ export interface RoomMember {
   /** 방 조회는 끝 4자리만 준다. 전체 번호는 송금 시트에만 있다. */
   bank: { bank_name: string; account_no_masked: string; account_holder: string } | null;
   account_updated_at: number | null;
+  default_weight: number;
+  /** 링크 원문은 송금 시트에만 있다. */
+  has_kakaopay: boolean;
   version: number;
   deleted_at: number | null;
 }
@@ -87,6 +130,12 @@ export interface RoomExpense {
   payer_id: string;
   amount_krw: number;
   split_type: 'equal' | 'exact' | 'weight';
+  paid_from_pool: boolean;
+  currency: FxCurrency | null;
+  original_amount: number | null;
+  original_minor_digits: number | null;
+  fx_rate_snapshot: number | null;
+  billed_krw_amount: number | null;
   memo: string | null;
   expense_date: string;
   title: string | null;
@@ -94,7 +143,12 @@ export interface RoomExpense {
   version: number;
   created_at: number;
   updated_at: number;
-  shares: { member_id: string; amount_krw: number }[];
+  shares: {
+    member_id: string;
+    amount_krw: number;
+    weight: number | null;
+    deducted_amount: number;
+  }[];
 }
 
 export type TransferStatus = 'pending' | 'confirmed' | 'cancelled';
@@ -104,6 +158,7 @@ export interface RoomTransfer {
   from_member_id: string;
   to_member_id: string;
   amount_krw: number;
+  transfer_type: TransferType;
   status: TransferStatus;
   snapshot_id: string | null;
   version: number;
@@ -174,4 +229,5 @@ export interface TransferSheetView {
     account_holder: string;
     account_updated_at: number | null;
   }[];
+  kakaopay: { member_id: string; link: string; updated_at: number | null }[];
 }

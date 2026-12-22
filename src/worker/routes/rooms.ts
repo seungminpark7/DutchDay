@@ -2,11 +2,19 @@ import { HOST_KEY_HEADER, INVITE_KEY_HEADER } from '../auth';
 import { constantTimeEqual, sha256Hex } from '../crypto';
 import type { Env } from '../env';
 import { badRequest, HttpError, json, parseJson, readBody } from '../http';
-import { ACTIVE_TTL_MS, MAX_ACTIVE_MEMBERS } from '../limits';
+import { ACTIVE_TTL_MS, DEFAULT_WEIGHT, MAX_ACTIVE_MEMBERS } from '../limits';
 import type { MemberRow, RoomRow, WriteOpRow } from '../rows';
 import { buildSettlement } from '../settlement';
 import type { RoomState } from '../state';
-import { asArray, asFields, asOneOf, asText, asToken, maskBankAccount } from '../validate';
+import {
+  asArray,
+  asDefaultWeight,
+  asFields,
+  asOneOf,
+  asText,
+  asToken,
+  maskBankAccount,
+} from '../validate';
 import {
   BASE_VERSION_HEADER,
   commitWrite,
@@ -59,8 +67,12 @@ export async function createRoom(
   const transferMode = asOneOf(fields.transfer_mode ?? 'hub', 'transfer_mode', TRANSFER_MODES);
   // 첫 번째 멤버가 방장이다(v1.5: 첫 닉네임 = 나(총무)).
   const members = asArray(fields.members, 'members', MAX_ACTIVE_MEMBERS).map((item) => {
-    const member = asFields(item, 'members[]', ['member_id', 'name']);
-    return { id: asToken(member.member_id, 'member_id'), name: asText(member.name, 'name', 20) };
+    const member = asFields(item, 'members[]', ['member_id', 'name', 'default_weight']);
+    return {
+      id: asToken(member.member_id, 'member_id'),
+      name: asText(member.name, 'name', 20),
+      weight: asDefaultWeight(member.default_weight ?? DEFAULT_WEIGHT),
+    };
   });
   if (new Set(members.map(({ id }) => id)).size !== members.length) {
     throw badRequest('member_id 가 중복되었습니다.');
@@ -103,8 +115,10 @@ export async function createRoom(
         ),
       db
         .prepare(
-          `INSERT INTO members (member_id, room_id, name, is_host, sort_order, created_at)
-           SELECT value ->> 'id', ?, value ->> 'name', key = 0, key, ? FROM json_each(?)`,
+          `INSERT INTO members (member_id, room_id, name, is_host, sort_order, created_at,
+             default_weight)
+           SELECT value ->> 'id', ?, value ->> 'name', key = 0, key, ?, value ->> 'weight'
+           FROM json_each(?)`,
         )
         .bind(roomId, now, JSON.stringify(members)),
     ]);
@@ -156,6 +170,9 @@ function toMemberView(member: MemberRow): Record<string, unknown> {
             account_holder: member.account_holder,
           },
     account_updated_at: member.account_updated_at,
+    default_weight: member.default_weight,
+    // 링크 원문은 송금 시트에서만 준다.
+    has_kakaopay: member.kakaopay_link !== null,
     version: member.version,
     created_at: member.created_at,
     deleted_at: member.deleted_at,
@@ -186,8 +203,14 @@ export function getRoom(state: RoomState): Response {
     members: members.map(toMemberView),
     expenses: expenses.map((expense) => ({
       ...expense,
+      paid_from_pool: expense.paid_from_pool === 1,
       shares: (sharesByExpense.get(expense.expense_id) ?? []).map(
-        ({ member_id, amount_krw, weight }) => ({ member_id, amount_krw, weight }),
+        ({ member_id, amount_krw, weight, deducted_amount }) => ({
+          member_id,
+          amount_krw,
+          weight,
+          deducted_amount,
+        }),
       ),
     })),
     transfers,
@@ -195,7 +218,10 @@ export function getRoom(state: RoomState): Response {
   });
 }
 
-/** 송금 시트 전용. 전체 계좌번호를 돌려주는 유일한 API 이며, 송금 계획의 받는 사람 계좌만 담는다. */
+/**
+ * 송금 시트 전용. 전체 계좌번호와 카카오페이 링크를 돌려주는 유일한 API 이며, 송금 계획의 받는 사람
+ * 것만 담는다.
+ */
 export function getTransferSheet(state: RoomState): Response {
   const { room, members } = state;
   const { basis, transfers } = buildSettlement(state);
@@ -214,6 +240,13 @@ export function getTransferSheet(state: RoomState): Response {
           account_no: member.account_no,
           account_holder: member.account_holder,
           account_updated_at: member.account_updated_at,
+        })),
+      kakaopay: members
+        .filter((member) => recipients.has(member.member_id) && member.kakaopay_link !== null)
+        .map((member) => ({
+          member_id: member.member_id,
+          link: member.kakaopay_link,
+          updated_at: member.kakaopay_updated_at,
         })),
     },
     200,
@@ -293,6 +326,7 @@ export async function patchRoom(context: WriteContext, body: unknown): Promise<R
   if (affectsSettlement) conditions.unshift(unlocked);
 
   return commitWrite(context, {
+    action: 'host_member_id' in fields ? 'room.delegate' : 'room.update',
     entityId: room.room_id,
     baseVersion,
     conditions: [...conditions, roomVersionIs(baseVersion)],
@@ -332,6 +366,7 @@ export async function reissueKeys(context: WriteContext, body: unknown): Promise
   }
   if (inviteHash === hostHash) throw badRequest('초대키와 방장키는 서로 달라야 합니다.');
   return commitWrite(context, {
+    action: 'room.rekey',
     entityId: room.room_id,
     baseVersion,
     conditions: [roomVersionIs(baseVersion)],

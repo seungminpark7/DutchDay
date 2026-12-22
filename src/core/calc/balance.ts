@@ -59,7 +59,7 @@ export function computeBalances(
 
   for (const { payerId, amountKrw, split } of expenses) {
     const shares = splitExpense(amountKrw, split);
-    addToTotal(amountKrw);
+    addToTotal(Math.abs(amountKrw));
     tallyOf(payerId).paid += amountKrw;
     for (const share of shares) tallyOf(share.memberId).share += share.amountKrw;
   }

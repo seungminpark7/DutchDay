@@ -1,0 +1,255 @@
+/** 지출 시트의 '더 보기': 날짜·차수, 통화, 나누기, 혼자 먹은 것, 환불, 회비, 메모. */
+import { useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import type { RoomExpense, RoomMember } from '../../../lib/api-types';
+import {
+  CURRENCIES,
+  formatRate,
+  isFxCurrency,
+  lastRate,
+  parseForeign,
+  parseRate,
+  quoteLabel,
+} from '../../../lib/currency';
+import {
+  MEMO_MAX,
+  participantsOf,
+  PORTIONS,
+  portionLabel,
+  portionOf,
+  previewShares,
+  remainderOf,
+} from '../../../lib/expense-form';
+import type { SheetForm } from '../../../lib/expense-form';
+import { formatWon } from '../../../lib/format';
+import { isSubmitEnter } from '../../../lib/ime';
+import { ROUND_LABEL_MAX } from '../../../lib/text';
+import { AmountInput } from '../../components/AmountInput';
+import { INPUT_CLASS, Segmented, SelectInput, Switch, TextInput } from '../../components/ui';
+
+/** 표에 없는 인분(API 로 넣은 값)도 그대로 보여 준다. */
+const portionOptions = (current: number) =>
+  PORTIONS.some((item) => item.value === current)
+    ? PORTIONS
+    : [...PORTIONS, { value: current, label: portionLabel(current) }];
+
+export function ExpenseOptions({
+  form,
+  members,
+  expenses,
+  hostMemberId,
+  showPool,
+  change,
+  onEnter,
+}: {
+  form: SheetForm;
+  members: readonly RoomMember[];
+  /** 마지막에 쓴 환율을 찾는 데 쓴다. */
+  expenses: readonly RoomExpense[];
+  hostMemberId: string;
+  /** 모아둔 회비가 있는 방에서만 회비 칸을 보인다. */
+  showPool: boolean;
+  change: (patch: Partial<SheetForm>) => void;
+  onEnter: () => void;
+}) {
+  const participants = participantsOf(form, members);
+  const remainder = remainderOf(form, members);
+  const hasDeduction = participants.some((member) => form.deductions[member.member_id]);
+  /** 입력 도중에 접히지 않게, 처음 펼칠지만 정한다. */
+  const [deductionOpen] = useState(hasDeduction);
+  const preview = form.splitType === 'weight' || hasDeduction ? previewShares(form, members) : null;
+  const enter = (event: KeyboardEvent): void => {
+    if (isSubmitEnter(event.nativeEvent)) onEnter();
+  };
+
+  const changeCurrency = (value: string): void => {
+    const currency = isFxCurrency(value) ? value : '';
+    // 원화 칸에 현지 금액을 먼저 적고 통화를 고르는 일이 많다. 적은 숫자를 옮겨 준다.
+    const typed = form.foreign || form.amount;
+    change({
+      currency,
+      foreign: currency !== '' && parseForeign(typed, currency) !== null ? typed : '',
+      rate: currency === '' ? '' : lastRate(expenses, currency),
+      billed: '',
+    });
+  };
+
+  return (
+    <>
+      <div className="flex gap-2">
+        <TextInput
+          label="날짜"
+          type="date"
+          value={form.date}
+          onChange={(event) => change({ date: event.target.value })}
+        />
+        <TextInput
+          label="차수"
+          placeholder="1차"
+          maxLength={ROUND_LABEL_MAX}
+          value={form.roundLabel}
+          onChange={(event) => change({ roundLabel: event.target.value })}
+          onKeyDown={enter}
+        />
+      </div>
+
+      <SelectInput
+        label="쓴 돈의 종류"
+        value={form.currency}
+        onChange={(event) => changeCurrency(event.target.value)}
+      >
+        <option value="">원화 (KRW)</option>
+        {CURRENCIES.map(({ code, name }) => (
+          <option key={code} value={code}>
+            {name} ({code})
+          </option>
+        ))}
+      </SelectInput>
+      {form.currency !== '' && (
+        <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+          <TextInput
+            label={`환율 (${quoteLabel(form.currency)}에 몇 원)`}
+            inputMode="decimal"
+            placeholder="은행 앱이나 검색으로 확인한 값"
+            maxLength={20}
+            value={form.rate}
+            onChange={(event) => change({ rate: event.target.value.replace(/[^\d.,]/g, '') })}
+            onBlur={() => {
+              const scaled = form.currency === '' ? null : parseRate(form.rate, form.currency);
+              if (scaled !== null && form.currency !== '') {
+                change({ rate: formatRate(scaled, form.currency) });
+              }
+            }}
+            onKeyDown={enter}
+          />
+          <AmountInput
+            label="실제 카드 청구액 (나중에 적어도 돼요)"
+            value={form.billed}
+            onChange={(billed) => change({ billed })}
+            onEnter={onEnter}
+          />
+          <p className="text-sm text-sub">
+            지금 환율로 저장해 두고 나중에 바뀌지 않아요. 청구액을 적으면 그 금액으로 다시 나눠요.
+          </p>
+        </div>
+      )}
+
+      <Segmented
+        label="나누기"
+        value={form.splitType}
+        options={[
+          { value: 'equal', label: '균등' },
+          { value: 'weight', label: '인분' },
+          { value: 'exact', label: '직접 지정' },
+        ]}
+        onChange={(splitType) => change({ splitType })}
+      />
+      {form.splitType === 'weight' && (
+        <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+          {participants.map((member) => {
+            const portion = portionOf(form, member);
+            return (
+              <label key={member.member_id} className="flex items-center justify-between gap-3">
+                <span className="min-w-0 font-semibold">{member.name}</span>
+                <select
+                  aria-label={`${member.name} 인분`}
+                  value={portion}
+                  className={`${INPUT_CLASS} max-w-36`}
+                  onChange={(event) =>
+                    change({
+                      portions: {
+                        ...form.portions,
+                        [member.member_id]: Number(event.target.value),
+                      },
+                    })
+                  }
+                >
+                  {portionOptions(portion).map(({ value, label }) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            );
+          })}
+        </div>
+      )}
+      {form.splitType === 'exact' ? (
+        <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+          {participants.map((member) => (
+            <AmountInput
+              key={member.member_id}
+              label={`${member.name} 몫`}
+              value={form.exact[member.member_id] ?? ''}
+              onChange={(value) => change({ exact: { ...form.exact, [member.member_id]: value } })}
+              onEnter={onEnter}
+            />
+          ))}
+          <p
+            role="status"
+            className={`font-semibold ${remainder === 0 ? 'text-sub' : 'text-send'}`}
+          >
+            {remainder === 0
+              ? '금액이 딱 맞아요.'
+              : remainder > 0
+                ? `${formatWon(remainder)} 더 나눠야 해요.`
+                : `${formatWon(-remainder)} 더 많이 나눴어요.`}
+          </p>
+        </div>
+      ) : (
+        <details open={deductionOpen}>
+          <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-accent">
+            혼자 먹은 것 빼기
+          </summary>
+          <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+            <p className="text-sm text-sub">
+              혼자 먹은 금액은 그 사람이 내고, 나머지만 함께 나눠요.
+            </p>
+            {participants.map((member) => (
+              <AmountInput
+                key={member.member_id}
+                label={`${member.name} 혼자 먹은 금액`}
+                value={form.deductions[member.member_id] ?? ''}
+                onChange={(value) =>
+                  change({ deductions: { ...form.deductions, [member.member_id]: value } })
+                }
+                onEnter={onEnter}
+              />
+            ))}
+          </div>
+        </details>
+      )}
+      {preview && (
+        <p role="status" className="text-sm font-semibold">
+          각자 몫:{' '}
+          {participants
+            .map((member) => `${member.name} ${formatWon(preview.get(member.member_id) ?? 0)}`)
+            .join(' · ')}
+        </p>
+      )}
+
+      <Switch
+        label="환불받은 돈이에요"
+        description="함께 쓴 돈을 돌려받았을 때. 나눠 낸 만큼 돌려줘요."
+        checked={form.refund}
+        onChange={(refund) => change({ refund })}
+      />
+      {showPool && (
+        <Switch
+          label="모아둔 회비에서 냈어요"
+          description="결제한 사람은 회비를 맡은 총무가 돼요."
+          checked={form.fromPool}
+          onChange={(fromPool) => change({ fromPool, ...(fromPool && { payerId: hostMemberId }) })}
+        />
+      )}
+      <TextInput
+        label="메모"
+        maxLength={MEMO_MAX}
+        value={form.memo}
+        onChange={(event) => change({ memo: event.target.value })}
+        onKeyDown={enter}
+      />
+    </>
+  );
+}

@@ -13,3 +13,13 @@ export function memoryStore(): KeyValueStore & { dump(): string; data: Map<strin
 
 /** 테스트용 고정 토큰. 서버 규칙(22자 이상, 글자 8종 이상)을 지킨다. */
 export const token = (label: string): string => `${label}-abcdefghijklmnopqrstuv`;
+
+/** 원화로 낸 보통 지출의 Phase 2 필드. */
+export const PLAIN_EXPENSE = {
+  paid_from_pool: false,
+  currency: null,
+  original_amount: null,
+  original_minor_digits: null,
+  fx_rate_snapshot: null,
+  billed_krw_amount: null,
+} as const;

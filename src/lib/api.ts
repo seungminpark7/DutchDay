@@ -1,9 +1,9 @@
 import type {
-  BankBody,
   CreateExpenseBody,
   CreateRoomBody,
   CreateTransferBody,
   PatchExpenseBody,
+  PatchMemberBody,
   PatchRoomBody,
   ReissueKeysBody,
   RoomView,
@@ -31,6 +31,12 @@ export class ApiError extends Error {
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+
+/**
+ * 화면이 이해하는 API 의 세대. 서버의 MIN_CLIENT_VERSION(src/worker/limits.ts)보다 낮으면 426 을 받는다.
+ * 옛 화면과 섞이면 안 되는 API 변경을 할 때 1 올린다. 1: Phase 1(헤더 없음), 2: Phase 2.
+ */
+export const CLIENT_VERSION = 2;
 
 const TIMEOUT_MS = 15_000;
 
@@ -75,6 +81,7 @@ export function createApiClient(
         method,
         headers: {
           ...headers,
+          'X-Client-Version': String(CLIENT_VERSION),
           ...(body !== undefined && { 'Content-Type': 'application/json' }),
         },
         ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -178,9 +185,9 @@ export function createApiClient(
       memberId: string,
       keys: RoomKeys,
       options: WriteOptions,
-      bank: BankBody | null,
+      body: PatchMemberBody,
     ) {
-      return write('PATCH', `${roomPath(roomId)}/members/${memberId}`, keys, options, { bank });
+      return write('PATCH', `${roomPath(roomId)}/members/${memberId}`, keys, options, body);
     },
     removeMember(roomId: string, memberId: string, keys: RoomKeys, options: WriteOptions) {
       return write('DELETE', `${roomPath(roomId)}/members/${memberId}`, keys, options);

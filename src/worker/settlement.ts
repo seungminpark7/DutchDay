@@ -47,7 +47,8 @@ export interface SettlementView {
  *
  * - confirmed 이체만 active 로 넘긴다. pending 과 cancelled 는 제외한다(RULES.md DD-3).
  * - 방장 본인 회비(from = to 인 pool_deposit)는 순잔액에 영향이 없고 엔진이 거부하므로 제외한다.
- * - 분담액은 저장된 값이 사실이므로 split_type 과 무관하게 exact 로 넘긴다.
+ * - 분담액은 저장된 값이 사실이므로 split_type 과 무관하게 exact 로 넘긴다. 선차감·인분·환불·환율은
+ *   저장할 때 이미 분담액에 반영했다. 회비 지출 표시(paid_from_pool)는 계산에 쓰지 않는다(DD-11).
  */
 export function calculateLive({
   room,

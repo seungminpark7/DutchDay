@@ -44,6 +44,7 @@ npx wrangler deploy --env preview
 확인할 것:
 
 - `/api/admin/stats`와 `/없는-경로`가 JSON 404
+- `X-Client-Version` 헤더 없이 `/api/rooms/...`를 부르면 426
 - 방 생성 → 조회 → 잠금 → 해제 → 삭제
 - 같은 요청을 분당 한도보다 많이 보내면 429
 - Dashboard에서 Preview Worker에 Cron이 없음
@@ -57,6 +58,8 @@ npx wrangler deploy --env production
 ```
 
 - 순서는 항상 마이그레이션 → Worker다.
+- 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
+- Phase 2 Worker를 올리면 옛 화면은 426을 받고 스스로 새로고침한다.
 - `--env` 없이 배포하지 않는다. 최상위 설정은 로컬 전용이다.
 - 정적 자산 폴더는 빌드 결과인 `dist/`다. Phase 0-A 시험 페이지(`public/spike.html`)는 저장소에만 두고 빌드에서 뺀다. 실기기 시험은 `Deploy Spike (manual)` 워크플로로 한다.
 - 화면을 고치며 볼 때는 `npx wrangler dev`를 띄운 채 `npm run dev`를 쓴다(`/api`는 8787로 넘긴다).

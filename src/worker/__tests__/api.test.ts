@@ -195,7 +195,9 @@ describe('지출 날짜·차수·제목', () => {
 describe('방장키 권한', () => {
   const HOST_ONLY: [string, string, unknown][] = [
     ['PATCH', '', { title: '새 이름' }],
+    ['POST', '/members', { member_id: 'x', name: '새멤버' }],
     ['PATCH', '/members/:member', { bank: BANK }],
+    ['PATCH', '/members/:member', { kakaopay_link: null }],
     ['PATCH', '', { host_member_id: 'x' }],
     ['DELETE', '', undefined],
     ['POST', '/lock', {}],
@@ -300,7 +302,7 @@ describe('입력 검증', () => {
     expect((await client.createRoom()).status).toBe(400);
   });
 
-  it.each([0, -1, 1.5, '1000', 1e13, null])('지출 금액 %s 를 거부한다', async (amount) => {
+  it.each([0, 1.5, '1000', 1e13, -1e13, null])('지출 금액 %s 를 거부한다', async (amount) => {
     const client = await RoomClient.create(h.env);
     const reply = await client.call('POST', '/expenses', {
       body: {
@@ -315,7 +317,7 @@ describe('입력 검증', () => {
     expect(reply.body.error.code).toBe('AMOUNT_INVALID');
   });
 
-  it('분담 합계가 다르면 엔진 코드로 거부하고, 가중치는 Phase 2 전까지 막는다', async () => {
+  it('분담 합계가 다르면 엔진 코드로 거부하고, 모르는 분담 방식은 400', async () => {
     const client = await RoomClient.create(h.env);
     const post = (split: unknown): ReturnType<RoomClient['call']> =>
       client.call('POST', '/expenses', {
@@ -332,9 +334,10 @@ describe('입력 검증', () => {
       shares: [{ member_id: client.members[0], amount_krw: 999 }],
     });
     expect([mismatch.status, mismatch.body.error.code]).toEqual([400, 'SPLIT_SUM_MISMATCH']);
-    expect((await post({ type: 'weight', shares: [] })).body.error.code).toBe(
-      'SPLIT_TYPE_NOT_ENABLED',
-    );
+    expect((await post({ type: 'percent', shares: [] })).status).toBe(400);
+    // 다른 방식의 필드를 섞어 보내면 무시하지 않고 거부한다.
+    const both = { type: 'equal', member_ids: client.members, shares: [] };
+    expect((await post(both)).status).toBe(400);
   });
 
   it('다른 방의 멤버를 분담자로 넣을 수 없다', async () => {
@@ -352,7 +355,7 @@ describe('입력 검증', () => {
     expect(reply.body.error.code).toBe('MEMBER_NOT_FOUND');
   });
 
-  it('settlement 가 아닌 이체와 자기 송금을 400 으로 거부한다', async () => {
+  it('모르는 종류의 이체와 자기 송금을 400 으로 거부한다', async () => {
     const client = await RoomClient.create(h.env);
     const post = (type: string, to: number): ReturnType<RoomClient['call']> =>
       client.call('POST', '/transfers', {
@@ -365,15 +368,15 @@ describe('입력 검증', () => {
           transfer_type: type,
         },
       });
-    expect((await post('pool_deposit', 0)).status).toBe(400);
-    expect((await post('advance', 1)).status).toBe(400);
+    expect((await post('prepayment', 1)).status).toBe(400);
+    expect((await post('advance', 0)).body.error.code).toBe('TRANSFER_SELF');
     expect((await post('settlement', 0)).body.error.code).toBe('TRANSFER_SELF');
   });
 
   it('잘못된 JSON, Content-Type, 너무 큰 본문을 거부한다', async () => {
     const client = await RoomClient.create(h.env);
     const post = (type: string, body: string): ReturnType<typeof send> =>
-      send(h.env, 'POST', `/api/rooms/${client.roomId}/members`, {
+      send(h.env, 'POST', `/api/rooms/${client.roomId}/expenses`, {
         headers: { 'X-Invite-Key': client.inviteKey, 'X-Op-Id': newId('op'), 'Content-Type': type },
         body,
       });
@@ -449,11 +452,13 @@ describe('멤버', () => {
   it('같은 이름과 50명 초과를 거부한다', async () => {
     const client = await RoomClient.create(h.env, 50);
     const over = await client.call('POST', '/members', {
+      key: 'host',
       body: { member_id: newId('m'), name: '새멤버' },
     });
     expect(over.body.error.code).toBe('MEMBER_LIMIT');
     const small = await RoomClient.create(h.env, 2);
     const duplicated = await small.call('POST', '/members', {
+      key: 'host',
       body: { member_id: newId('m'), name: '멤버1' },
     });
     expect(duplicated.body.error.code).toBe('MEMBER_NAME_TAKEN');

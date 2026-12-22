@@ -26,6 +26,16 @@ export function assertAmountKrw(value: unknown): asserts value is number {
   }
 }
 
+/** 지출액. 음수는 환불이다. */
+export function assertExpenseAmount(value: unknown): asserts value is number {
+  if (!Number.isSafeInteger(value) || value === 0) {
+    throw new CalcError(
+      'AMOUNT_INVALID',
+      `지출액은 0이 아닌 정수(원)여야 합니다: ${String(value)}`,
+    );
+  }
+}
+
 export function assertMember(ids: { has(id: MemberId): boolean }, id: MemberId): void {
   if (!ids.has(id)) {
     throw new CalcError('MEMBER_NOT_FOUND', `방에 없는 member_id 입니다: ${String(id)}`);

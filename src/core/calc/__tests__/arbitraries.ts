@@ -8,10 +8,32 @@ const amountKrw = fc.oneof(
   fc.integer({ min: 1, max: 1_000_000_000_000 }),
 );
 
+/** 분담자 일부의 선차감. 한 사람당 amount / 인원 이하라 합계가 지출액을 넘지 않는다. */
+const deductionsOf = (chosen: readonly string[], amount: number) =>
+  fc
+    .shuffledSubarray([...chosen])
+    .chain((picked) =>
+      fc.tuple(
+        ...picked.map((memberId) =>
+          fc
+            .integer({ min: 0, max: Math.floor(amount / chosen.length) })
+            .map((amountKrw) => ({ memberId, amountKrw })),
+        ),
+      ),
+    );
+
+/** amount 는 양수다. 환불은 expenseOf 가 부호를 뒤집는다. */
 function splitOf(ids: readonly string[], amount: number): fc.Arbitrary<Split> {
   const memberIds = fc.shuffledSubarray([...ids], { minLength: 1 });
   return fc.oneof(
     memberIds.map((chosen): Split => ({ method: 'equal', memberIds: chosen })),
+    memberIds.chain((chosen) =>
+      deductionsOf(chosen, amount).map((deductions): Split => ({
+        method: 'equal',
+        memberIds: chosen,
+        deductions,
+      })),
+    ),
     memberIds.chain((chosen) =>
       fc
         .array(fc.integer({ min: 0, max: amount }), {
@@ -50,13 +72,32 @@ function splitOf(ids: readonly string[], amount: number): fc.Arbitrary<Split> {
   );
 }
 
+const negate = <T extends { readonly amountKrw: number }>(items: readonly T[]): T[] =>
+  items.map((item) => ({ ...item, amountKrw: 0 - item.amountKrw }));
+
+/** 같은 조건의 환불. */
+export function refundOf(expense: Expense): Expense {
+  const { split } = expense;
+  return {
+    ...expense,
+    amountKrw: -expense.amountKrw,
+    split:
+      split.method === 'exact'
+        ? { ...split, shares: negate(split.shares) }
+        : { ...split, ...(split.deductions && { deductions: negate(split.deductions) }) },
+  };
+}
+
 function expenseOf(ids: readonly string[]): fc.Arbitrary<Expense> {
   return amountKrw.chain((amount) =>
-    fc.record({
-      payerId: fc.constantFrom(...ids),
-      amountKrw: fc.constant(amount),
-      split: splitOf(ids, amount),
-    }),
+    fc
+      .record({
+        payerId: fc.constantFrom(...ids),
+        amountKrw: fc.constant(amount),
+        split: splitOf(ids, amount),
+        refund: fc.constantFrom(false, false, false, true),
+      })
+      .map(({ refund, ...expense }) => (refund ? refundOf(expense) : expense)),
   );
 }
 

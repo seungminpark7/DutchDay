@@ -18,20 +18,22 @@ export async function loadState(db: D1Database, roomId: string): Promise<RoomSta
     db
       .prepare(
         `SELECT member_id, name, is_host, sort_order, bank_name, account_no, account_holder,
-                account_updated_at, version, created_at, deleted_at
+                account_updated_at, default_weight, kakaopay_link, kakaopay_updated_at,
+                version, created_at, deleted_at
          FROM members WHERE room_id = ? ORDER BY sort_order, member_id`,
       )
       .bind(roomId),
     db
       .prepare(
-        `SELECT expense_id, payer_id, amount_krw, split_type, memo, expense_date, round_label, title,
-                version, created_at, updated_at
+        `SELECT expense_id, payer_id, amount_krw, split_type, paid_from_pool, currency,
+                original_amount, original_minor_digits, fx_rate_snapshot, billed_krw_amount,
+                memo, expense_date, round_label, title, version, created_at, updated_at
          FROM expenses WHERE room_id = ? ORDER BY expense_date, created_at, expense_id`,
       )
       .bind(roomId),
     db
       .prepare(
-        `SELECT expense_id, member_id, amount_krw, weight
+        `SELECT expense_id, member_id, amount_krw, weight, deducted_amount
          FROM expense_shares WHERE room_id = ? ORDER BY expense_id, member_id`,
       )
       .bind(roomId),

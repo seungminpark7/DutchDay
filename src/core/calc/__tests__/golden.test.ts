@@ -4,12 +4,20 @@ import {
   calculateSettlement,
   convertToKrw,
   createTransferPlan,
+  formatFxRate,
   MAX_TOTAL_KRW,
   roundSigned,
   scaleFxRate,
   splitExpense,
 } from '../index';
-import type { Expense, RoundingMode, RoundingUnit, SettlementInput, Transfer } from '../index';
+import type {
+  Expense,
+  RoundingMode,
+  RoundingUnit,
+  SettlementInput,
+  Split,
+  Transfer,
+} from '../index';
 import { expectCode, membersOf, settle, toBalances, toLines, toRecord } from './helpers';
 
 describe('1. 1회성 N빵', () => {
@@ -343,6 +351,22 @@ function pairs(count: number): Record<string, number> {
   );
 }
 
+describe('환율 정수와 10진 표기', () => {
+  it.each([
+    [9_432_100, '9.4321'],
+    [56_123, '0.056123'],
+    [1_350_000_000, '1350'],
+    [1, '0.000001'],
+  ])('%i ↔ %s', (scaled, text) => {
+    expect(formatFxRate(scaled)).toBe(text);
+    expect(scaleFxRate(text)).toBe(BigInt(scaled));
+  });
+
+  it.each([0, -1, 1.5, NaN, 2 ** 53])('환율 정수 %s 를 거부한다', (scaled) => {
+    expectCode(() => formatFxRate(scaled), 'FX_RATE_INVALID');
+  });
+});
+
 describe('5. 송금 계획', () => {
   it('방장 경유는 5건, Subset DP 는 4건', () => {
     const balances = toBalances(SIX);
@@ -416,7 +440,135 @@ describe('5. 송금 계획', () => {
   });
 });
 
-describe('6. 도메인 에러', () => {
+describe('6. Phase 2: 회비·선차감·인분·환불', () => {
+  const amounts = (amountKrw: number, split: Split): number[] =>
+    splitExpense(amountKrw, split).map((share) => share.amountKrw);
+  const ABC = ['A', 'B', 'C'];
+
+  it('회비에서 낸 지출: 총무가 결제자이고 남은 회비는 송금으로 돌아간다', () => {
+    const deposit = (fromId: string): Transfer => ({
+      type: 'pool_deposit',
+      status: 'active',
+      fromId,
+      toId: 'A',
+      amountKrw: 10_000,
+    });
+    const { rawBalances, plan } = calculateSettlement({
+      members: membersOf(...ABC),
+      expenses: [{ payerId: 'A', amountKrw: 24_000, split: { method: 'equal', memberIds: ABC } }],
+      transfers: [deposit('B'), deposit('C')],
+    });
+    // A: 24000 - 8000 - 20000, B·C: -8000 + 10000
+    expect(toRecord(rawBalances)).toEqual({ A: -4_000, B: 2_000, C: 2_000 });
+    expect(toLines(plan.transfers)).toEqual(['A>B 2000', 'A>C 2000']);
+  });
+
+  it('선차감: 혼자 먹은 8,000원을 뺀 42,000원을 셋이 나눈다', () => {
+    expect(
+      amounts(50_000, {
+        method: 'equal',
+        memberIds: ABC,
+        deductions: [{ memberId: 'C', amountKrw: 8_000 }],
+      }),
+    ).toEqual([14_000, 14_000, 22_000]);
+  });
+
+  it('선차감 뒤 1원 나머지도 member_id 순서로 낸다. 나머지가 0원이면 선차감액만 남는다', () => {
+    const split = (amountKrw: number): Split => ({
+      method: 'equal',
+      memberIds: ABC,
+      deductions: [{ memberId: 'B', amountKrw }],
+    });
+    // 10000 - 3000 = 7000 → 2334 / 2333 / 2333
+    expect(amounts(10_000, split(3_000))).toEqual([2_334, 5_333, 2_333]);
+    expect(amounts(10_000, split(10_000))).toEqual([0, 10_000, 0]);
+  });
+
+  it('인분: 2인분 20, 1인분 10, 반인분 5. 배율은 결과에 영향을 주지 않는다', () => {
+    const split = (scale: number): Split => ({
+      method: 'weight',
+      weights: [
+        { memberId: 'A', weight: 4 * scale },
+        { memberId: 'B', weight: 2 * scale },
+        { memberId: 'C', weight: scale },
+      ],
+    });
+    // 10000 × 4/7 = 5714.28…, 2857.14…, 1428.57… → 남은 1원은 C
+    expect(amounts(10_000, split(5))).toEqual([5_714, 2_857, 1_429]);
+    expect(amounts(10_000, split(1))).toEqual(amounts(10_000, split(5)));
+  });
+
+  it('인분 + 선차감', () => {
+    expect(
+      amounts(35_000, {
+        method: 'weight',
+        weights: [
+          { memberId: 'A', weight: 20 },
+          { memberId: 'B', weight: 10 },
+        ],
+        deductions: [{ memberId: 'B', amountKrw: 5_000 }],
+      }),
+    ).toEqual([20_000, 15_000]);
+  });
+
+  it('환불: 부호만 뒤집혀 원래 지출과 1원까지 상쇄된다', () => {
+    expect(amounts(-10_000, { method: 'equal', memberIds: ABC })).toEqual([-3_334, -3_333, -3_333]);
+    const result = calculateSettlement({
+      members: membersOf(...ABC),
+      expenses: [
+        { payerId: 'A', amountKrw: 10_000, split: { method: 'equal', memberIds: ABC } },
+        { payerId: 'A', amountKrw: -10_000, split: { method: 'equal', memberIds: ABC } },
+      ],
+      transfers: [],
+    });
+    expect(toRecord(result.rawBalances)).toEqual({ A: 0, B: 0, C: 0 });
+    expect(result.plan.transfers).toEqual([]);
+  });
+
+  it('환불의 0원 몫은 -0 이 아니라 0 이다', () => {
+    const shares = amounts(-1, { method: 'equal', memberIds: ABC });
+    expect(shares).toEqual([-1, 0, 0]);
+    expect(shares.some((share) => Object.is(share, -0))).toBe(false);
+  });
+
+  it('환불받은 사람이 다른 멤버에게 돌려준다', () => {
+    const { rawBalances } = calculateSettlement({
+      members: membersOf('A', 'B'),
+      expenses: [
+        {
+          payerId: 'B',
+          amountKrw: -6_000,
+          split: {
+            method: 'exact',
+            shares: [
+              { memberId: 'A', amountKrw: -4_000 },
+              { memberId: 'B', amountKrw: -2_000 },
+            ],
+          },
+        },
+      ],
+      transfers: [],
+    });
+    expect(toRecord(rawBalances)).toEqual({ A: 4_000, B: -4_000 });
+  });
+
+  it('잘못된 선차감과 부호가 섞인 분담을 거부한다', () => {
+    const equal = (amountKrw: number, deductions: unknown) => () =>
+      splitExpense(amountKrw, { method: 'equal', memberIds: ['A', 'B'], deductions } as Split);
+    const of = (memberId: string, amountKrw: unknown) => ({ memberId, amountKrw });
+    expectCode(equal(1_000, [of('A', -1)]), 'SPLIT_DEDUCTION_INVALID');
+    expectCode(equal(1_000, [of('A', 0.5)]), 'SPLIT_DEDUCTION_INVALID');
+    expectCode(equal(-1_000, [of('A', 100)]), 'SPLIT_DEDUCTION_INVALID');
+    expectCode(equal(-1_000, [of('A', '-100')]), 'SPLIT_DEDUCTION_INVALID');
+    expectCode(equal(1_000, [of('C', 100)]), 'SPLIT_DEDUCTION_MEMBER_INVALID');
+    expectCode(equal(1_000, [of('A', 1), of('A', 1)]), 'SPLIT_DEDUCTION_MEMBER_INVALID');
+    expectCode(equal(1_000, [of('A', 600), of('B', 401)]), 'SPLIT_DEDUCTION_EXCEEDED');
+    const mixed: Split = { method: 'exact', shares: [of('A', -1_500), of('B', 500)] as never };
+    expectCode(() => splitExpense(-1_000, mixed), 'SPLIT_SHARE_INVALID');
+  });
+});
+
+describe('7. 도메인 에러', () => {
   const equalAB = { method: 'equal', memberIds: ['A', 'B'] } as const;
   const base: SettlementInput = { members: membersOf('A', 'B'), expenses: [], transfers: [] };
   const run = (override: Partial<SettlementInput>) => () =>
@@ -469,7 +621,12 @@ describe('6. 도메인 에러', () => {
     expectCode(() => createTransferPlan([], 'A', 'hub'), 'MEMBER_NOT_FOUND');
   });
 
-  it.each([0, -1, 0.5, NaN, Infinity, -Infinity, 2 ** 53, '1000', null])(
+  it('음수는 지출(환불)만 허용하고 이체는 거부한다', () => {
+    expect(withExpense({ amountKrw: -1 })).not.toThrow();
+    expectCode(withTransfer({ amountKrw: -1 }), 'AMOUNT_INVALID');
+  });
+
+  it.each([0, 0.5, -0.5, NaN, Infinity, -Infinity, 2 ** 53, -(2 ** 53), '1000', '-1000', null])(
     '금액 %s 거부 (지출·이체)',
     (amount) => {
       expectCode(withExpense({ amountKrw: invalid(amount) }), 'AMOUNT_INVALID');
@@ -484,8 +641,12 @@ describe('6. 도메인 에러', () => {
   it('총액 상한', () => {
     expect(withExpense({ amountKrw: MAX_TOTAL_KRW })).not.toThrow();
     expectCode(withExpense({ amountKrw: MAX_TOTAL_KRW + 1 }), 'TOTAL_OVERFLOW');
+    expectCode(withExpense({ amountKrw: -MAX_TOTAL_KRW - 1 }), 'TOTAL_OVERFLOW');
     const half: Expense = { payerId: 'A', amountKrw: MAX_TOTAL_KRW / 2 + 1, split: equalAB };
     expectCode(run({ expenses: [half, half] }), 'TOTAL_OVERFLOW');
+    // 환불은 상쇄하지 않고 절댓값으로 센다. 중간 합계가 범위를 벗어나지 않게 하는 상한이다.
+    const refund = { ...half, amountKrw: -half.amountKrw };
+    expectCode(run({ expenses: [half, refund] }), 'TOTAL_OVERFLOW');
   });
 
   it('분담', () => {

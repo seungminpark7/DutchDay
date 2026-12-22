@@ -38,9 +38,10 @@ export function buildSummaryText({
         )),
     '',
     '■ 지출',
-    ...expenses.map(
-      (expense) =>
-        `- ${expense.label} ${formatWon(expense.amountKrw)} (${expense.payerName} 결제, ${expense.participantCount}명)`,
+    ...expenses.map(({ label, amountKrw, payerName, participantCount }) =>
+      amountKrw < 0
+        ? `- ${label} 환불 ${formatWon(-amountKrw)} (${payerName} 받음, ${participantCount}명)`
+        : `- ${label} ${formatWon(amountKrw)} (${payerName} 결제, ${participantCount}명)`,
     ),
     ...(appliedUnit > 1 ? ['', `※ ${appliedUnit}원 단위로 맞췄어요`] : []),
   ].join('\n');

@@ -1,9 +1,4 @@
 /** 테스트에서만 쓰는 Vite 기능의 타입. */
-declare module '*?raw' {
-  const text: string;
-  export default text;
-}
-
 interface ImportMeta {
   glob<T>(
     pattern: string,

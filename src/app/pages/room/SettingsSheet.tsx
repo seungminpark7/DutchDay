@@ -289,7 +289,8 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
   return (
     <>
       <p className="text-sm text-sub">
-        같은 멤버와 설정으로 새 방을 만들어요. 계좌와 송금 기록은 옮기지 않아요.
+        같은 멤버와 설정으로 새 방을 만들어요. 계좌, 카카오페이 링크, 회비와 송금 기록은 옮기지
+        않아요.
       </p>
       {plan === null ? (
         <>
@@ -358,11 +359,13 @@ export function SettingsSheet({
   session,
   onClose,
   onPickName,
+  onImport,
   onNotice,
 }: {
   session: RoomSession;
   onClose: () => void;
   onPickName: () => void;
+  onImport: () => void;
   onNotice: (message: string) => void;
 }) {
   const { view, isHost } = session;
@@ -384,6 +387,14 @@ export function SettingsSheet({
       <Section title="멤버와 계좌">
         <MemberSettings session={session} />
       </Section>
+      <Section title="지출 한꺼번에 넣기">
+        <p className="text-sm text-sub">
+          카드 내역이나 직접 정리한 엑셀·CSV 파일에서 지출을 골라 넣어요.
+        </p>
+        <Button disabled={room.is_locked} onClick={onImport}>
+          엑셀 · CSV 파일로 넣기
+        </Button>
+      </Section>
       {isHost && (
         <Section title="정산 확정">
           <LockSection session={session} />
@@ -399,8 +410,17 @@ export function SettingsSheet({
       )}
       <Section title="개인정보 안내">
         <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-sub">
-          <li>방 이름, 닉네임, 지출, 계좌 정보는 서버 데이터베이스(Cloudflare D1)에 저장돼요.</li>
-          <li>초대 링크를 가진 사람은 송금 화면에서 받는 사람의 전체 계좌번호를 볼 수 있어요.</li>
+          <li>
+            방 이름, 닉네임, 지출, 계좌 정보, 카카오페이 링크는 서버 데이터베이스(Cloudflare D1)에
+            저장돼요.
+          </li>
+          <li>
+            초대 링크를 가진 사람은 송금 화면에서 받는 사람의 전체 계좌번호와 카카오페이 링크를 볼
+            수 있어요.
+          </li>
+          <li>
+            문제를 확인할 수 있게 변경 시각과 종류만 남겨요. 이름, 금액, 계좌는 남기지 않아요.
+          </li>
           <li>
             열린 방은 마지막 기록 후 90일, 확정한 방은 확정 후 30일이 지나면 삭제 대상이 돼요.
           </li>

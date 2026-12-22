@@ -1,6 +1,16 @@
 /** 지출 바텀시트의 입력값, 검증, 임시 저장. */
 import { MAX_AMOUNT_KRW, formatDigits, parseAmount } from './amount';
-import type { PatchExpenseBody, RoomExpense, RoomMember } from './api-types';
+import type { MemberAmount, PatchExpenseBody, RoomExpense, RoomMember } from './api-types';
+import { splitExpense } from '../core/calc';
+import type { FxCurrency, Split } from '../core/calc';
+import {
+  foreignToKrw,
+  formatForeign,
+  formatRate,
+  isFxCurrency,
+  parseForeign,
+  parseRate,
+} from './currency';
 import { createToken, isToken } from './ids';
 import type { Result } from './quick';
 import { isRecord, safeText, STORAGE_KEYS } from './storage';
@@ -9,6 +19,22 @@ import { ROUND_LABEL_MAX, textProblem, textProblemMessage, TITLE_MAX } from './t
 
 export const MEMO_MAX = 200;
 export const NEW_EXPENSE = 'new';
+/** 가중치 10 = 1인분(RULES.md §3.3). */
+export const ONE_PORTION = 10;
+export const PORTIONS: readonly { readonly value: number; readonly label: string }[] = [
+  { value: 5, label: '반인분' },
+  { value: 10, label: '1인분' },
+  { value: 15, label: '1.5인분' },
+  { value: 20, label: '2인분' },
+  { value: 30, label: '3인분' },
+  { value: 40, label: '4인분' },
+  { value: 50, label: '5인분' },
+];
+
+export const portionLabel = (weight: number): string =>
+  PORTIONS.find((item) => item.value === weight)?.label ?? `${weight / ONE_PORTION}인분`;
+
+export type SplitType = Split['method'];
 
 export interface SheetForm {
   readonly amount: string;
@@ -18,9 +44,24 @@ export interface SheetForm {
   readonly excludedIds: readonly string[];
   readonly date: string;
   readonly roundLabel: string;
-  readonly splitType: 'equal' | 'exact';
+  readonly splitType: SplitType;
   readonly exact: Readonly<Record<string, string>>;
   readonly memo: string;
+  /** 돌려받은 돈. 금액은 모두 양수로 적고 보낼 때 음수로 바꾼다. */
+  readonly refund: boolean;
+  /** 모아둔 회비에서 냈다. 결제자는 총무다. */
+  readonly fromPool: boolean;
+  /** 사람별 가중치. 없으면 멤버의 기본 인분. */
+  readonly portions: Readonly<Record<string, number>>;
+  /** 혼자 먹은 것(선차감). */
+  readonly deductions: Readonly<Record<string, string>>;
+  /** 빈 값이면 원화. 아니면 amount 대신 아래 세 칸으로 금액을 정한다. */
+  readonly currency: FxCurrency | '';
+  readonly foreign: string;
+  /** 고시 단위(엔·동은 100)당 원화. */
+  readonly rate: string;
+  /** 실제 카드 청구액. 비우면 환산 금액을 쓴다. */
+  readonly billed: string;
 }
 
 export interface ExpenseDraft {
@@ -36,7 +77,12 @@ export interface ExpenseDraft {
   readonly form: SheetForm;
 }
 
-export function emptySheetForm(today: string, payerId: string): SheetForm {
+/** 기본 인분이 1인분이 아닌 멤버가 있으면 처음부터 인분으로 나눈다. */
+export function emptySheetForm(
+  today: string,
+  payerId: string,
+  members: readonly RoomMember[] = [],
+): SheetForm {
   return {
     amount: '',
     title: '',
@@ -44,9 +90,17 @@ export function emptySheetForm(today: string, payerId: string): SheetForm {
     excludedIds: [],
     date: today,
     roundLabel: '',
-    splitType: 'equal',
+    splitType: members.some((member) => member.default_weight !== ONE_PORTION) ? 'weight' : 'equal',
     exact: {},
     memo: '',
+    refund: false,
+    fromPool: false,
+    portions: {},
+    deductions: {},
+    currency: '',
+    foreign: '',
+    rate: '',
+    billed: '',
   };
 }
 
@@ -64,9 +118,11 @@ export function selectableMembers(
 }
 
 export function formFromExpense(expense: RoomExpense, members: readonly RoomMember[]): SheetForm {
-  const included = new Set(expense.shares.map((share) => share.member_id));
+  const { shares, currency, original_amount, fx_rate_snapshot, billed_krw_amount } = expense;
+  const included = new Set(shares.map((share) => share.member_id));
+  const digits = (value: number): string => formatDigits(String(Math.abs(value)));
   return {
-    amount: formatDigits(String(expense.amount_krw)),
+    amount: digits(expense.amount_krw),
     title: expense.title ?? '',
     payerId: expense.payer_id,
     excludedIds: selectableMembers(members, expense)
@@ -74,29 +130,109 @@ export function formFromExpense(expense: RoomExpense, members: readonly RoomMemb
       .filter((id) => !included.has(id)),
     date: expense.expense_date,
     roundLabel: expense.round_label ?? '',
-    splitType: expense.split_type === 'exact' ? 'exact' : 'equal',
+    splitType: expense.split_type,
     exact:
       expense.split_type === 'exact'
-        ? Object.fromEntries(
-            expense.shares.map((share) => [
-              share.member_id,
-              formatDigits(String(share.amount_krw)),
-            ]),
-          )
+        ? Object.fromEntries(shares.map((share) => [share.member_id, digits(share.amount_krw)]))
         : {},
     memo: expense.memo ?? '',
+    refund: expense.amount_krw < 0,
+    fromPool: expense.paid_from_pool,
+    portions: Object.fromEntries(
+      shares.flatMap((share) => (share.weight === null ? [] : [[share.member_id, share.weight]])),
+    ),
+    deductions: Object.fromEntries(
+      shares.flatMap((share) =>
+        share.deducted_amount === 0 ? [] : [[share.member_id, digits(share.deducted_amount)]],
+      ),
+    ),
+    currency: currency ?? '',
+    foreign:
+      currency && original_amount !== null
+        ? formatForeign(Math.abs(original_amount), currency)
+        : '',
+    rate: currency && fx_rate_snapshot !== null ? formatRate(fx_rate_snapshot, currency) : '',
+    billed: billed_krw_amount === null ? '' : digits(billed_krw_amount),
   };
 }
 
 export const participantsOf = (form: SheetForm, members: readonly RoomMember[]): RoomMember[] =>
   members.filter((member) => !form.excludedIds.includes(member.member_id));
 
+export const portionOf = (form: SheetForm, member: RoomMember): number =>
+  form.portions[member.member_id] ?? member.default_weight;
+
+/** 외화 칸을 원화로 바꾼 금액. 다 적지 않았으면 null. */
+export function convertedOf(form: SheetForm): number | null {
+  if (form.currency === '') return null;
+  const minor = parseForeign(form.foreign, form.currency);
+  const rate = parseRate(form.rate, form.currency);
+  return minor === null || rate === null ? null : foreignToKrw(minor, form.currency, rate);
+}
+
+/** 정산에 쓸 원화 금액(부호 없음). 외화면 청구액, 없으면 환산 금액이다. */
+export const amountOf = (form: SheetForm): number | null =>
+  form.currency === '' ? parseAmount(form.amount) : (parseAmount(form.billed) ?? convertedOf(form));
+
 /** 직접 지정에서 아직 나누지 않은 금액. 음수면 더 나눈 것이다. */
 export function remainderOf(form: SheetForm, members: readonly RoomMember[]): number {
   return participantsOf(form, members).reduce(
     (rest, member) => rest - (parseAmount(form.exact[member.member_id] ?? '') ?? 0),
-    parseAmount(form.amount) ?? 0,
+    amountOf(form) ?? 0,
   );
+}
+
+/** 참여자의 혼자 먹은 금액. 비었거나 0 이면 뺀다. */
+const deductionsOf = (form: SheetForm, participants: readonly RoomMember[]): MemberAmount[] =>
+  participants.flatMap(({ member_id }) => {
+    const amount_krw = parseAmount(form.deductions[member_id] ?? '') ?? 0;
+    return amount_krw > 0 ? [{ member_id, amount_krw }] : [];
+  });
+
+/** 저장하기 전에 보여 줄 각자 몫(부호 없음). 아직 나눌 수 없으면 null. 서버와 같은 엔진으로 계산한다. */
+export function previewShares(
+  form: SheetForm,
+  members: readonly RoomMember[],
+): ReadonlyMap<string, number> | null {
+  const amount = amountOf(form);
+  const participants = participantsOf(form, members);
+  if (amount === null || form.splitType === 'exact') return null;
+  const deductions = deductionsOf(form, participants).map((item) => ({
+    memberId: item.member_id,
+    amountKrw: item.amount_krw,
+  }));
+  try {
+    const shares = splitExpense(
+      amount,
+      form.splitType === 'equal'
+        ? { method: 'equal', memberIds: participants.map((m) => m.member_id), deductions }
+        : {
+            method: 'weight',
+            weights: participants.map((m) => ({
+              memberId: m.member_id,
+              weight: portionOf(form, m),
+            })),
+            deductions,
+          },
+    );
+    return new Map(shares.map((share) => [share.memberId, share.amountKrw]));
+  } catch {
+    return null;
+  }
+}
+
+/** 접어 둔 '더 보기' 안에서 바꾼 것. 접힌 채로도 무엇이 적용됐는지 보이게 한다. */
+export function appliedOptions(form: SheetForm, members: readonly RoomMember[]): string[] {
+  return [
+    form.refund && '환불',
+    form.fromPool && '회비에서',
+    form.currency !== '' && form.currency,
+    form.splitType === 'exact' && '직접 지정',
+    form.splitType === 'weight' && '인분',
+    form.splitType !== 'exact' &&
+      deductionsOf(form, participantsOf(form, members)).length > 0 &&
+      '혼자 먹은 것',
+  ].filter((label) => label !== false);
 }
 
 const fail = (message: string): { ok: false; message: string } => ({ ok: false, message });
@@ -106,10 +242,19 @@ export function buildExpenseBody(
   form: SheetForm,
   members: readonly RoomMember[],
 ): Result<PatchExpenseBody> {
-  const amount = parseAmount(form.amount);
-  if (amount === null || amount <= 0 || amount > MAX_AMOUNT_KRW) {
-    return fail('금액을 입력해 주세요.');
+  const { currency } = form;
+  const foreign = currency === '' ? null : parseForeign(form.foreign, currency);
+  const rate = currency === '' ? null : parseRate(form.rate, currency);
+  if (currency !== '') {
+    if (foreign === null) return fail('현지 금액을 확인해 주세요.');
+    if (rate === null) return fail('환율을 확인해 주세요.');
   }
+  const amount = amountOf(form);
+  if (amount === null || amount <= 0 || amount > MAX_AMOUNT_KRW) {
+    return fail(currency === '' ? '금액을 입력해 주세요.' : '원화로 바꾼 금액이 너무 작거나 커요.');
+  }
+  // 환불은 모든 금액의 부호를 바꾼다. 0 은 -0 이 되지 않게 둔다.
+  const signed = (value: number): number => (form.refund && value !== 0 ? -value : value);
   for (const [label, value, max] of [
     ['내용', form.title, TITLE_MAX],
     ['차수', form.roundLabel, ROUND_LABEL_MAX],
@@ -129,22 +274,54 @@ export function buildExpenseBody(
   if (form.splitType === 'exact' && remainderOf(form, members) !== 0) {
     return fail('나눈 금액의 합이 지출 금액과 같아야 해요.');
   }
+  const deductions = deductionsOf(form, participants).map((item) => ({
+    ...item,
+    amount_krw: signed(item.amount_krw),
+  }));
+  if (form.splitType !== 'exact') {
+    if (Math.abs(deductions.reduce((sum, item) => sum + item.amount_krw, 0)) > amount) {
+      return fail('혼자 먹은 금액이 지출 금액보다 커요.');
+    }
+    // 남은 금액이 있는데 나눌 사람이 없는 경우다(모두 0인분).
+    if (!previewShares(form, members)) return fail('나눌 인분을 확인해 주세요.');
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date)) return fail('날짜를 골라 주세요.');
+  const billed = parseAmount(form.billed);
+  const extra = deductions.length > 0 ? { deductions } : {};
   return {
     ok: true,
     value: {
       payer_id: form.payerId,
-      amount_krw: amount,
+      amount_krw: signed(amount),
       split:
         form.splitType === 'equal'
-          ? { type: 'equal', member_ids: participants.map((member) => member.member_id) }
+          ? { type: 'equal', member_ids: participants.map((m) => m.member_id), ...extra }
+          : form.splitType === 'weight'
+            ? {
+                type: 'weight',
+                weights: participants.map((member) => ({
+                  member_id: member.member_id,
+                  weight: portionOf(form, member),
+                })),
+                ...extra,
+              }
+            : {
+                type: 'exact',
+                shares: participants.map((member) => ({
+                  member_id: member.member_id,
+                  amount_krw: signed(parseAmount(form.exact[member.member_id] ?? '') ?? 0),
+                })),
+              },
+      fx:
+        currency === '' || foreign === null || rate === null
+          ? null
           : {
-              type: 'exact',
-              shares: participants.map((member) => ({
-                member_id: member.member_id,
-                amount_krw: parseAmount(form.exact[member.member_id] ?? '') ?? 0,
-              })),
+              currency,
+              original_amount: signed(foreign),
+              fx_rate_snapshot: rate,
+              billed_krw_amount: billed === null ? null : signed(billed),
             },
+      paid_from_pool: form.fromPool,
       expense_date: form.date,
       title: form.title.trim() || null,
       round_label: form.roundLabel.trim() || null,
@@ -191,6 +368,16 @@ function cleanDraft(value: unknown): ExpenseDraft | null {
   if (!isRecord(value) || !isRecord(value.form) || !isToken(value.expenseId)) return null;
   const { expenseId, baseVersion, opId, sent, startedOn, form } = value;
   const text = (item: unknown): string => safeText(item);
+  const texts = (item: unknown): Record<string, string> =>
+    isRecord(item)
+      ? Object.fromEntries(Object.entries(item).map(([id, value]) => [id, text(value)]))
+      : {};
+  const currency = isFxCurrency(form.currency) ? form.currency : '';
+  // 콤마 없이 적은 9자리 이상 금액이 계좌번호로 가려지지 않게 콤마를 넣어 둔다.
+  const minor =
+    currency !== '' && typeof form.foreign === 'string'
+      ? parseForeign(form.foreign, currency)
+      : null;
   return {
     expenseId,
     baseVersion: typeof baseVersion === 'number' ? baseVersion : 0,
@@ -204,11 +391,26 @@ function cleanDraft(value: unknown): ExpenseDraft | null {
       excludedIds: Array.isArray(form.excludedIds) ? form.excludedIds.filter(isToken) : [],
       date: typeof form.date === 'string' ? form.date : '',
       roundLabel: text(form.roundLabel),
-      splitType: form.splitType === 'exact' ? 'exact' : 'equal',
-      exact: isRecord(form.exact)
-        ? Object.fromEntries(Object.entries(form.exact).map(([id, item]) => [id, text(item)]))
-        : {},
+      splitType:
+        form.splitType === 'exact' || form.splitType === 'weight' ? form.splitType : 'equal',
+      exact: texts(form.exact),
       memo: text(form.memo),
+      // 아래는 Phase 2 에서 늘었다. 그 전에 저장한 값에는 없다.
+      refund: form.refund === true,
+      fromPool: form.fromPool === true,
+      portions: isRecord(form.portions)
+        ? Object.fromEntries(
+            Object.entries(form.portions).filter((entry): entry is [string, number] =>
+              Number.isInteger(entry[1]),
+            ),
+          )
+        : {},
+      deductions: texts(form.deductions),
+      currency,
+      foreign:
+        currency !== '' && minor !== null ? formatForeign(minor, currency) : text(form.foreign),
+      rate: text(form.rate),
+      billed: text(form.billed),
     },
   };
 }

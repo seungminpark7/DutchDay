@@ -9,6 +9,7 @@ import {
   openSettings,
   openTab,
   storedRoom,
+  VERSION_HEADER,
 } from './helpers';
 
 test.beforeEach(({ page }) => {
@@ -96,7 +97,12 @@ test('설정 저장이 409 면 최신 값을 보여 주며 안내를 남긴다',
   await settings.getByLabel('방 이름', { exact: true }).fill('내가 고친 이름');
   // 다른 기기의 총무가 먼저 바꾼다.
   const other = await page.request.patch(`/api/rooms/${room.roomId}`, {
-    headers: { 'X-Host-Key': room.hostKey, 'X-Op-Id': room.inviteKey, 'X-Base-Version': '1' },
+    headers: {
+      ...VERSION_HEADER,
+      'X-Host-Key': room.hostKey,
+      'X-Op-Id': room.inviteKey,
+      'X-Base-Version': '1',
+    },
     data: { title: '먼저 고친 이름' },
   });
   expect(other.ok()).toBe(true);

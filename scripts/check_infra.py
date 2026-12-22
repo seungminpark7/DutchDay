@@ -22,6 +22,7 @@ PLACEHOLDER_PREFIX = "00000000-0000-4000-8000-"
 PRIVATE_COLUMNS = (
     "room_id member_id expense_id transfer_id snapshot_id op_id entity_id title name memo "
     "bank_name account_no account_holder account_updated_at round_label "
+    "kakaopay_link kakaopay_updated_at "
     "invite_key_hash host_key_hash request_hash "
     "host_member_id from_member_id to_member_id payer_id balances_json plan_json"
 ).split()

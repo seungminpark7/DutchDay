@@ -1,6 +1,11 @@
 import { expect } from '@playwright/test';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 
+import { CLIENT_VERSION } from '../src/lib/api';
+
+/** 화면을 거치지 않는 요청에 붙인다. 없으면 426 이다. */
+export const VERSION_HEADER = { 'X-Client-Version': String(CLIENT_VERSION) };
+
 /** 숫자를 모두 0 으로 쓴 가짜 계좌(AGENTS.md §3). */
 export const FAKE_ACCOUNT = '000-0000-0000-00';
 
