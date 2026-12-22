@@ -1,5 +1,4 @@
 import { Plus } from 'lucide-react';
-import { formatWon } from '../../../lib/format';
 import {
   activeMembers,
   dateLabel,
@@ -8,7 +7,7 @@ import {
   memberName,
   totalOf,
 } from '../../../lib/room-view';
-import { Card } from '../../components/ui';
+import { Card, Won } from '../../components/ui';
 import type { RoomSession } from './session';
 
 export function ExpensesTab({
@@ -26,7 +25,9 @@ export function ExpensesTab({
   return (
     <>
       <Card title="총 지출">
-        <p className="text-3xl font-bold">{formatWon(totalOf(expenses))}</p>
+        <p className="text-3xl font-bold">
+          <Won amount={totalOf(expenses)} />
+        </p>
         <p className="text-sm text-sub">
           {expenses.length}건 · {activeMembers(members).length}명
         </p>
@@ -43,7 +44,14 @@ export function ExpensesTab({
         </Card>
       )}
       {groupExpenses(expenses).map((group) => (
-        <Card key={group.date} title={`${dateLabel(group.date)} · ${formatWon(group.total)}`}>
+        <Card
+          key={group.date}
+          title={
+            <>
+              {dateLabel(group.date)} · <Won amount={group.total} />
+            </>
+          }
+        >
           {group.rounds.map(({ round, expenses: items }) => (
             <section key={round ?? ''} aria-label={round ?? '차수 없음'}>
               {round !== null && <h3 className="text-sm font-bold text-accent">{round}</h3>}
@@ -53,7 +61,8 @@ export function ExpensesTab({
                     <button
                       type="button"
                       disabled={locked}
-                      className="flex min-h-14 w-full items-center justify-between gap-3 py-1 text-left"
+                      // 확정돼 잠긴 지출도 읽는 내용이라 흐리게 하지 않는다.
+                      className="flex min-h-14 w-full items-center justify-between gap-3 py-1 text-left disabled:opacity-100"
                       onClick={() => onEdit(expense.expense_id)}
                     >
                       <span className="min-w-0">
@@ -65,7 +74,9 @@ export function ExpensesTab({
                           {expense.memo !== null && ` · ${expense.memo}`}
                         </span>
                       </span>
-                      <span className="shrink-0 font-bold">{formatWon(expense.amount_krw)}</span>
+                      <span className="shrink-0 font-bold">
+                        <Won amount={expense.amount_krw} />
+                      </span>
                     </button>
                   </li>
                 ))}

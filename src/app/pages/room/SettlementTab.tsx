@@ -19,7 +19,7 @@ import {
   unpaidOf,
 } from '../../../lib/room-view';
 import { CopyButton } from '../../components/CopyButton';
-import { Button, Card, ErrorText, Switch } from '../../components/ui';
+import { Button, Card, ErrorText, Switch, Won } from '../../components/ui';
 import { api } from '../../services';
 import { ExportCard } from './ExportCard';
 import { useWrite } from './session';
@@ -41,9 +41,13 @@ const TYPE_LABEL: Record<TransferType, string | null> = {
 function Net({ net }: { net: number }) {
   if (net === 0) return <span className="text-sub">주고받을 돈 없음</span>;
   return net > 0 ? (
-    <span className="font-bold text-receive">받을 돈 {formatWon(net)}</span>
+    <span className="font-bold text-receive">
+      받을 돈 <Won amount={net} />
+    </span>
   ) : (
-    <span className="font-bold text-send">보낼 돈 {formatWon(-net)}</span>
+    <span className="font-bold text-send">
+      보낼 돈 <Won amount={-net} />
+    </span>
   );
 }
 
@@ -66,19 +70,27 @@ function MyShare({ session, onPickName }: { session: RoomSession; onPickName: ()
       </p>
       <dl className="grid grid-cols-2 gap-x-3 text-sm text-sub">
         <dt>내가 낸 돈</dt>
-        <dd className="text-right">{formatWon(balance.paid_krw)}</dd>
+        <dd className="text-right">
+          <Won amount={balance.paid_krw} />
+        </dd>
         <dt>내 분담</dt>
-        <dd className="text-right">{formatWon(balance.share_krw)}</dd>
+        <dd className="text-right">
+          <Won amount={balance.share_krw} />
+        </dd>
         {balance.sent_krw > 0 && (
           <>
             <dt>보낸 송금</dt>
-            <dd className="text-right">{formatWon(balance.sent_krw)}</dd>
+            <dd className="text-right">
+              <Won amount={balance.sent_krw} />
+            </dd>
           </>
         )}
         {balance.received_krw > 0 && (
           <>
             <dt>받은 송금</dt>
-            <dd className="text-right">{formatWon(balance.received_krw)}</dd>
+            <dd className="text-right">
+              <Won amount={balance.received_krw} />
+            </dd>
           </>
         )}
         {adjusted !== 0 && (
@@ -86,7 +98,7 @@ function MyShare({ session, onPickName }: { session: RoomSession; onPickName: ()
             <dt>금액 맞춤</dt>
             <dd className="text-right">
               {adjusted > 0 ? '+' : '-'}
-              {formatWon(Math.abs(adjusted))}
+              <Won amount={Math.abs(adjusted)} />
             </dd>
           </>
         )}
@@ -101,12 +113,18 @@ function MyShare({ session, onPickName }: { session: RoomSession; onPickName: ()
               <span className="min-w-0">
                 {dateLabel(expense.expense_date)} {expenseLabel(expense)}
                 <span className="block text-sub">
-                  총 {formatWon(expense.amount_krw)}
+                  총 <Won amount={expense.amount_krw} />
                   {paid && ' · 내가 결제'}
                 </span>
               </span>
               <span className="shrink-0 font-semibold">
-                {shareKrw === null ? '분담 없음' : `내 몫 ${formatWon(shareKrw)}`}
+                {shareKrw === null ? (
+                  '분담 없음'
+                ) : (
+                  <>
+                    내 몫 <Won amount={shareKrw} />
+                  </>
+                )}
               </span>
             </li>
           ))}
@@ -134,12 +152,19 @@ function PlanLine({
         <span className="min-w-0 font-semibold">
           {from} → {to}
         </span>
-        <span className="font-bold">{formatWon(snapshot ? line.amount_krw : unpaidOf(line))}</span>
+        <span className="font-bold">
+          <Won amount={snapshot ? line.amount_krw : unpaidOf(line)} />
+        </span>
       </p>
       {(snapshot || line.pending_krw > 0) && (
         <p className="text-sm text-sub">
-          {snapshot && `확인 완료 ${formatWon(line.confirmed_krw)} · `}
-          확인 대기 {formatWon(line.pending_krw)} · 남은 금액 {formatWon(line.remaining_krw)}
+          {snapshot && (
+            <>
+              확인 완료 <Won amount={line.confirmed_krw} /> ·{' '}
+            </>
+          )}
+          확인 대기 <Won amount={line.pending_krw} /> · 남은 금액{' '}
+          <Won amount={line.remaining_krw} />
         </p>
       )}
       {line.remaining_krw > 0 && (
@@ -171,7 +196,9 @@ function PoolCard({ session: { view }, onRecord }: { session: RoomSession; onRec
           ).map(([label, amount]) => (
             <div key={label} className="rounded-xl bg-page p-2">
               <dt className="text-sub">{label}</dt>
-              <dd className={`font-bold ${amount < 0 ? 'text-send' : ''}`}>{formatWon(amount)}</dd>
+              <dd className={`font-bold ${amount < 0 ? 'text-send' : ''}`}>
+                <Won amount={amount} />
+              </dd>
             </div>
           ))}
         </dl>
@@ -182,7 +209,7 @@ function PoolCard({ session: { view }, onRecord }: { session: RoomSession; onRec
       )}
       {left < 0 && (
         <p className="text-sm font-semibold text-send">
-          회비보다 {formatWon(-left)} 더 썼어요. 모자란 돈은 총무가 낸 것으로 정산해요.
+          회비보다 <Won amount={-left} /> 더 썼어요. 모자란 돈은 총무가 낸 것으로 정산해요.
         </p>
       )}
       {!view.room.is_locked && <Button onClick={onRecord}>회비 · 미리 보낸 돈 적기</Button>}
@@ -355,7 +382,7 @@ export function SettlementTab({
     <>
       {gap > 0 && (
         <p role="alert" className="rounded-2xl bg-card p-4 font-bold text-send">
-          송금한 뒤 내용이 바뀌었어요 · 차액 {formatWon(gap)}
+          송금한 뒤 내용이 바뀌었어요 · 차액 <Won amount={gap} />
           <span className="block text-sm font-semibold">아래 송금 목록을 다시 확인해 주세요.</span>
         </p>
       )}
@@ -385,7 +412,9 @@ export function SettlementTab({
                   ).map(([label, amount]) => (
                     <div key={label} className="rounded-xl bg-page p-2">
                       <dt className="text-sub">{label}</dt>
-                      <dd className="font-bold">{formatWon(amount)}</dd>
+                      <dd className="font-bold">
+                        <Won amount={amount} />
+                      </dd>
                     </div>
                   ))}
                 </dl>

@@ -2,8 +2,10 @@ import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
+  Ref,
   SelectHTMLAttributes,
 } from 'react';
+import { formatWon } from '../../lib/format';
 
 /**
  * primary 는 흰 글자 대 #3182F6 대비가 3.7:1 이라, WCAG 의 큰 글자 기준(19px 굵게, 3:1)으로 쓴다.
@@ -30,9 +32,33 @@ export function Button({
   );
 }
 
-export function Card({ title, children }: { title?: string; children: ReactNode }) {
+/** 금액은 '87,6 / 50원'처럼 숫자 중간에서 끊기지 않게 한다. */
+export function Won({ amount }: { amount: number }) {
+  return <span className="whitespace-nowrap">{formatWon(amount)}</span>;
+}
+
+/** 직접 나눌 때 남거나 모자란 금액. */
+export function Remainder({ remainder }: { remainder: number }) {
+  if (remainder === 0) return '금액이 딱 맞아요.';
   return (
-    <section className="rounded-2xl bg-card p-4">
+    <>
+      <Won amount={Math.abs(remainder)} />
+      {remainder > 0 ? ' 더 나눠야 해요.' : ' 더 많이 나눴어요.'}
+    </>
+  );
+}
+
+export function Card({
+  title,
+  children,
+  ref,
+}: {
+  title?: ReactNode;
+  children: ReactNode;
+  ref?: Ref<HTMLElement>;
+}) {
+  return (
+    <section ref={ref} className="rounded-2xl bg-card p-4">
       {title !== undefined && <h2 className="mb-3 text-lg font-bold">{title}</h2>}
       <div className="flex flex-col gap-3">{children}</div>
     </section>

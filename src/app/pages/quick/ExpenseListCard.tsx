@@ -1,6 +1,5 @@
-import { formatWon } from '../../../lib/format';
 import { deleteExpense, editExpense } from '../../../lib/quick';
-import { Button, Card } from '../../components/ui';
+import { Button, Card, Won } from '../../components/ui';
 import { useQuickStore } from '../../stores/useQuickStore';
 
 export function ExpenseListCard() {
@@ -21,7 +20,9 @@ export function ExpenseListCard() {
             <li key={expense.id} className="py-2">
               <div className="flex justify-between gap-3">
                 <span className="min-w-0 font-semibold">{label}</span>
-                <span className="font-bold">{formatWon(expense.amountKrw)}</span>
+                <span className="font-bold">
+                  <Won amount={expense.amountKrw} />
+                </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="min-w-0 text-sm text-sub">

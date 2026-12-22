@@ -47,7 +47,11 @@ const sameRoom = (plan: PublishPlan, title: string, names: readonly string[]): b
 export function planRoomCreation(form: CreateForm): Result<PublishPlan> {
   const problem = textProblem(form.title, TITLE_MAX);
   if (problem) {
-    return { ok: false, message: `방 이름: ${textProblemMessage(problem, TITLE_MAX)}` };
+    const message =
+      problem === 'EMPTY'
+        ? '방 이름을 입력해 주세요.'
+        : `방 이름: ${textProblemMessage(problem, TITLE_MAX)}`;
+    return { ok: false, message };
   }
   const names = addNames(form.names, form.input);
   if (!names.ok) return names;

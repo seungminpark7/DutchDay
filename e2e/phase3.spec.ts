@@ -5,43 +5,22 @@ import { readFile } from 'node:fs/promises';
 import readXlsxFile from 'read-excel-file/node';
 import {
   addExpense,
+  allowClipboard,
+  copied,
   createRoom,
   expenseRow,
   FAKE_ACCOUNT,
   openTab,
+  PAY_LINK as LINK,
+  registerHostAccount,
   storageDump,
-  VERSION_HEADER,
 } from './helpers';
 import type { Room } from './helpers';
 
-const LINK = 'https://qr.kakaopay.com/TestLink0000';
-
-test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
-test.beforeEach(({ page }) => {
+test.beforeEach(async ({ page, context, browserName }) => {
   page.on('dialog', (dialog) => void dialog.accept());
+  await allowClipboard(context, browserName);
 });
-
-/** 총무(첫 멤버)의 계좌와 카카오페이 링크를 API 로 등록한다. */
-async function registerHostAccount(page: Page, room: Room): Promise<void> {
-  const headers = { ...VERSION_HEADER, 'X-Host-Key': room.hostKey };
-  const view = (await (
-    await page.request.get(`/api/rooms/${room.roomId}`, { headers })
-  ).json()) as {
-    members: { member_id: string; version: number }[];
-  };
-  const [host] = view.members;
-  if (!host) throw new Error('host');
-  const reply = await page.request.patch(`/api/rooms/${room.roomId}/members/${host.member_id}`, {
-    headers: { ...headers, 'X-Op-Id': room.inviteKey, 'X-Base-Version': String(host.version) },
-    data: {
-      bank: { bank_name: '국민', account_no: FAKE_ACCOUNT, account_holder: '김지영' },
-      kakaopay_link: LINK,
-    },
-  });
-  expect(reply.status()).toBe(200);
-}
-
-const copied = (page: Page): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
 
 async function setUp(page: Page): Promise<Room> {
   const room = await createRoom(page);
@@ -155,14 +134,11 @@ test('영수증: 키가 없는 서버에서는 버튼이 없고, 인식 결과�
       });
     },
   );
-  const uploads: { type: string; size: number }[] = [];
+  const uploads: string[] = [];
   const writes: string[] = [];
   await page.route('**/receipt-ocr', async (route) => {
     const request = route.request();
-    uploads.push({
-      type: request.headers()['content-type'] ?? '',
-      size: request.postDataBuffer()?.length ?? 0,
-    });
+    uploads.push(request.headers()['content-type'] ?? '');
     await route.fulfill({
       json: {
         draft: {
@@ -177,6 +153,16 @@ test('영수증: 키가 없는 서버에서는 버튼이 없고, 인식 결과�
   });
   page.on('request', (request) => {
     if (request.method() === 'POST') writes.push(new URL(request.url()).pathname);
+  });
+  // WebKit 은 Blob 요청 본문을 Playwright 에 알려 주지 않으므로 보낸 크기는 화면 안에서 잰다.
+  await page.addInitScript(() => {
+    const send = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (init?.body instanceof Blob) {
+        document.documentElement.dataset.uploadBytes = String(init.body.size);
+      }
+      return send(input, init);
+    };
   });
   const photo = await page.screenshot();
   await page.reload();
@@ -198,9 +184,10 @@ test('영수증: 키가 없는 서버에서는 버튼이 없고, 인식 결과�
   await expect(addSheet.getByRole('textbox', { name: '메모' })).toHaveValue('흑돼지 36,000');
   // 화면에서 다시 압축해 보낸다.
   expect(uploads).toHaveLength(1);
-  expect(uploads[0]?.type).toMatch(/^image\/(webp|jpeg)$/);
-  expect(uploads[0]?.size).toBeGreaterThan(0);
-  expect(uploads[0]?.size).toBeLessThanOrEqual(500 * 1024);
+  expect(uploads[0]).toMatch(/^image\/(webp|jpeg)$/);
+  const bytes = Number(await page.locator('html').getAttribute('data-upload-bytes'));
+  expect(bytes).toBeGreaterThan(0);
+  expect(bytes).toBeLessThanOrEqual(500 * 1024);
   // 인식만으로는 저장하지 않는다.
   expect(writes.filter((path) => path.endsWith('/expenses'))).toHaveLength(0);
 

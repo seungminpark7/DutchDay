@@ -33,8 +33,11 @@ describe('빠른 N빵 화면', () => {
 
     fill('내용', '저녁');
     click('지출 추가');
-    expect(screen.getByText('보낼 돈 5,000원')).toBeTruthy();
-    expect(screen.getByText('받을 돈 5,000원')).toBeTruthy();
+    // 금액은 줄바꿈을 막는 별도 요소라 줄 전체의 글자를 본다.
+    const line = (text: string) =>
+      screen.getByText((_, node) => node?.tagName === 'SPAN' && node.textContent === text);
+    expect(line('보낼 돈 5,000원')).toBeTruthy();
+    expect(line('받을 돈 5,000원')).toBeTruthy();
     expect(screen.getByText('지영 → 나')).toBeTruthy();
     expect(stored()).toContain('저녁');
     expect(screen.getByRole('button', { name: '카톡 정산 요약 복사' })).toBeTruthy();

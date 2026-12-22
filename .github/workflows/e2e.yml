@@ -21,7 +21,7 @@ jobs:
 
       - run: npm ci
 
-      - run: npx --no-install playwright install --with-deps chromium
+      - run: npx --no-install playwright install --with-deps chromium webkit firefox
 
       - run: npm run test:e2e
         env:

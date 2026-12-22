@@ -12,7 +12,7 @@ import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { ONE_PORTION, portionLabel, PORTIONS } from '../../../lib/expense-form';
 import { activeMembers, poolOf } from '../../../lib/room-view';
 import { NameAdder } from '../../components/NameAdder';
-import { Button, ErrorText, SelectInput, TextInput } from '../../components/ui';
+import { Button, ErrorText, SelectInput, TextInput, Won } from '../../components/ui';
 import { api } from '../../services';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
@@ -327,9 +327,15 @@ export function MemberSettings({ session }: { session: RoomSession }) {
               )}
               {isHost && !member.is_host && (net !== 0 || pending) && (
                 <p className="text-sm text-sub">
-                  {net !== 0
-                    ? `주고받을 돈(${formatWon(Math.abs(net))})이 남아 있어 삭제할 수 없어요.`
-                    : '확인 대기 송금이 있어 삭제할 수 없어요.'}
+                  {net !== 0 ? (
+                    <>
+                      주고받을 돈(
+                      <Won amount={Math.abs(net)} />
+                      )이 남아 있어 삭제할 수 없어요.
+                    </>
+                  ) : (
+                    '확인 대기 송금이 있어 삭제할 수 없어요.'
+                  )}
                 </p>
               )}
               {isHost && editing?.id === member.member_id && editing.form === 'extra' && (

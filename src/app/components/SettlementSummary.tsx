@@ -1,4 +1,4 @@
-import { formatWon } from '../../lib/format';
+import { Won } from './ui';
 
 export interface BalanceRow {
   readonly id: string;
@@ -16,9 +16,13 @@ export interface TransferRow {
 function NetAmount({ net }: { net: number }) {
   if (net === 0) return <span className="text-sub">주고받을 돈 없음</span>;
   return net > 0 ? (
-    <span className="font-bold text-receive">받을 돈 {formatWon(net)}</span>
+    <span className="font-bold text-receive">
+      받을 돈 <Won amount={net} />
+    </span>
   ) : (
-    <span className="font-bold text-send">보낼 돈 {formatWon(-net)}</span>
+    <span className="font-bold text-send">
+      보낼 돈 <Won amount={-net} />
+    </span>
   );
 }
 
@@ -52,7 +56,9 @@ export function SettlementSummary({
               <span className="min-w-0">
                 {line.fromName} → {line.toName}
               </span>
-              <span className="font-bold">{formatWon(line.amountKrw)}</span>
+              <span className="font-bold">
+                <Won amount={line.amountKrw} />
+              </span>
             </li>
           ))}
         </ul>
