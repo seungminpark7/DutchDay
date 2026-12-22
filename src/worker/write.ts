@@ -1,0 +1,258 @@
+import type { Credential } from './auth';
+import { sha256Hex } from './crypto';
+import { badRequest, HttpError, json } from './http';
+import { ACTIVE_TTL_MS } from './limits';
+import type { RoomRow, WriteOpRow } from './rows';
+import { asToken } from './validate';
+
+export const OP_ID_HEADER = 'X-Op-Id';
+export const BASE_VERSION_HEADER = 'X-Base-Version';
+export const BASE_REVISION_HEADER = 'X-Base-Revision';
+
+/** 인증을 통과한 쓰기 요청. */
+export interface WriteContext {
+  readonly db: D1Database;
+  readonly now: number;
+  readonly room: RoomRow;
+  readonly credential: Credential;
+  readonly headers: Headers;
+  readonly op: WriteOp;
+}
+
+export interface WriteOp {
+  readonly opId: string;
+  readonly requestHash: string;
+}
+
+/**
+ * 커밋 시점에 참이어야 하는 조건. sql 은 `rooms r` 의 현재 행을 기준으로 0/1 을 내는 식이다.
+ * 같은 정의를 guard 와 실패 원인 조회에 함께 쓴다.
+ */
+export interface Condition {
+  readonly sql: string;
+  readonly params: readonly unknown[];
+  readonly error: HttpError;
+}
+
+export interface WritePlan {
+  readonly entityId: string;
+  /** 새로 만드는 항목은 0. */
+  readonly baseVersion: number;
+  readonly conditions: readonly Condition[];
+  /** revision 증가와 함께 rooms 에 적용할 변경. */
+  readonly room?: {
+    readonly set?: string;
+    readonly params?: readonly unknown[];
+    /** 생략하면 활동 TTL(열린 방만 연장). */
+    readonly expiresAt?: number;
+  };
+  /** rooms 갱신 다음에 실행할 문장. */
+  readonly statements: readonly D1PreparedStatement[];
+}
+
+export async function readWriteOp(request: Request, body: string, salt = ''): Promise<WriteOp> {
+  const opId = asToken(request.headers.get(OP_ID_HEADER), OP_ID_HEADER);
+  const requestHash = await sha256Hex(
+    JSON.stringify([
+      request.method,
+      new URL(request.url).pathname,
+      request.headers.get(BASE_VERSION_HEADER),
+      request.headers.get(BASE_REVISION_HEADER),
+      body,
+      salt,
+    ]),
+  );
+  return { opId, requestHash };
+}
+
+export function readCounter(headers: Headers, name: string): number {
+  const value = headers.get(name) ?? '';
+  if (!/^[1-9]\d{0,14}$/.test(value)) throw badRequest(`${name} 헤더에 양의 정수가 필요합니다.`);
+  return Number(value);
+}
+
+// ─── 자주 쓰는 조건 ─────────────────────────────────────────
+
+export const unlocked: Condition = {
+  sql: 'r.is_locked = 0',
+  params: [],
+  error: new HttpError(409, 'ROOM_LOCKED', '정산이 확정된 방입니다. 잠금을 해제한 뒤 수정하세요.'),
+};
+
+export function roomVersionIs(version: number): Condition {
+  return { sql: 'r.version = ?', params: [version], error: versionConflict() };
+}
+
+export function revisionIs(revision: number): Condition {
+  return { sql: 'r.revision = ?', params: [revision], error: revisionConflict() };
+}
+
+export function versionConflict(): HttpError {
+  return new HttpError(409, 'VERSION_CONFLICT', '다른 사람이 먼저 수정했습니다. 다시 불러오세요.');
+}
+
+export function revisionConflict(): HttpError {
+  return new HttpError(409, 'REVISION_CONFLICT', '방 내용이 바뀌었습니다. 최신 상태를 확인하세요.');
+}
+
+export function roomNotFound(): HttpError {
+  return new HttpError(404, 'ROOM_NOT_FOUND', '방이 없거나 만료되었습니다.');
+}
+
+// ─── 멱등성 ─────────────────────────────────────────────────
+
+export function findOp(db: D1Database, opId: string): D1PreparedStatement {
+  return db
+    .prepare('SELECT room_id, entity_id, base_version, request_hash FROM write_ops WHERE op_id = ?')
+    .bind(opId);
+}
+
+/** 이미 처리한 op 이면 성공 응답을, 같은 op_id 로 다른 요청을 보냈으면 오류를 낸다. */
+export function replayOf(
+  op: WriteOp,
+  existing: WriteOpRow | null | undefined,
+  room: Pick<RoomRow, 'room_id' | 'version' | 'revision'>,
+): Response | null {
+  if (!existing) return null;
+  if (existing.room_id !== room.room_id || existing.request_hash !== op.requestHash) {
+    throw new HttpError(409, 'OP_ID_REUSED', '같은 op_id 로 다른 요청을 보냈습니다.');
+  }
+  return writeResponse(op, existing.entity_id, existing.base_version, room, true);
+}
+
+function writeResponse(
+  { opId }: WriteOp,
+  entityId: string,
+  baseVersion: number,
+  room: Pick<RoomRow, 'version' | 'revision'>,
+  replayed: boolean,
+): Response {
+  return json(
+    {
+      op_id: opId,
+      replayed,
+      entity_id: entityId,
+      entity_version: baseVersion + 1,
+      room_version: room.version,
+      revision: room.revision,
+    },
+    baseVersion === 0 && !replayed ? 201 : 200,
+  );
+}
+
+// ─── 커밋 ───────────────────────────────────────────────────
+
+export function insertOp(
+  db: D1Database,
+  op: WriteOp,
+  target: { roomId: string; entityId: string; baseVersion: number; now: number },
+  guardSql: string,
+  guardParams: readonly unknown[],
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO write_ops (op_id, room_id, entity_id, base_version, request_hash, created_at, guard)
+       VALUES (?, ?, ?, ?, ?, ?, (${guardSql}))`,
+    )
+    .bind(
+      op.opId,
+      target.roomId,
+      target.entityId,
+      target.baseVersion,
+      op.requestHash,
+      target.now,
+      ...guardParams,
+    );
+}
+
+/**
+ * 모든 변경의 공통 경로.
+ *
+ * 1. write_ops INSERT 의 guard 가 커밋 시점의 상태(만료·키·잠금·버전)를 검사한다.
+ * 2. rooms.revision 을 올린다.
+ * 3. 실제 변경을 실행한다.
+ *
+ * D1 batch 는 한 트랜잭션이라 어느 하나라도 제약을 어기면 전부 롤백된다.
+ */
+export async function commitWrite(context: WriteContext, plan: WritePlan): Promise<Response> {
+  const { db, now, room, credential, op } = context;
+  const conditions: Condition[] = [
+    { sql: 'r.expires_at > ?', params: [now], error: roomNotFound() },
+    {
+      sql: `r.${credential.column} = ?`,
+      params: [credential.hash],
+      error: new HttpError(403, 'KEY_REVOKED', '키가 재발급되었습니다. 새 링크로 접속하세요.'),
+    },
+    ...plan.conditions,
+  ];
+  const { set = '', params = [], expiresAt } = plan.room ?? {};
+
+  let results: D1Result<unknown>[];
+  try {
+    results = await db.batch([
+      insertOp(
+        db,
+        op,
+        { roomId: room.room_id, entityId: plan.entityId, baseVersion: plan.baseVersion, now },
+        `SELECT COUNT(*) FROM rooms r WHERE r.room_id = ?
+         ${conditions.map(({ sql }) => `AND (${sql})`).join(' ')}`,
+        [room.room_id, ...conditions.flatMap((condition) => condition.params)],
+      ),
+      db
+        .prepare(
+          `UPDATE rooms SET revision = revision + 1, updated_at = ?,
+             expires_at = ${expiresAt === undefined ? 'CASE WHEN is_locked = 1 THEN expires_at ELSE ? END' : '?'}
+             ${set === '' ? '' : `, ${set}`}
+           WHERE room_id = ? RETURNING version, revision`,
+        )
+        .bind(now, expiresAt ?? now + ACTIVE_TTL_MS, ...params, room.room_id),
+      ...plan.statements,
+    ]);
+  } catch (error) {
+    return explainFailure(error, context, plan, conditions);
+  }
+  const updated = results[1]?.results[0] as Pick<RoomRow, 'version' | 'revision'>;
+  return writeResponse(op, plan.entityId, plan.baseVersion, updated, false);
+}
+
+/** 롤백된 batch 를 멱등 재시도 또는 구체적인 충돌 코드로 바꾼다. 제약 위반이 아니면 다시 던진다. */
+async function explainFailure(
+  error: unknown,
+  { db, room, op }: WriteContext,
+  plan: WritePlan,
+  conditions: readonly Condition[],
+): Promise<Response> {
+  const message = error instanceof Error ? error.message : '';
+  if (!/constraint failed/i.test(message)) throw error;
+
+  const [opResult, stateResult] = await db.batch<unknown>([
+    findOp(db, op.opId),
+    db
+      .prepare(
+        `SELECT r.room_id, r.version, r.revision,
+                ${conditions.map(({ sql }, index) => `(${sql}) AS c${index}`).join(', ')}
+         FROM rooms r WHERE r.room_id = ?`,
+      )
+      .bind(...conditions.flatMap((condition) => condition.params), room.room_id),
+  ]);
+  const current = stateResult?.results[0] as
+    (Pick<RoomRow, 'room_id' | 'version' | 'revision'> & Record<string, unknown>) | undefined;
+  if (!current) throw roomNotFound();
+
+  // 같은 요청이 동시에 두 번 들어와 다른 쪽이 먼저 커밋된 경우.
+  const replay = replayOf(op, opResult?.results[0] as WriteOpRow | undefined, current);
+  if (replay) return replay;
+
+  const failed = conditions.find((_, index) => current[`c${index}`] !== 1);
+  if (failed) throw failed.error;
+  if (message.includes('share_row_limit')) {
+    throw new HttpError(409, 'SHARE_ROW_LIMIT', '방의 분담 행 상한(5,000행)을 넘습니다.');
+  }
+  if (message.includes('members.room_id, members.name')) {
+    throw new HttpError(409, 'MEMBER_NAME_TAKEN', '같은 이름의 멤버가 있습니다.');
+  }
+  if (plan.baseVersion === 0 && /UNIQUE/i.test(message)) {
+    throw new HttpError(409, 'ID_TAKEN', '이미 사용한 ID 입니다.');
+  }
+  throw new HttpError(409, 'WRITE_CONFLICT', '동시에 다른 변경이 있었습니다. 다시 시도하세요.');
+}

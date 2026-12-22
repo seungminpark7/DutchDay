@@ -1,0 +1,114 @@
+# DutchDay 백엔드 설계 (Phase 0-C)
+
+| 항목 | 내용 |
+| --- | --- |
+| 기준 | v1.5 설계서 + Phase 0-C 착수 지시. 둘이 다르면 착수 지시를 따른다(§8) |
+| 구현 | `src/worker/`, `migrations/0001_init.sql`, `wrangler.toml` |
+| 검증 | `src/worker/__tests__/` (메모리 D1 = 실제 workerd SQLite) |
+
+## 1. 요청 규약
+
+| 헤더 | 용도 |
+| --- | --- |
+| `X-Invite-Key` | 초대키. 조회와 일반 쓰기 |
+| `X-Host-Key` | 방장키. 초대키 권한을 포함한다 |
+| `X-Op-Id` | 모든 쓰기에 필수. 클라이언트가 만든 요청 ID(멱등성) |
+| `X-Base-Version` | 수정·삭제·잠금·해제·키 재발급. 화면에서 보던 항목의 `version` |
+| `X-Base-Revision` | 이체 생성, 잠금. 화면에서 보던 방의 `revision` |
+
+- 키를 URL 쿼리로 보내면 인정하지 않는다.
+- ID와 키는 클라이언트가 만든다. base64url 22자 이상(128비트 이상)이며 16진수 32자와 UUID도 된다.
+- 키는 SHA-256 해시만 저장하고 상수 시간으로 비교한다. 쓰기는 커밋 시점에 같은 키인지 한 번 더 확인한다.
+- 모든 API 응답은 `Cache-Control: no-store`다.
+- 오류: `{ "error": { "code", "message" } }`. SQL·스택은 노출하지 않는다.
+- 쓰기 성공: `{ op_id, replayed, entity_id, entity_version, room_version, revision }`. 생성은 201, 나머지와 재시도는 200.
+
+## 2. 엔드포인트
+
+| 메서드·경로 (`/api/rooms` 이하) | 키 | 본문 |
+| --- | --- | --- |
+| `POST` (방 생성) | 새 키 2개를 헤더로 | `room_id, title, mode, members[{member_id, name}]`, 선택: `rounding_unit, rounding_mode, transfer_mode`. 첫 멤버가 방장 |
+| `GET /:roomId` | 초대 | 멤버별 계좌는 끝 4자리만 |
+| `GET /:roomId/transfer-sheet` | 초대 | 송금 계획 + `accounts`(계획의 받는 사람 계좌, 전체 번호) |
+| `PATCH /:roomId` | 방장 | `title, mode, rounding_unit, rounding_mode, transfer_mode, host_member_id`(방장 위임) 중 일부 |
+| `DELETE /:roomId` | 방장 | 없음. 즉시 전부 삭제 |
+| `POST /:roomId/lock`, `/unlock` | 방장 | `{}` |
+| `POST /:roomId/reissue-keys` | 방장 | `new_invite_key`, `new_host_key` 중 하나 이상 |
+| `POST /:roomId/members` | 초대 | `member_id, name` |
+| `PATCH /:roomId/members/:id` | 방장 | `bank: {bank_name, account_no, account_holder}` 또는 `null`(계좌 삭제) |
+| `DELETE /:roomId/members/:id` | 방장 | 없음 |
+| `POST /:roomId/expenses` | 초대 | `expense_id, payer_id, amount_krw, split, expense_date`, 선택: `title, round_label, memo` |
+| `PATCH /:roomId/expenses/:id` | 초대 | `payer_id`, `expense_date`, `title`, `round_label`, `memo`, `amount_krw`+`split`(함께) 중 일부 |
+| `DELETE /:roomId/expenses/:id` | 초대 | 없음 |
+| `POST /:roomId/transfers` | 초대 | `transfer_id, from_member_id, to_member_id, amount_krw, transfer_type, status?`(기본 `pending`) |
+| `PATCH /:roomId/transfers/:id` | 초대 | `status`: `confirmed` 또는 `cancelled` |
+
+- `expense_date`는 사용자의 현지 날짜 `YYYY-MM-DD`다. 서버는 시간대를 모르므로 채워 주지 않는다. `title`은 60자, `round_label`은 20자까지이며 `null`로 비운다. 지출은 날짜, 생성 시각 순으로 돌려준다.
+- 계좌는 멤버마다 하나다. 방 조회는 `members[].bank`에 `account_no_masked`만 담는다. 멤버를 삭제하면 계좌도 지운다.
+- `split`은 `{type:'equal', member_ids}` 또는 `{type:'exact', shares:[{member_id, amount_krw}]}`.
+- 키가 없거나 틀리면 방장 작업은 403, 그 밖은 401. 없는 방과 만료된 방은 404.
+- v1.5 단계 구분에 따라 `transfer_type`은 `settlement`만, 분담은 `equal`·`exact`만 받는다. 나머지는 400이다. 스키마에는 자리가 있으므로 Phase 2에서 `limits.ts`와 라우트를 열면 된다.
+- 없는 `/api/*`와 정적 자산에 없는 경로는 JSON 404다. 관리자 API는 없다.
+
+## 3. 쓰기 경로 (`write_ops`)
+
+방 생성·삭제를 뺀 모든 쓰기는 `commitWrite`가 만드는 batch(트랜잭션) 하나로 실행한다.
+
+1. `write_ops` INSERT. `guard`에 "만료 전, 같은 키, 잠금 상태, 버전·revision 일치, 상한 이내"를 한 번에 계산해 넣는다. 1이 아니면 CHECK 위반으로 전부 롤백된다.
+2. `rooms.revision + 1`, 만료 시각 갱신, `share_row_count` 갱신(5,000 초과 시 CHECK 위반).
+3. 실제 변경.
+
+실패하면 같은 `op_id`가 이미 처리됐는지 먼저 본다. 요청 해시까지 같으면 성공(`replayed: true`), 다르면 `OP_ID_REUSED`다. 처리된 적이 없으면 어긋난 조건을 찾아 코드로 알린다.
+
+| 코드 (409) | 뜻 |
+| --- | --- |
+| `VERSION_CONFLICT` | 다른 사람이 그 항목을 먼저 고침 |
+| `REVISION_CONFLICT` | 방 내용이 바뀜(이중 송금 방지) |
+| `ROOM_LOCKED` / `ROOM_NOT_LOCKED` | 확정된 방 / 확정되지 않은 방 |
+| `TRANSFER_EXCEEDS_PLAN` | 확정된 계획에 없거나 남은 금액 초과 |
+| `PENDING_TRANSFERS_EXIST` | 확인 대기 이체가 있어 확정 불가 |
+| `SHARE_ROW_LIMIT`, `MEMBER_LIMIT`, `EXPENSE_LIMIT`, `TRANSFER_LIMIT` | 상한 5,000행 / 50명 / 500건 / 1,000건 |
+| `MEMBER_NOT_SETTLED`, `HOST_NOT_REMOVABLE` | 순잔액 ≠ 0 / 방장 삭제 |
+
+방 삭제는 op 기록까지 지우므로 `write_ops`를 쓰지 않는다. 재시도의 404는 삭제 완료를 뜻한다. 키 재발급은 응답을 잃을 수 있으므로 클라이언트가 새 키를 먼저 저장하고, 옛 키가 거부되면 새 키로 같은 요청을 재시도한다.
+
+## 4. 정산 확정 스냅샷
+
+- **잠금**: 방장이 본 `revision`의 상태로 계산해 순잔액과 송금 계획을 `settlement_snapshots`에 저장한다. 저장한 내용은 트리거가 수정을 막는다.
+- **확정된 방**: 조회와 송금 시트는 재계산하지 않고 스냅샷을 보여 준다. 줄마다 `confirmed_krw`, `pending_krw`, `remaining_krw`를 붙인다. 이체는 계획에 있는 (보내는 사람, 받는 사람)에 대해 남은 금액까지만 기록된다. 나눠 보내도 된다.
+- **확정된 방의 수정**: 지출, 멤버, 반올림, 송금 방식, 방장 위임, 확정 전 이체는 `ROOM_LOCKED`로 거부한다. 제목·멤버 계좌·키 재발급·방 삭제는 된다.
+- **수정 흐름**: 해제(스냅샷 무효화) → 수정 → 다시 확정(새 스냅샷). 확정 중에 기록한 송금은 실제로 오간 돈이므로 남아서 다음 계산에 반영된다.
+- **확인 대기 이체**가 있으면 확정할 수 없다. 계산에서 빠진 이체가 나중에 확인되면 스냅샷이 틀려지기 때문이다.
+
+## 5. 엔진 호출 규칙
+
+- `confirmed` 이체만 `active`로 넘긴다(RULES.md DD-3).
+- 방장 본인 회비(from = to)는 스키마가 허용하지만 엔진은 `TRANSFER_SELF`로 거부한다. 순잔액에 영향이 없으므로 호출 전에 뺀다.
+- 분담액은 저장된 값을 `exact`로 넘긴다. 나중에 분할 규칙이 바뀌어도 이미 기록한 지출은 바뀌지 않는다.
+- 건당 1조 원, 지출 500건, 이체 1,000건 상한 때문에 엔진의 총액 상한(`TOTAL_OVERFLOW`)에는 닿지 않는다.
+
+## 6. DB가 직접 보장하는 것
+
+- 방장 정확히 1명: 부분 UNIQUE(2명 방지) + `rooms.host_member_id`의 지연 외래 키(0명 방지).
+- 다른 방의 멤버·지출·스냅샷 참조 불가: `(room_id, id)` 복합 외래 키.
+- 잠긴 방 ⇔ 유효 스냅샷 존재: `lock_has_snapshot` CHECK.
+- D1은 커밋 시점의 지연 외래 키 위반을 `constraint failed`가 아니라 `internal error`로 알린다. 롤백은 정상이다. 그래서 API는 지연 외래 키가 아니라 `guard`로 오류를 판별한다.
+
+## 7. 만료와 정리
+
+- 열린 방: 마지막 쓰기 + 90일. 조회는 연장하지 않는다. 확정한 방: 잠근 시각 + 30일. 확정 중 송금 기록으로는 늘어나지 않는다.
+- 만료된 방은 정리 전에도 404다.
+- `purgeExpired()`: 하루 한 번(04:10 KST). `system_meta` 60초 임대 잠금을 얻은 실행만 진행하며, 끝나도 풀지 않는다.
+- 만료 후 5분이 지난 방을 오래된 순서로, 하위 행까지 합쳐 회당 5,000행 이내로 지운다. 예산보다 큰 방은 하위 행부터 나눠 지운다.
+- 로컬 D1 실측: 분담 행 위주 4,912행 삭제 → `rows_written` 4,912, op 기록 위주 4,921행 삭제 → 4,921. 로컬 값은 인덱스 쓰기를 세지 않는다.
+- 인덱스를 모두 세도 행당 쓰기는 `write_ops`·스냅샷 3, 분담·이체 2, 지출·방 3, 멤버(방당 100행 이하) 최대 5다. 5,000행이면 약 15,000으로 하루 예산 30,000의 절반이다. 실제 값은 Preview 배포 뒤 `system_meta.last_rows_written`으로 확인한다.
+
+## 8. v1.5 설계서와 다른 점
+
+| 항목 | v1.5 | 이번 구현(착수 지시 기준) |
+| --- | --- | --- |
+| 이체 상태 | `sent`/`received`, 둘 다 계산에 반영 | `pending`/`confirmed`, `confirmed`만 반영 |
+| 이체 종류 이름 | `prepayment` | `advance`(엔진과 같음) |
+| 추천안 저장 | 저장하지 않음 | 확정한 방만 스냅샷 저장 |
+| 결제자 | `expense_payers`(여러 명) | 지출당 1명(RULES.md DD-4) |
+| 지출 삭제 | 삭제 표시 | 행 삭제. 멤버는 v1.5대로 삭제 표시 |

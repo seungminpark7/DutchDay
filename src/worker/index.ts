@@ -1,0 +1,224 @@
+import { authenticate } from './auth';
+import type { Need } from './auth';
+import type { Env, RateLimiter } from './env';
+import { errorCode, errorResponse, HttpError, parseJson, readBody } from './http';
+import { purgeExpired, recordPurgeFailure } from './purge';
+import type { RoomRow, WriteOpRow } from './rows';
+import { createExpense, deleteExpense, patchExpense } from './routes/expenses';
+import { lockRoom, unlockRoom } from './routes/lock';
+import { addMember, patchMember, removeMember } from './routes/members';
+import {
+  createRoom,
+  deleteRoom,
+  getRoom,
+  getTransferSheet,
+  patchRoom,
+  reissueKeys,
+} from './routes/rooms';
+import { createTransfer, patchTransfer } from './routes/transfers';
+import { loadState } from './state';
+import type { RoomState } from './state';
+import { findOp, readWriteOp, replayOf, roomNotFound } from './write';
+import type { WriteContext } from './write';
+
+interface WriteRoute {
+  readonly need: Need;
+  /** 본문이 없는 DELETE 는 false. */
+  readonly body: boolean;
+  /** 계산이 필요한 쓰기는 방 전체를 읽어 넘긴다. */
+  readonly state?: boolean;
+  readonly run: (input: {
+    context: WriteContext;
+    body: unknown;
+    id: string;
+    state: RoomState;
+  }) => Promise<Response>;
+}
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+
+const READS: Record<string, (state: RoomState) => Response> = {
+  '': getRoom,
+  '/transfer-sheet': getTransferSheet,
+};
+
+/** 키: 메서드 + 방 이하 경로. `:id` 는 하위 항목 ID 하나와 대응한다. */
+const WRITES: Record<string, WriteRoute> = {
+  'PATCH ': { need: 'host', body: true, run: ({ context, body }) => patchRoom(context, body) },
+  'DELETE ': { need: 'host', body: false, run: ({ context }) => deleteRoom(context) },
+  'POST /lock': {
+    need: 'host',
+    body: true,
+    state: true,
+    run: ({ context, body, state }) => lockRoom(context, body, state),
+  },
+  'POST /unlock': {
+    need: 'host',
+    body: true,
+    run: ({ context, body }) => unlockRoom(context, body),
+  },
+  'POST /reissue-keys': {
+    need: 'host',
+    body: true,
+    run: ({ context, body }) => reissueKeys(context, body),
+  },
+  'POST /members': {
+    need: 'member',
+    body: true,
+    run: ({ context, body }) => addMember(context, body),
+  },
+  'PATCH /members/:id': {
+    need: 'host',
+    body: true,
+    run: ({ context, body, id }) => patchMember(context, body, id),
+  },
+  'DELETE /members/:id': {
+    need: 'host',
+    body: false,
+    state: true,
+    run: ({ context, id, state }) => removeMember(context, id, state),
+  },
+  'POST /expenses': {
+    need: 'member',
+    body: true,
+    run: ({ context, body }) => createExpense(context, body),
+  },
+  'PATCH /expenses/:id': {
+    need: 'member',
+    body: true,
+    run: ({ context, body, id }) => patchExpense(context, body, id),
+  },
+  'DELETE /expenses/:id': {
+    need: 'member',
+    body: false,
+    run: ({ context, id }) => deleteExpense(context, id),
+  },
+  'POST /transfers': {
+    need: 'member',
+    body: true,
+    state: true,
+    run: ({ context, body, state }) => createTransfer(context, body, state),
+  },
+  'PATCH /transfers/:id': {
+    need: 'member',
+    body: true,
+    run: ({ context, body, id }) => patchTransfer(context, body, id),
+  },
+};
+
+const ID = '[A-Za-z0-9_-]{22,86}';
+const ROOM_PATH = new RegExp(`^/api/rooms/(${ID})(/[a-z-]+)?(?:/(${ID}))?$`);
+
+async function limit(limiter: RateLimiter | undefined, key: string): Promise<void> {
+  if (!limiter) return;
+  const { success } = await limiter.limit({ key });
+  if (!success) {
+    throw new HttpError(429, 'RATE_LIMITED', '요청이 너무 많습니다. 잠시 뒤 다시 시도하세요.');
+  }
+}
+
+function notFound(): HttpError {
+  return new HttpError(404, 'NOT_FOUND', '없는 경로입니다.');
+}
+
+async function handleApi(request: Request, env: Env, now: number): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  const method = request.method as Method;
+  const client = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  await limit(env.API_RATE_LIMITER, client);
+
+  if (pathname === '/api/rooms') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    await limit(env.CREATE_RATE_LIMITER, client);
+    return createRoom(request, env, now);
+  }
+
+  const match = ROOM_PATH.exec(pathname);
+  if (!match) throw notFound();
+  const [, roomId = '', section = '', id = ''] = match;
+  const suffix = id === '' ? section : `${section}/:id`;
+  const read = READS[suffix];
+  const write = WRITES[`${method} ${suffix}`];
+
+  if (method === 'GET' && read) {
+    const state = await loadState(env.DB, roomId);
+    if (!state || state.room.expires_at <= now) throw roomNotFound();
+    await authenticate(request, state.room, 'member');
+    return read(state);
+  }
+  if (!write) {
+    const allowed = (['POST', 'PATCH', 'DELETE'] as const).filter(
+      (item) => WRITES[`${item} ${suffix}`],
+    );
+    if (read) return methodNotAllowed(['GET', ...allowed]);
+    if (allowed.length === 0) throw notFound();
+    return methodNotAllowed(allowed);
+  }
+  return handleWrite(request, env.DB, now, roomId, id, write);
+}
+
+async function handleWrite(
+  request: Request,
+  db: D1Database,
+  now: number,
+  roomId: string,
+  id: string,
+  route: WriteRoute,
+): Promise<Response> {
+  const text = await readBody(request);
+  const op = await readWriteOp(request, text);
+  const [roomResult, opResult] = await db.batch<unknown>([
+    db.prepare('SELECT * FROM rooms WHERE room_id = ?').bind(roomId),
+    findOp(db, op.opId),
+  ]);
+  const room = roomResult?.results[0] as RoomRow | undefined;
+  if (!room || room.expires_at <= now) throw roomNotFound();
+  const credential = await authenticate(request, room, route.need);
+  // 재시도는 상태 검사보다 먼저 처리한다. 이미 잠근 방의 잠금 재시도도 성공으로 답해야 한다.
+  const replay = replayOf(op, opResult?.results[0] as WriteOpRow | undefined, room);
+  if (replay) return replay;
+
+  const body = route.body ? parseJson(request, text) : undefined;
+  let state: RoomState | null = null;
+  if (route.state) {
+    state = await loadState(db, roomId);
+    if (!state) throw roomNotFound();
+  }
+  const context: WriteContext = { db, now, room, credential, headers: request.headers, op };
+  return route.run({ context, body, id, state: state as RoomState });
+}
+
+function methodNotAllowed(allowed: readonly string[]): Response {
+  return errorResponse(new HttpError(405, 'METHOD_NOT_ALLOWED', '허용하지 않는 메서드입니다.'), {
+    Allow: allowed.join(', '),
+  });
+}
+
+function log(event: string, error: unknown): void {
+  console.error(JSON.stringify({ event, code: errorCode(error) }));
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      // 정적 자산에 없는 경로도 여기로 온다. SPA 폴백 없이 404 를 돌려준다.
+      if (!new URL(request.url).pathname.startsWith('/api/')) throw notFound();
+      return await handleApi(request, env, Date.now());
+    } catch (error) {
+      if (error instanceof HttpError) return errorResponse(error);
+      log('api_error', error);
+      return errorResponse(new HttpError(500, 'INTERNAL', '서버 오류가 발생했습니다.'));
+    }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    try {
+      const result = await purgeExpired(env.DB, Date.now());
+      console.log(JSON.stringify({ event: 'purge', ...result }));
+    } catch (error) {
+      log('purge_error', error);
+      await recordPurgeFailure(env.DB, errorCode(error));
+      throw error;
+    }
+  },
+};

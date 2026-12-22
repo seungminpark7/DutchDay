@@ -1,7 +1,6 @@
 name: CI & Deploy (Cloudflare Worker)
 
-# Phase 0-A 초안. 검증 단계는 대상 파일이 생기면 자동으로 켜진다.
-# Phase 0-C 에서 조건(if)을 제거해 필수 검사로 바꾼다.
+# 모든 검증 단계는 필수다. 배포 job 은 실제 D1 을 만든 뒤 켠다(docs/DEPLOY_0C.md).
 
 on:
   pull_request:
@@ -21,6 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 기준 브랜치와 마이그레이션을 비교하려면 전체 이력이 필요하다.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -33,40 +35,40 @@ jobs:
       - name: Secret and account pattern scan
         run: python3 -I scripts/scan_secrets.py
 
-      - name: Install dependencies
-        if: hashFiles('package-lock.json') != ''
-        run: npm ci
-
       - name: AI docs SSOT check
-        if: hashFiles('scripts/sync_ai_docs.py') != ''
         run: python3 scripts/sync_ai_docs.py --check
 
+      # Preview/Production D1 분리, Preview cron 비활성, 마이그레이션 번호·빈 DB 적용, 운영 SQL 금지 컬럼
+      - name: Infra check
+        run: python3 scripts/check_infra.py
+
+      - name: Migration immutability
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: python3 scripts/check_infra.py --base "$BASE_REF"
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: TypeScript
-        if: hashFiles('tsconfig.json') != ''
-        run: npx --no-install tsc --noEmit
+        run: npm run typecheck
 
       - name: ESLint
-        if: hashFiles('eslint.config.*') != ''
-        run: npx --no-install eslint .
+        run: npm run lint
 
       - name: Prettier
-        if: hashFiles('.prettierrc*') != ''
-        run: npx --no-install prettier --check .
+        run: npm run format:check
 
       - name: Vitest
-        if: hashFiles('vitest.config.*', 'vite.config.*') != ''
-        run: npx --no-install vitest run
+        run: npm test
 
-      - name: Worker dry-run
-        if: hashFiles('wrangler.toml', 'wrangler.json', 'wrangler.jsonc') != ''
+      - name: Worker dry-run (local, preview, production)
         env:
           WRANGLER_SEND_METRICS: 'false'
-        run: npx --no-install wrangler deploy --dry-run
+        run: npm run deploy:dry-run
 
-      # TODO(0-C): Preview 와 Production 의 D1 database_id 가 같으면 실패
-      # TODO(0-C): 마이그레이션 무결성 검사 (번호 연속성, 기존 파일 수정 금지, 빈 DB 적용)
-
-  # TODO(0-C): 배포 job. 단일 Worker + D1. 아래 주석을 해제해 사용한다.
+  # 배포 job. 실제 D1 ID 를 넣고 사용자가 승인한 뒤 주석을 해제한다.
   #
   # deploy:
   #   needs: verify
@@ -82,10 +84,10 @@ jobs:
   #       with:
   #         node-version: '22.x'
   #         cache: npm
+  #     - run: python3 scripts/check_infra.py --deploy
   #     - run: npm ci
-  #     - run: npm run build
-  #     - run: npx --no-install wrangler d1 migrations apply DB --remote
-  #     - run: npx --no-install wrangler deploy
+  #     - run: npx --no-install wrangler d1 migrations apply DB --env production --remote
+  #     - run: npx --no-install wrangler deploy --env production
   #
   # Preview 환경(wrangler 설정의 env.preview)은 별도 D1 을 쓰고
   # triggers.crons = [] 로 cron 을 끈다.

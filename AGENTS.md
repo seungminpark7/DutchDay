@@ -6,6 +6,9 @@
 
 - `src/core/calc/`: 정산 계산 엔진. 브라우저·DOM·Worker·D1 의존성이 없는 순수 TypeScript이며 외부 런타임 의존성은 0입니다.
 - `docs/RULES.md`: 정산 규칙 명세. 구현과 1:1로 대응합니다.
+- `src/worker/`: 단일 Worker의 API(`/api/*`)와 만료 정리 Cron. 설계는 `docs/BACKEND_0C.md`.
+- `migrations/`: D1 스키마. 이미 병합된 파일은 수정하지 않고 새 번호로 추가합니다.
+- `docs/DEPLOY_0C.md`: D1 생성·연결·배포 절차.
 - `docs/SPIKE_0A.md`, `public/spike.html`: Phase 0-A 실기기 시험.
 
 ## 2. 코드 규칙
@@ -15,11 +18,16 @@
 - 잘못된 입력은 보정하지 않고 `CalcError` 코드로 거부합니다.
 - 규칙 변경 순서: `docs/RULES.md` 수정 → 골든 테스트 갱신 → 구현 수정.
 - fast-check 5의 `fc.assert`는 비동기입니다. 반드시 `await`를 붙입니다. 빠뜨리면 속성이 깨져도 해당 테스트는 통과로 표시됩니다(ESLint `no-floating-promises`가 차단).
+- DB 쓰기는 `src/worker/write.ts`의 `commitWrite`만 거칩니다(방 생성·삭제 제외). `write_ops` guard 없이 테이블을 바꾸지 않습니다.
+- 정산 엔진에는 `confirmed` 이체만 넘깁니다. 확정(잠금)된 방은 재계산하지 않고 스냅샷을 씁니다.
 
 ## 3. 보안
 
 - 시크릿과 실계좌번호를 코드·문서·테스트에 넣지 않습니다. 테스트용 계좌번호는 숫자를 모두 0으로 씁니다.
 - `python3 scripts/scan_secrets.py`는 Git이 추적하는 파일만 검사합니다. 새 파일은 스테이징한 뒤 검사합니다.
+- 방 키는 헤더로만 받고 DB에는 SHA-256 해시만 저장합니다. 전체 계좌번호는 `transfer-sheet` API만 반환합니다.
+- 앱 안에 관리자 화면, `/api/admin/*`, 관리자용 시크릿을 만들지 않습니다. 운영 조회는 `scripts/admin-stats.sql`로만 합니다.
+- 로그와 `system_meta`에는 오류 코드만 남깁니다. 방 ID·입력값·오류 원문을 남기지 않습니다.
 
 ## 4. 작업 원칙
 
@@ -33,6 +41,8 @@
   - `npm run format:check`
   - `python3 scripts/sync_ai_docs.py --check`
   - `python3 scripts/scan_secrets.py`
+  - `python3 scripts/check_infra.py`
+  - `npm run deploy:dry-run`
 
 ## 5. 보고 형식 (필수)
 

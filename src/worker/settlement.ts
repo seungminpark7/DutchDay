@@ -1,0 +1,177 @@
+import { calculateSettlement } from '../core/calc';
+import type { SettlementResult } from '../core/calc';
+import { RULES_VERSION } from './limits';
+import type { TransferRow } from './rows';
+import type { RoomState } from './state';
+
+export interface BalanceView {
+  member_id: string;
+  paid_krw: number;
+  share_krw: number;
+  sent_krw: number;
+  received_krw: number;
+  /** 반올림 전 순잔액. */
+  raw_net_krw: number;
+  /** 반올림 후 순잔액. 송금 계획의 근거다. */
+  net_krw: number;
+}
+
+export interface PlanLine {
+  from_member_id: string;
+  to_member_id: string;
+  amount_krw: number;
+}
+
+export interface PlanLineView extends PlanLine {
+  confirmed_krw: number;
+  pending_krw: number;
+  /** 아직 기록되지 않은 금액 = 계획 - 확인 - 확인 대기. */
+  remaining_krw: number;
+}
+
+export interface SettlementView {
+  /** live: 매번 계산한 추천안. snapshot: 확정 시점에 고정한 계획. */
+  basis: 'live' | 'snapshot';
+  snapshot_id: string | null;
+  settled_at: number | null;
+  rules_version: string;
+  algorithm: string;
+  applied_unit: number;
+  fallback_applied: boolean;
+  balances: BalanceView[];
+  transfers: PlanLineView[];
+}
+
+/**
+ * DB 상태를 엔진 입력으로 바꿔 계산한다.
+ *
+ * - confirmed 이체만 active 로 넘긴다. pending 과 cancelled 는 제외한다(RULES.md DD-3).
+ * - 방장 본인 회비(from = to 인 pool_deposit)는 순잔액에 영향이 없고 엔진이 거부하므로 제외한다.
+ * - 분담액은 저장된 값이 사실이므로 split_type 과 무관하게 exact 로 넘긴다.
+ */
+export function calculateLive({
+  room,
+  members,
+  expenses,
+  shares,
+  transfers,
+}: RoomState): SettlementResult {
+  const sharesByExpense = new Map<string, { memberId: string; amountKrw: number }[]>();
+  for (const share of shares) {
+    const entry = { memberId: share.member_id, amountKrw: share.amount_krw };
+    const list = sharesByExpense.get(share.expense_id);
+    if (list) list.push(entry);
+    else sharesByExpense.set(share.expense_id, [entry]);
+  }
+  return calculateSettlement({
+    members: members.map((member) => ({
+      memberId: member.member_id,
+      isHost: member.is_host === 1,
+    })),
+    expenses: expenses.map((expense) => ({
+      payerId: expense.payer_id,
+      amountKrw: expense.amount_krw,
+      split: { method: 'exact', shares: sharesByExpense.get(expense.expense_id) ?? [] },
+    })),
+    transfers: transfers
+      .filter(
+        (transfer) =>
+          transfer.status === 'confirmed' && transfer.from_member_id !== transfer.to_member_id,
+      )
+      .map((transfer) => ({
+        type: transfer.transfer_type,
+        status: 'active',
+        fromId: transfer.from_member_id,
+        toId: transfer.to_member_id,
+        amountKrw: transfer.amount_krw,
+      })),
+    rounding: { unit: room.rounding_unit, mode: room.rounding_mode },
+    planMode: room.transfer_mode,
+  });
+}
+
+export function toBalanceViews({ rawBalances, rounding }: SettlementResult): BalanceView[] {
+  const rounded = new Map(rounding.balances.map(({ memberId, net }) => [memberId, net]));
+  return rawBalances.map(({ memberId, paid, share, sent, received, net }) => ({
+    member_id: memberId,
+    paid_krw: paid,
+    share_krw: share,
+    sent_krw: sent,
+    received_krw: received,
+    raw_net_krw: net,
+    net_krw: rounded.get(memberId) ?? net,
+  }));
+}
+
+export function toPlanLines({ plan }: SettlementResult): PlanLine[] {
+  return plan.transfers.map(({ fromId, toId, amountKrw }) => ({
+    from_member_id: fromId,
+    to_member_id: toId,
+    amount_krw: amountKrw,
+  }));
+}
+
+/** 계획의 각 줄에 기록된 송금을 대응시킨다. 계획에는 같은 (보내는 사람, 받는 사람) 쌍이 한 번만 나온다. */
+function withProgress(
+  lines: readonly PlanLine[],
+  recorded: readonly TransferRow[],
+): PlanLineView[] {
+  const sum = (line: PlanLine, status: TransferRow['status']): number =>
+    recorded.reduce(
+      (total, transfer) =>
+        transfer.status === status &&
+        transfer.from_member_id === line.from_member_id &&
+        transfer.to_member_id === line.to_member_id
+          ? total + transfer.amount_krw
+          : total,
+      0,
+    );
+  return lines.map((line) => {
+    const confirmed = sum(line, 'confirmed');
+    const pending = sum(line, 'pending');
+    return {
+      ...line,
+      confirmed_krw: confirmed,
+      pending_krw: pending,
+      remaining_krw: Math.max(0, line.amount_krw - confirmed - pending),
+    };
+  });
+}
+
+/** 확정된 방은 스냅샷을, 열린 방은 지금 계산한 결과를 보여 준다. */
+export function buildSettlement(state: RoomState): SettlementView {
+  const { room, snapshot, transfers } = state;
+  if (room.is_locked === 1) {
+    if (!snapshot) throw new Error('locked room without snapshot');
+    return {
+      basis: 'snapshot',
+      snapshot_id: snapshot.snapshot_id,
+      settled_at: snapshot.created_at,
+      rules_version: snapshot.rules_version,
+      algorithm: snapshot.algorithm,
+      applied_unit: snapshot.applied_unit,
+      fallback_applied: snapshot.fallback_applied === 1,
+      balances: JSON.parse(snapshot.balances_json) as BalanceView[],
+      transfers: withProgress(
+        JSON.parse(snapshot.plan_json) as PlanLine[],
+        transfers.filter((transfer) => transfer.snapshot_id === snapshot.snapshot_id),
+      ),
+    };
+  }
+  const result = calculateLive(state);
+  return {
+    basis: 'live',
+    snapshot_id: null,
+    settled_at: null,
+    rules_version: RULES_VERSION,
+    algorithm: result.plan.algorithm,
+    applied_unit: result.rounding.appliedUnit,
+    fallback_applied: result.rounding.fallbackApplied,
+    balances: toBalanceViews(result),
+    // confirmed 는 순잔액에 이미 반영됐으므로 확인 대기 금액만 대응시킨다.
+    transfers: withProgress(
+      toPlanLines(result),
+      transfers.filter((transfer) => transfer.status === 'pending'),
+    ),
+  };
+}
