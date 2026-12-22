@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>DutchDay 0-A 스파이크</title>
+<link rel="icon" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;padding:16px 16px calc(32px + env(safe-area-inset-bottom));font:16px/1.5 system-ui,-apple-system,sans-serif;color:#191f2a;background:#f4f6f9}
+  main{max-width:560px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 12px}
+  h2{font-size:16px;margin:0 0 8px}
+  section{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px}
+  button,input,select{font:inherit;min-height:44px;width:100%;border-radius:8px;margin-top:8px}
+  button{border:0;background:#2f7ef0;color:#fff;font-weight:600}
+  button.sub{background:#e8edf5;color:#191f2a}
+  input,select{border:1px solid #c9d1de;padding:0 10px;background:#fff;color:inherit}
+  label{display:block;margin-top:8px;font-size:14px}
+  dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}
+  dd{margin:0;word-break:break-all;font-family:ui-monospace,monospace}
+  .out{margin:8px 0 0;font-size:14px;word-break:break-all;white-space:pre-wrap}
+  .ok{color:#0a7a3b}.ng{color:#c02626}
+  #kakaoBanner{background:#fee500}
+  [hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>DutchDay Phase 0-A 실기기 스파이크</h1>
+
+<section id="kakaoBanner" hidden>
+  <h2>카카오톡 인앱 브라우저입니다</h2>
+  <div>자동 전환이 안 되면 화면의 ⋯ 또는 공유 버튼에서 <b>다른 브라우저로 열기</b>(iPhone은 <b>Safari로 열기</b>)를 선택하세요.</div>
+</section>
+
+<section>
+  <h2>1. 링크 파라미터</h2>
+  <dl>
+    <dt>room</dt><dd id="pRoom"></dd>
+    <dt>key</dt><dd id="pKey"></dd>
+    <dt>host</dt><dd id="pHost"></dd>
+  </dl>
+  <div class="out">현재 주소: <span id="curUrl"></span></div>
+  <button id="btnStrip">주소창에서 host 키 제거</button>
+  <div class="out" id="stripOut" role="status"></div>
+</section>
+
+<section>
+  <h2>2. 테스트 링크</h2>
+  <button id="btnMake">샘플 테스트 링크 생성</button>
+  <input id="sample" readonly aria-label="샘플 링크">
+  <button class="sub" id="btnCopyLink">링크 복사</button>
+  <button class="sub" id="btnOpenLink">이 링크를 현재 탭에서 열기</button>
+</section>
+
+<section>
+  <h2>3. 복사</h2>
+  <label for="acct">계좌번호 (기본값은 가짜. 입력값은 저장·전송하지 않음)</label>
+  <input id="acct" inputmode="numeric" autocomplete="off" value="000000000000">
+  <label for="amount">금액(원)</label>
+  <input id="amount" inputmode="numeric" autocomplete="off" value="1000">
+  <button id="btnCopyAcct">계좌번호 복사</button>
+  <button id="btnCopyAmt">금액 복사</button>
+  <button class="sub" id="btnCopyLegacy">execCommand 방식만으로 계좌 복사</button>
+  <div class="out" id="copyOut" role="status"></div>
+  <input id="manual" readonly hidden aria-label="직접 복사">
+  <label for="paste">붙여넣기 확인</label>
+  <input id="paste" autocomplete="off" placeholder="여기에 길게 눌러 붙여넣기">
+</section>
+
+<section>
+  <h2>4. 토스 송금</h2>
+  <label for="bank">은행</label>
+  <select id="bank">
+    <option>국민</option><option>신한</option><option>우리</option><option>하나</option>
+    <option>농협</option><option>기업</option><option>카카오뱅크</option><option>토스뱅크</option>
+    <option>케이뱅크</option><option>새마을</option><option>우체국</option><option>SC제일</option>
+  </select>
+  <button id="btnToss">계좌 복사 후 토스 송금 열기</button>
+  <button class="sub" id="btnTossApp">계좌 복사 후 토스 앱만 열기</button>
+  <div class="out" id="tossOut" role="status"></div>
+</section>
+
+<section>
+  <h2>5. 외부 브라우저</h2>
+  <button id="btnExternal">외부 브라우저로 열기 (카카오톡)</button>
+  <div class="out" id="extOut" role="status"></div>
+</section>
+
+<section>
+  <h2>환경</h2>
+  <div class="out" id="env"></div>
+  <button class="sub" id="btnCopyEnv">환경 정보 복사</button>
+</section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var isKakao = /KAKAOTALK/i.test(navigator.userAgent);
+
+  function say(id, text, ok) {
+    var el = $(id);
+    el.textContent = text;
+    el.className = "out" + (ok === true ? " ok" : ok === false ? " ng" : "");
+  }
+
+  function hashParams() { return new URLSearchParams(location.hash.slice(1)); }
+
+  function render() {
+    var p = hashParams();
+    $("pRoom").textContent = p.get("room") || "(없음)";
+    $("pKey").textContent = p.get("key") || "(없음)";
+    $("pHost").textContent = p.get("host") || "(없음)";
+    $("curUrl").textContent = location.href;
+  }
+
+  $("btnStrip").onclick = function () {
+    var p = hashParams();
+    if (!p.has("host")) { render(); return say("stripOut", "주소에 host 키가 없습니다."); }
+    p.delete("host");
+    var rest = p.toString();
+    history.replaceState(history.state, "", location.pathname + location.search + (rest ? "#" + rest : ""));
+    render();
+    var gone = !hashParams().has("host");
+    say("stripOut", gone ? "✓ host 키를 제거했습니다. 주소창과 새로고침 결과를 확인하세요." : "✗ 제거 실패", gone);
+  };
+  window.addEventListener("hashchange", function () { say("stripOut", ""); render(); });
+
+  function rand(n) {
+    var bytes = crypto.getRandomValues(new Uint8Array(n));
+    return Array.prototype.map.call(bytes, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+  }
+  function makeLink() {
+    $("sample").value = location.href.split("#")[0] +
+      "#room=" + rand(4) + "&key=" + rand(12) + "&host=" + rand(12);
+  }
+  $("btnMake").onclick = makeLink;
+  $("btnCopyLink").onclick = function () { if (!$("sample").value) makeLink(); copy($("sample").value, "링크"); };
+  $("btnOpenLink").onclick = function () { if (!$("sample").value) makeLink(); location.href = $("sample").value; };
+
+  function legacyCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px";
+    document.body.appendChild(ta);
+    var ok = false;
+    try {
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length); // iOS
+      ok = document.execCommand("copy");
+    } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  function copied(label, method) {
+    $("manual").hidden = true;
+    say("copyOut", "✓ " + label + " 복사 (" + method + "). 아래에 붙여넣어 확인하세요.", true);
+  }
+  function copyFailed(label, text) {
+    var m = $("manual");
+    m.hidden = false;
+    m.value = text;
+    m.select();
+    say("copyOut", "✗ " + label + " 복사 실패. 아래 값을 길게 눌러 직접 복사하세요.", false);
+  }
+  function copy(text, label) {
+    var fallback = function () {
+      if (legacyCopy(text)) copied(label, "execCommand"); else copyFailed(label, text);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { copied(label, "Clipboard API"); }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function digits(id) { return $(id).value.replace(/\D/g, ""); }
+  $("btnCopyAcct").onclick = function () { copy(digits("acct"), "계좌번호"); };
+  $("btnCopyAmt").onclick = function () { copy(digits("amount"), "금액"); };
+  $("btnCopyLegacy").onclick = function () {
+    var text = digits("acct");
+    if (legacyCopy(text)) copied("계좌번호", "execCommand"); else copyFailed("계좌번호", text);
+  };
+
+  var tossTimer;
+  function openToss(url) {
+    var text = $("bank").value + " " + digits("acct");
+    // 앱 호출은 터치 직후에 해야 하므로 복사를 기다리지 않는다. 동기 방식을 먼저 쓴다.
+    if (legacyCopy(text)) copied("은행+계좌", "execCommand"); else copy(text, "은행+계좌");
+    var left = false;
+    var mark = function () { if (document.hidden) left = true; };
+    document.addEventListener("visibilitychange", mark);
+    say("tossOut", "호출: " + url);
+    location.href = url;
+    clearTimeout(tossTimer);
+    tossTimer = setTimeout(function () {
+      document.removeEventListener("visibilitychange", mark);
+      if (!left) say("tossOut", "앱 전환이 감지되지 않았습니다. 토스 설치 여부와 인앱 브라우저를 확인하세요.\n" + url, false);
+    }, 2500);
+  }
+  $("btnToss").onclick = function () {
+    openToss("supertoss://send?bank=" + encodeURIComponent($("bank").value) +
+      "&accountNo=" + encodeURIComponent(digits("acct")) +
+      "&amount=" + encodeURIComponent(digits("amount")));
+  };
+  $("btnTossApp").onclick = function () { openToss("supertoss://"); };
+
+  $("btnExternal").onclick = function () {
+    say("extOut", isKakao
+      ? "전환을 시도했습니다. 안 열리면 상단 노란 안내를 따르세요."
+      : "카카오톡 인앱이 아니므로 이 버튼은 동작하지 않을 수 있습니다.");
+    location.href = "kakaotalk://web/openExternal?url=" + encodeURIComponent(location.href);
+  };
+
+  var env = [
+    "UA: " + navigator.userAgent,
+    "카카오 인앱: " + isKakao,
+    "보안 컨텍스트: " + window.isSecureContext,
+    "Clipboard API: " + !!(navigator.clipboard && navigator.clipboard.writeText)
+  ].join("\n");
+  $("env").textContent = env;
+  $("btnCopyEnv").onclick = function () { copy(env, "환경 정보"); };
+
+  $("kakaoBanner").hidden = !isKakao;
+  render();
+})();
+</script>
+</body>
+</html>

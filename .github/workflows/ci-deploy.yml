@@ -1,0 +1,91 @@
+name: CI & Deploy (Cloudflare Worker)
+
+# Phase 0-A 초안. 검증 단계는 대상 파일이 생기면 자동으로 켜진다.
+# Phase 0-C 에서 조건(if)을 제거해 필수 검사로 바꾼다.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-deploy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Secret and account pattern scan
+        run: python3 -I scripts/scan_secrets.py
+
+      - name: Install dependencies
+        if: hashFiles('package-lock.json') != ''
+        run: npm ci
+
+      - name: AI docs SSOT check
+        if: hashFiles('scripts/sync_ai_docs.py') != ''
+        run: python3 scripts/sync_ai_docs.py --check
+
+      - name: TypeScript
+        if: hashFiles('tsconfig.json') != ''
+        run: npx --no-install tsc --noEmit
+
+      - name: ESLint
+        if: hashFiles('eslint.config.*') != ''
+        run: npx --no-install eslint .
+
+      - name: Prettier
+        if: hashFiles('.prettierrc*') != ''
+        run: npx --no-install prettier --check .
+
+      - name: Vitest
+        if: hashFiles('vitest.config.*', 'vite.config.*') != ''
+        run: npx --no-install vitest run
+
+      - name: Worker dry-run
+        if: hashFiles('wrangler.toml', 'wrangler.json', 'wrangler.jsonc') != ''
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx --no-install wrangler deploy --dry-run
+
+      # TODO(0-C): Preview 와 Production 의 D1 database_id 가 같으면 실패
+      # TODO(0-C): 마이그레이션 무결성 검사 (번호 연속성, 기존 파일 수정 금지, 빈 DB 적용)
+
+  # TODO(0-C): 배포 job. 단일 Worker + D1. 아래 주석을 해제해 사용한다.
+  #
+  # deploy:
+  #   needs: verify
+  #   if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  #   runs-on: ubuntu-latest
+  #   env:
+  #     CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  #     CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  #     WRANGLER_SEND_METRICS: 'false'
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: actions/setup-node@v4
+  #       with:
+  #         node-version: '22.x'
+  #         cache: npm
+  #     - run: npm ci
+  #     - run: npm run build
+  #     - run: npx --no-install wrangler d1 migrations apply DB --remote
+  #     - run: npx --no-install wrangler deploy
+  #
+  # Preview 환경(wrangler 설정의 env.preview)은 별도 D1 을 쓰고
+  # triggers.crons = [] 로 cron 을 끈다.

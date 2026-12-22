@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+rclone.conf
+*.sqlite*
+*.dump
+*.log
+*.tsbuildinfo
+__pycache__/
+test-results/
+playwright-report/

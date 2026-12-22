@@ -1,0 +1,63 @@
+name: Sync to Google Drive
+
+# 대상: 0.Personal / Workspace / 8.DutchDay (폴더 ID 는 Secret GDRIVE_FOLDER_ID)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: sync-gdrive
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 업로드 전 게이트: 시크릿·실계좌 패턴 탐지 시 실패
+      - name: Secret and account pattern scan
+        run: python3 -I scripts/scan_secrets.py
+
+      - name: Install rclone
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rclone
+
+      # 압축 금지: 디렉터리 구조를 유지한 원본 파일 단위 rclone copy
+      - name: rclone copy (no archive)
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$RCLONE_CONF"
+          test -n "$GDRIVE_FOLDER_ID"
+          CONF="$RUNNER_TEMP/rclone.conf"
+          trap 'rm -f "$CONF"' EXIT
+          umask 077
+          printf '%s\n' "$RCLONE_CONF" > "$CONF"
+          REMOTE="$(sed -n 's/^\[\(.*\)\]\r\{0,1\}$/\1/p' "$CONF" | head -n1)"
+          test -n "$REMOTE"
+          rclone copy . "${REMOTE}:" \
+            --config "$CONF" \
+            --drive-root-folder-id "$GDRIVE_FOLDER_ID" \
+            --exclude ".git/**" \
+            --exclude "node_modules/**" \
+            --exclude "dist/**" \
+            --exclude ".wrangler/**" \
+            --exclude ".dev.vars" \
+            --exclude ".dev.vars.*" \
+            --exclude ".env" \
+            --exclude ".env.*" \
+            --exclude "rclone.conf" \
+            --exclude "*.sqlite*" \
+            --exclude "*.dump" \
+            --exclude "*.gdoc" \
+            --exclude "*.gsheet" \
+            --transfers 4 -v
