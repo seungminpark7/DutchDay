@@ -1,0 +1,52 @@
+# DutchDay AI 작업 지침 (AGENTS.md — SSOT)
+
+> 이 파일이 AI 지침서의 **단일 진실 원천(SSOT)** 입니다. `CLAUDE.md`, `GEMINI.md`는 `python3 scripts/sync_ai_docs.py`로 이 파일에서 자동 생성되며 직접 수정하지 않습니다. CI는 `--check`로 불일치를 차단합니다.
+
+## 1. 구조
+
+- `src/core/calc/`: 정산 계산 엔진. 브라우저·DOM·Worker·D1 의존성이 없는 순수 TypeScript이며 외부 런타임 의존성은 0입니다.
+- `docs/RULES.md`: 정산 규칙 명세. 구현과 1:1로 대응합니다.
+- `docs/SPIKE_0A.md`, `public/spike.html`: Phase 0-A 실기기 시험.
+
+## 2. 코드 규칙
+
+- 정산 엔진은 순수 함수로만 작성합니다. DOM, 네트워크, 시각(`Date`), 난수(`Math.random`)와 폴더 밖 import를 쓰지 않습니다(ESLint가 차단).
+- 금액은 원 단위 정수로만 다룹니다. 곱셈·나눗셈에서 2^53을 넘을 수 있으면 BigInt를 씁니다.
+- 잘못된 입력은 보정하지 않고 `CalcError` 코드로 거부합니다.
+- 규칙 변경 순서: `docs/RULES.md` 수정 → 골든 테스트 갱신 → 구현 수정.
+- fast-check 5의 `fc.assert`는 비동기입니다. 반드시 `await`를 붙입니다. 빠뜨리면 속성이 깨져도 해당 테스트는 통과로 표시됩니다(ESLint `no-floating-promises`가 차단).
+
+## 3. 보안
+
+- 시크릿과 실계좌번호를 코드·문서·테스트에 넣지 않습니다. 테스트용 계좌번호는 숫자를 모두 0으로 씁니다.
+- `python3 scripts/scan_secrets.py`는 Git이 추적하는 파일만 검사합니다. 새 파일은 스테이징한 뒤 검사합니다.
+
+## 4. 작업 원칙
+
+- 단계(Phase) 경계를 넘지 않습니다. 지시받은 Phase 산출물까지만 작업하고 승인을 기다립니다.
+- `main`에 직접 push하지 않습니다. 커밋·push·PR 생성은 사용자가 승인할 때만 합니다.
+- Google Drive 동기화는 압축 없이 `rclone copy`로 디렉터리 구조를 유지합니다.
+- 다음 검증을 모두 통과한 뒤에만 완료로 보고합니다.
+  - `npm run typecheck`
+  - `npm run test`
+  - `npm run lint`
+  - `npm run format:check`
+  - `python3 scripts/sync_ai_docs.py --check`
+  - `python3 scripts/scan_secrets.py`
+
+## 5. 보고 형식 (필수)
+
+- 최종 결과 보고는 한 번에 복사할 수 있도록 **코드블록 1개** 안에 모두 넣고, 코드블록 밖에는 아무 말도 쓰지 않습니다.
+- 코드블록 안은 일반 텍스트로 씁니다. 표·굵게 대신 `■` 제목, `-` 목록, 들여쓰기를 쓰고 다른 코드블록을 중첩하지 않습니다.
+- 언어는 한국어를 기본으로 합니다.
+
+```
+[작업명 — 상태]
+
+■ 브랜치/커밋
+■ 생성·수정 파일
+■ 요약
+■ 검증 결과
+■ 확인 필요 사항
+■ 다음 단계
+```
