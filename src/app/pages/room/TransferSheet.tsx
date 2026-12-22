@@ -1,0 +1,221 @@
+/**
+ * 송금 시트. 열자마자 송금 정보를 받아 두어, 누르는 순간 복사할 수 있게 한다(iOS 는 사용자 동작
+ * 안에서만 복사를 허용한다). 전체 계좌번호는 이 컴포넌트의 상태에만 있고 어디에도 저장하지 않는다.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiError } from '../../../lib/api';
+import type { TransferSheetView } from '../../../lib/api-types';
+import { changedRecently, tossUrl, transferClipboard } from '../../../lib/banks';
+import { formatWon, localDate } from '../../../lib/format';
+import { createToken } from '../../../lib/ids';
+import { dateLabel, memberName } from '../../../lib/room-view';
+import { copyNow } from '../../clipboard';
+import { CopyButton } from '../../components/CopyButton';
+import { Sheet } from '../../components/Sheet';
+import { Button, ErrorText } from '../../components/ui';
+import { api } from '../../services';
+import type { RoomSession } from './session';
+import { writeMessage } from './useRoom';
+
+/** 보냈는지 묻는 동안의 값. 연결이 끊겨 다시 눌러도 같은 요청이 되도록 ID 를 붙여 둔다. */
+interface Asking {
+  readonly amount: number;
+  readonly opId: string;
+  readonly transferId: string;
+}
+
+const asking = (amount: number): Asking => ({
+  amount,
+  opId: createToken(),
+  transferId: createToken(),
+});
+
+export function TransferSheet({
+  session: { roomId, view, keys, refresh },
+  from,
+  to,
+  onClose,
+  onNotice,
+}: {
+  session: RoomSession;
+  from: string;
+  to: string;
+  onClose: () => void;
+  onNotice: (message: string) => void;
+}) {
+  const [loaded, setLoaded] = useState<{ sheet: TransferSheetView; at: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [question, setQuestion] = useState<Asking | null>(null);
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  /** 토스를 열며 복사한 금액. 돌아오면 이 금액을 보냈는지 묻는다. */
+  const opened = useRef<number | null>(null);
+  const { inviteKey, hostKey } = keys;
+
+  const load = useCallback(
+    () =>
+      api.getTransferSheet(roomId, { inviteKey, hostKey }).then(
+        (sheet) => setLoaded({ sheet, at: Date.now() }),
+        (caught: unknown) => setError(writeMessage(caught)),
+      ),
+    [roomId, inviteKey, hostKey],
+  );
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    const onReturn = (): void => {
+      const amount = opened.current;
+      if (amount === null || document.visibilityState !== 'visible') return;
+      opened.current = null;
+      setQuestion(asking(amount));
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
+  }, []);
+
+  const sheet = loaded?.sheet;
+  // 묻기 전에 방이 바뀌면 계좌와 금액을 다시 받는다. 묻는 중에는 보던 revision 을 지켜 409 로 막는다.
+  const stale = sheet !== undefined && view.room.revision > sheet.revision;
+  useEffect(() => {
+    if (stale && !question && opened.current === null) void load();
+  }, [stale, question, load]);
+  const line = sheet?.transfers.find(
+    (item) => item.from_member_id === from && item.to_member_id === to,
+  );
+  const account = sheet?.accounts.find((item) => item.member_id === to);
+  const amount = line?.remaining_krw ?? 0;
+  const fromName = memberName(view.members, from);
+  const toName = memberName(view.members, to);
+  const url = account && amount > 0 ? tossUrl(account.bank_name, account.account_no, amount) : null;
+
+  const record = async (): Promise<void> => {
+    if (running.current || !sheet || !question) return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      // 송금 정보를 받은 뒤 방이 바뀌었으면 409 가 난다(두 사람이 같은 송금을 기록하지 않게).
+      await api.createTransfer(
+        roomId,
+        keys,
+        { opId: question.opId, revision: sheet.revision },
+        {
+          transfer_id: question.transferId,
+          from_member_id: from,
+          to_member_id: to,
+          amount_krw: question.amount,
+          transfer_type: 'settlement',
+        },
+      );
+      await refresh();
+      onNotice('송금을 기록했어요. 총무가 확인하면 완료돼요.');
+      onClose();
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.code === 'REVISION_CONFLICT') {
+        await Promise.all([load(), refresh()]);
+        setQuestion(asking(question.amount));
+        setError('방 내용이 바뀌었어요. 최신 상태를 확인하고 다시 눌러 주세요.');
+      } else {
+        setError(writeMessage(caught));
+      }
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet title={`${fromName} → ${toName}`} onClose={onClose}>
+      {!loaded && !error && <p role="status">송금 정보를 불러오는 중…</p>}
+      {!loaded && error && (
+        <Button
+          onClick={() => {
+            setError(null);
+            void load();
+          }}
+        >
+          다시 불러오기
+        </Button>
+      )}
+      {loaded && !question && (
+        <>
+          <p className="text-3xl font-bold">{formatWon(amount)}</p>
+          {amount === 0 && <p role="status">더 보낼 금액이 없어요. 송금 기록을 확인해 주세요.</p>}
+          {line && line.pending_krw > 0 && (
+            <p className="font-semibold text-send">
+              이미 {formatWon(line.pending_krw)}이 확인 대기 중이에요.
+            </p>
+          )}
+          {account ? (
+            <div className="flex flex-col gap-1 rounded-xl bg-page p-3">
+              <p className="font-bold">
+                {account.bank_name} {account.account_no}
+              </p>
+              <p>예금주 {account.account_holder}</p>
+              <p className="text-sm font-semibold text-send">보내기 전 이름을 확인해 주세요.</p>
+            </div>
+          ) : (
+            <p className="rounded-xl bg-page p-3">
+              {toName} 님의 계좌가 아직 없어요. 총무에게 등록을 부탁하거나 직접 물어봐 주세요.
+            </p>
+          )}
+          {account && changedRecently(account.account_updated_at, loaded.at) && (
+            <p role="alert" className="rounded-xl border border-send p-3 font-semibold text-send">
+              {dateLabel(localDate(new Date(account.account_updated_at ?? 0)))}에 등록·변경된
+              계좌예요. 맞는 계좌인지 확인해 주세요.
+            </p>
+          )}
+          {account && url && (
+            <a
+              href={url}
+              className="flex min-h-13 items-center justify-center rounded-xl bg-primary text-[19px] font-bold text-white"
+              onClick={() => {
+                // 링크가 열리기 전에 먼저 복사한다.
+                copyNow(transferClipboard(account.bank_name, account.account_no, amount));
+                opened.current = amount;
+              }}
+            >
+              토스로 송금
+            </a>
+          )}
+          {account && <CopyButton label="계좌번호 복사" text={account.account_no} />}
+          {amount > 0 && <CopyButton label="금액 복사" text={String(amount)} />}
+          {amount > 0 && <Button onClick={() => setQuestion(asking(amount))}>송금했어요</Button>}
+        </>
+      )}
+      {question && (
+        <div role="alertdialog" aria-label="보냈나요?" className="flex flex-col gap-3">
+          <p className="text-xl font-bold">보냈나요?</p>
+          <p>
+            {toName} 님에게 {formatWon(question.amount)}
+          </p>
+          {line && line.pending_krw > 0 && (
+            <p className="font-semibold text-send">
+              이미 {formatWon(line.pending_krw)}이 확인 대기 중이에요. 같은 송금이면 기록하지
+              마세요.
+            </p>
+          )}
+          {line?.remaining_krw !== question.amount && (
+            <p className="font-semibold text-send">
+              지금 남은 금액은 {formatWon(line?.remaining_krw ?? 0)}이에요.
+            </p>
+          )}
+          <Button variant="primary" disabled={busy} onClick={() => void record()}>
+            {busy ? '기록 중…' : '네, 보냈어요'}
+          </Button>
+          <Button variant="plain" disabled={busy} onClick={() => setQuestion(null)}>
+            아직이요
+          </Button>
+        </div>
+      )}
+      <ErrorText>{error}</ErrorText>
+    </Sheet>
+  );
+}

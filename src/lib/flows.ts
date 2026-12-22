@@ -1,11 +1,10 @@
-import type { ApiClient } from './api';
 import { runPublishPlan } from './publish';
-import type { PublishPlan } from './publish';
+import type { PublishApi, PublishPlan } from './publish';
 import type { RecentRooms } from './recent-rooms';
 
 /** 방이 만들어지는 즉시 최근 방에 남긴다. 지출 등록이 중간에 끊겨도 키를 잃지 않는다. */
 export function publishRoom(
-  api: ApiClient,
+  api: PublishApi,
   rooms: RecentRooms,
   plan: PublishPlan,
   onProgress: (plan: PublishPlan) => void = () => {},

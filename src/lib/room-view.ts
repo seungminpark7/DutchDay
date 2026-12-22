@@ -1,0 +1,128 @@
+/** 방 조회 응답을 화면에 보일 모양으로 바꾸는 순수 함수. */
+import type { PlanLineView, RoomExpense, RoomMember, RoomView } from './api-types';
+
+export const expenseLabel = (expense: Pick<RoomExpense, 'round_label' | 'title'>): string =>
+  [expense.round_label, expense.title].filter(Boolean).join(' ') || '지출';
+
+export const memberName = (members: readonly RoomMember[], id: string): string =>
+  members.find((member) => member.member_id === id)?.name ?? '?';
+
+/** 삭제하지 않은 멤버를 넣은 순서로. */
+export const activeMembers = (members: readonly RoomMember[]): RoomMember[] =>
+  members.filter((member) => member.deleted_at === null);
+
+export const hostId = (members: readonly RoomMember[]): string =>
+  members.find((member) => member.is_host)?.member_id ?? '';
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+/** YYYY-MM-DD → '12월 22일 (화)'. 시간대의 영향을 받지 않는다. */
+export function dateLabel(date: string): string {
+  const [year = 0, month = 0, day = 0] = date.split('-').map(Number);
+  const weekday = WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()] ?? '';
+  return `${month}월 ${day}일 (${weekday})`;
+}
+
+export const totalOf = (expenses: readonly RoomExpense[]): number =>
+  expenses.reduce((sum, expense) => sum + expense.amount_krw, 0);
+
+export interface RoundGroup {
+  readonly round: string | null;
+  readonly expenses: readonly RoomExpense[];
+}
+
+export interface DateGroup {
+  readonly date: string;
+  readonly total: number;
+  readonly rounds: readonly RoundGroup[];
+}
+
+/** 날짜별, 그 안에서 차수별. 서버가 준 순서(날짜, 만든 시각)를 지킨다. */
+export function groupExpenses(expenses: readonly RoomExpense[]): DateGroup[] {
+  return [...Map.groupBy(expenses, (expense) => expense.expense_date)]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, items]) => ({
+      date,
+      total: totalOf(items),
+      rounds: [...Map.groupBy(items, (expense) => expense.round_label)].map(([round, grouped]) => ({
+        round,
+        expenses: grouped,
+      })),
+    }));
+}
+
+/** 확인된 금액을 뺀, 아직 오가야 하는 금액. */
+export const unpaidOf = (line: PlanLineView): number => line.amount_krw - line.confirmed_krw;
+
+export function progressTotals(lines: readonly PlanLineView[]) {
+  return lines.reduce(
+    (total, line) => ({
+      confirmed: total.confirmed + line.confirmed_krw,
+      pending: total.pending + line.pending_krw,
+      remaining: total.remaining + line.remaining_krw,
+    }),
+    { confirmed: 0, pending: 0, remaining: 0 },
+  );
+}
+
+/**
+ * 송금한 뒤 내용이 바뀌어 더 주고받아야 하는 금액. 없으면 0.
+ *
+ * 이미 송금이 확인된 사람(총무 제외)에게 남아 있는 순잔액을 센다. 아직 보내지 않은 사람의 금액은
+ * 원래 남은 금액이므로 세지 않는다.
+ */
+export function transferGap({ room, members, expenses, transfers, settlement }: RoomView): number {
+  const host = hostId(members);
+  const confirmed = transfers.filter((transfer) => transfer.status === 'confirmed');
+  const net = new Map(settlement.balances.map((row) => [row.member_id, row.net_krw]));
+  const settled = new Map<string, { at: number; sent: boolean; received: boolean }>();
+  for (const transfer of confirmed) {
+    const { from_member_id: from, to_member_id: to, amount_krw: amount } = transfer;
+    // 스냅샷의 순잔액은 확정 시점 값이다. 그 뒤의 송금은 여기서 반영하고 '이전 송금'으로 보지 않는다.
+    if (settlement.basis === 'snapshot' && transfer.snapshot_id === settlement.snapshot_id) {
+      net.set(from, (net.get(from) ?? 0) + amount);
+      net.set(to, (net.get(to) ?? 0) - amount);
+      continue;
+    }
+    for (const [id, direction] of [
+      [from, 'sent'],
+      [to, 'received'],
+    ] as const) {
+      const entry = settled.get(id) ?? { at: transfer.created_at, sent: false, received: false };
+      entry.at = Math.min(entry.at, transfer.created_at);
+      entry[direction] = true;
+      settled.set(id, entry);
+    }
+  }
+  let gap = 0;
+  for (const [id, { at, sent, received }] of settled) {
+    const value = net.get(id) ?? 0;
+    if (id === host || value === 0) continue;
+    // 이체 줄이기에서는 한 사람이 여러 번에 나눠 보낼 수 있다. 되돌려 받아야 하거나, 송금 뒤에
+    // 지출이 바뀐 경우만 차액이다.
+    const partial =
+      room.transfer_mode === 'min' &&
+      settlement.basis === 'live' &&
+      !(sent && value > 0) &&
+      !(received && value < 0) &&
+      !expenses.some((expense) => expense.updated_at > at);
+    if (!partial) gap += Math.abs(value);
+  }
+  return gap;
+}
+
+export interface BreakdownItem {
+  readonly expense: RoomExpense;
+  /** 내가 분담한 금액. 분담자가 아니면 null. */
+  readonly shareKrw: number | null;
+  readonly paid: boolean;
+}
+
+/** 항목별 산출 근거: 내가 냈거나 나눠 낸 지출. */
+export function breakdownOf(expenses: readonly RoomExpense[], memberId: string): BreakdownItem[] {
+  return expenses.flatMap((expense) => {
+    const share = expense.shares.find((item) => item.member_id === memberId);
+    const paid = expense.payer_id === memberId;
+    return share || paid ? [{ expense, shareKrw: share?.amount_krw ?? null, paid }] : [];
+  });
+}

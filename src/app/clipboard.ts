@@ -26,3 +26,8 @@ function legacyCopy(text: string): boolean {
   area.remove();
   return ok;
 }
+
+/** 다른 앱을 여는 직전처럼 사용자 제스처 안에서 바로 끝나야 하는 복사. */
+export function copyNow(text: string): void {
+  if (!legacyCopy(text)) void navigator.clipboard?.writeText(text).catch(() => undefined);
+}

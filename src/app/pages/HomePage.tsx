@@ -16,7 +16,7 @@ import { parseRoomLink } from '../../lib/links';
 import { TITLE_MAX } from '../../lib/text';
 import { NameAdder } from '../components/NameAdder';
 import { Button, Card, ErrorText, TextInput } from '../components/ui';
-import { api, rooms, storage } from '../services';
+import { api, pendingLinks, rooms, storage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 
 function CreateRoomForm() {
@@ -114,7 +114,8 @@ function PasteLink() {
     if (!link || (!link.inviteKey && !link.hostKey && !known)) {
       return setError('DutchDay 방 링크가 아니에요. 링크 전체를 붙여넣어 주세요.');
     }
-    rooms.remember(link);
+    // 틀린 링크가 저장해 둔 키를 덮어쓰지 않도록, 확인은 방 화면에서 한다.
+    pendingLinks.put(link);
     void navigate(`/room/${link.roomId}`);
   };
 

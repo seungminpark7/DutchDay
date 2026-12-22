@@ -1,0 +1,104 @@
+import { X } from 'lucide-react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
+
+interface Viewport {
+  /** 화면 아래에서 가려진 높이(모바일 키보드). */
+  readonly inset: number;
+  /** 보이는 높이. 알 수 없으면 0. */
+  readonly height: number;
+}
+
+let snapshot: Viewport = { inset: 0, height: 0 };
+
+function readViewport(): Viewport {
+  const viewport = window.visualViewport;
+  const inset = viewport
+    ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop))
+    : 0;
+  const height = viewport ? Math.round(viewport.height) : 0;
+  if (inset !== snapshot.inset || height !== snapshot.height) snapshot = { inset, height };
+  return snapshot;
+}
+
+function watchViewport(onChange: () => void): () => void {
+  const viewport = window.visualViewport;
+  viewport?.addEventListener('resize', onChange);
+  viewport?.addEventListener('scroll', onChange);
+  return () => {
+    viewport?.removeEventListener('resize', onChange);
+    viewport?.removeEventListener('scroll', onChange);
+  };
+}
+
+/** 아래에서 올라오는 시트. 모바일 키보드 위에 붙도록 visualViewport 를 따른다. */
+export function Sheet({
+  title,
+  onClose,
+  footer,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const { inset, height } = useSyncExternalStore(watchViewport, readViewport);
+
+  useEffect(() => {
+    const previous = document.activeElement;
+    // autoFocus 가 이미 잡은 입력은 건드리지 않는다.
+    if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
+    const { overflow } = document.body.style;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = overflow;
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, []);
+
+  // 키보드가 올라온 뒤에도 입력 중인 칸이 보이게 한다.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (inset > 0 && active && panel.current?.contains(active)) {
+      active.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [inset]);
+
+  return (
+    <div className="fixed inset-0 z-20">
+      <div aria-hidden className="absolute inset-0 bg-ink/40" onClick={onClose} />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        className="absolute inset-x-0 mx-auto flex max-w-md flex-col rounded-t-3xl bg-card outline-none"
+        style={{ bottom: inset, maxHeight: height > 0 ? height - 12 : '92dvh' }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') onClose();
+        }}
+      >
+        <header className="flex items-center justify-between gap-3 px-4 pt-3 pb-1">
+          <h2 className="text-lg font-bold">{title}</h2>
+          <button
+            type="button"
+            aria-label="닫기"
+            className="flex size-11 shrink-0 items-center justify-center text-sub"
+            onClick={onClose}
+          >
+            <X aria-hidden />
+          </button>
+        </header>
+        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 pt-2 pb-4">{children}</div>
+        {footer && (
+          <div className="flex flex-col gap-2 border-t border-line px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -14,7 +14,6 @@ function setup(backend = memoryStore()) {
   const api = {
     createRoom: vi.fn<ApiClient['createRoom']>(ok),
     createExpense: vi.fn<ApiClient['createExpense']>(ok),
-    getRoom: vi.fn<ApiClient['getRoom']>(),
   };
   const storage = createJsonStorage(backend);
   const rooms = createRecentRooms(storage);

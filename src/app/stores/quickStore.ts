@@ -1,7 +1,7 @@
 import { create } from 'zustand';
-import type { ApiClient } from '../../lib/api';
 import { ApiError } from '../../lib/api';
 import { publishRoom } from '../../lib/flows';
+import type { PublishApi } from '../../lib/publish';
 import { createDraft, planPromotion, publishProblem, renewIdentity } from '../../lib/quick';
 import type { QuickDraft, Result } from '../../lib/quick';
 import { loadDraft, saveDraft } from '../../lib/quick-storage';
@@ -23,7 +23,7 @@ export interface QuickState {
 export interface QuickDependencies {
   storage: JsonStorage;
   rooms: RecentRooms;
-  api: ApiClient;
+  api: PublishApi;
 }
 
 export function createQuickStore(deps: QuickDependencies) {

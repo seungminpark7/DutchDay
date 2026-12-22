@@ -1,0 +1,28 @@
+name: E2E (manual)
+
+# Playwright E2E. 로컬 wrangler dev + 로컬 D1 만 쓰며 Cloudflare 계정과 시크릿이 필요 없다.
+# 필수 CI(ci-deploy.yml)와 분리해 필요할 때 실행한다.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - run: npm ci
+
+      - run: npx --no-install playwright install --with-deps chromium
+
+      - run: npm run test:e2e
+        env:
+          WRANGLER_SEND_METRICS: 'false'

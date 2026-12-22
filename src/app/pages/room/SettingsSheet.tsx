@@ -1,0 +1,416 @@
+/** 방 설정. 총무 키가 없으면 읽기·복사 항목만 보인다. 앱 안에 관리자 기능은 없다. */
+import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ApiError } from '../../../lib/api';
+import type { PatchRoomBody } from '../../../lib/api-types';
+import { buildClonePlan } from '../../../lib/clone';
+import { createExpenseDrafts } from '../../../lib/expense-form';
+import { publishRoom } from '../../../lib/flows';
+import { localDate } from '../../../lib/format';
+import { createToken } from '../../../lib/ids';
+import { buildRoomLink } from '../../../lib/links';
+import type { PublishPlan } from '../../../lib/publish';
+import { publishSteps } from '../../../lib/publish';
+import { reissueKeys } from '../../../lib/reissue';
+import type { ReissueTarget } from '../../../lib/reissue';
+import { dateLabel } from '../../../lib/room-view';
+import { textProblem, textProblemMessage, TITLE_MAX } from '../../../lib/text';
+import { CopyButton } from '../../components/CopyButton';
+import { Sheet } from '../../components/Sheet';
+import { Button, ErrorText, Segmented, Switch, TextInput } from '../../components/ui';
+import { api, appUrl, reissues, rooms, storage } from '../../services';
+import { MemberSettings } from './MemberSettings';
+import { useWrite } from './session';
+import type { RoomSession } from './session';
+import { writeMessage } from './useRoom';
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-3 border-t border-line pt-3">
+      <h3 className="font-bold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** write 는 부모가 들고 있다. 최신화로 폼이 새로 만들어져도 충돌 안내가 남는다. */
+function RoomForm({
+  session,
+  write: { busy, error, setError, run },
+}: {
+  session: RoomSession;
+  write: ReturnType<typeof useWrite>;
+}) {
+  const { roomId, view, keys } = session;
+  const { room } = view;
+  const [title, setTitle] = useState(room.title);
+  const [unit, setUnit] = useState(room.rounding_unit);
+  const [mode, setMode] = useState(room.rounding_mode);
+  const [transfer, setTransfer] = useState(room.transfer_mode);
+  const locked = room.is_locked;
+
+  const changes: PatchRoomBody = {
+    ...(title.trim() !== room.title && { title: title.trim() }),
+    ...(unit !== room.rounding_unit && { rounding_unit: unit }),
+    ...(mode !== room.rounding_mode && { rounding_mode: mode }),
+    ...(transfer !== room.transfer_mode && { transfer_mode: transfer }),
+  };
+
+  const save = (): void => {
+    const problem = textProblem(title, TITLE_MAX);
+    if (problem) return setError(textProblemMessage(problem, TITLE_MAX));
+    void run(() =>
+      api.patchRoom(roomId, keys, { opId: createToken(), version: room.version }, changes),
+    );
+  };
+
+  return (
+    <>
+      <TextInput
+        label="방 이름"
+        maxLength={TITLE_MAX}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+      />
+      <fieldset disabled={locked} className="flex min-w-0 flex-col gap-3">
+        <Segmented
+          label="반올림 단위"
+          value={unit}
+          options={[
+            { value: 1, label: '1원' },
+            { value: 10, label: '10원' },
+            { value: 100, label: '100원' },
+            { value: 1000, label: '1000원' },
+          ]}
+          onChange={setUnit}
+        />
+        <Segmented
+          label="반올림 방식"
+          value={mode}
+          options={[
+            { value: 'nearest', label: '반올림' },
+            { value: 'floor', label: '내림' },
+            { value: 'ceil', label: '올림' },
+          ]}
+          onChange={setMode}
+        />
+        <Switch
+          label="송금 방식: 이체 줄이기"
+          description="끄면 총무에게 모아서 주고받아요."
+          checked={transfer === 'min'}
+          onChange={(merge) => setTransfer(merge ? 'min' : 'hub')}
+        />
+      </fieldset>
+      {locked && <p className="text-sm text-sub">확정된 방은 방 이름만 바꿀 수 있어요.</p>}
+      <ErrorText>{error}</ErrorText>
+      <Button disabled={busy || Object.keys(changes).length === 0} onClick={save}>
+        방 설정 저장
+      </Button>
+    </>
+  );
+}
+
+function LockSection({ session }: { session: RoomSession }) {
+  const { roomId, view, keys } = session;
+  const { room, transfers } = view;
+  const { busy, error, run } = useWrite(session);
+  const pending = transfers.filter((item) => item.status === 'pending').length;
+
+  if (room.is_locked) {
+    return (
+      <>
+        <p className="text-sm text-sub">
+          확정된 방이에요. {dateLabel(localDate(new Date(room.expires_at)))}까지 보관한 뒤 삭제돼요.
+        </p>
+        <ErrorText>{error}</ErrorText>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            const warning =
+              '확정을 해제하면 고정해 둔 송금 계획(스냅샷)이 무효가 돼요. 기록한 송금은 남아요. 해제할까요?';
+            if (!window.confirm(warning)) return;
+            void run(() =>
+              api.unlockRoom(roomId, keys, { opId: createToken(), version: room.version }),
+            );
+          }}
+        >
+          확정 해제
+        </Button>
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="text-sm text-sub">
+        확정하면 지금의 송금 계획을 고정하고 지출을 잠가요. 확정한 방은 30일 뒤 삭제돼요.
+      </p>
+      {pending > 0 && (
+        <p role="status" className="text-sm font-semibold text-send">
+          확인 대기 송금 {pending}건을 먼저 확인하거나 취소해 주세요.
+        </p>
+      )}
+      <ErrorText>{error}</ErrorText>
+      <Button
+        disabled={busy || pending > 0}
+        onClick={() => {
+          if (!window.confirm('지금 내용으로 정산을 확정할까요? 30일 뒤 방이 삭제돼요.')) return;
+          void run(() =>
+            api.lockRoom(roomId, keys, {
+              opId: createToken(),
+              version: room.version,
+              revision: room.revision,
+            }),
+          );
+        }}
+      >
+        정산 확정하기
+      </Button>
+    </>
+  );
+}
+
+function LinkSection({
+  session,
+  onNotice,
+}: {
+  session: RoomSession;
+  onNotice: (message: string) => void;
+}) {
+  const { roomId, view, keys, isHost, reload } = session;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const running = useRef(false);
+  const { inviteKey, hostKey } = keys;
+  const unfinished = reissues.get(roomId) !== undefined;
+
+  const reissue = async (target: ReissueTarget, warning: string): Promise<void> => {
+    if (running.current || !window.confirm(warning)) return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await reissueKeys({ api, rooms, reissues }, roomId, keys, view.room.version, target);
+      // 주소에 남은 옛 키를 지운다. 새 키는 저장돼 있다.
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${window.location.search}#/room/${roomId}`,
+      );
+      onNotice('새 링크를 만들었어요. 다시 복사해 보내 주세요.');
+      reload();
+    } catch (caught) {
+      setError(writeMessage(caught));
+      if (caught instanceof ApiError && caught.status === 409) reload();
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {inviteKey && (
+        <CopyButton label="초대 링크 복사" text={buildRoomLink(appUrl(), { roomId, inviteKey })} />
+      )}
+      {isHost && hostKey && (
+        <>
+          <CopyButton
+            label="총무 링크 다시 보관"
+            text={buildRoomLink(appUrl(), { roomId, hostKey, ...(inviteKey && { inviteKey }) })}
+          />
+          <p className="text-sm text-sub">
+            총무 링크는 카톡 &lsquo;나와의 채팅&rsquo;에만 보관하세요.
+          </p>
+          {unfinished && (
+            <p role="status" className="text-sm font-semibold text-send">
+              끝나지 않은 재발급이 있어요. 아래 버튼을 누르면 이어서 해요.
+            </p>
+          )}
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void reissue(
+                'invite',
+                '초대 링크를 새로 만들면 지금 링크로는 들어올 수 없어요. 만들까요?',
+              )
+            }
+          >
+            초대 링크 새로 만들기
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void reissue(
+                'host',
+                '총무 링크를 새로 만들면 지금 총무 링크는 쓸 수 없어요. 만든 뒤 꼭 다시 보관해 주세요.',
+              )
+            }
+          >
+            총무 링크 새로 만들기
+          </Button>
+          <ErrorText>{error}</ErrorText>
+        </>
+      )}
+    </>
+  );
+}
+
+function CloneSection({ session: { view } }: { session: RoomSession }) {
+  const navigate = useNavigate();
+  const [title, setTitle] = useState(() =>
+    [...`${view.room.title} 복사`].slice(0, TITLE_MAX).join('').trim(),
+  );
+  const [includeExpenses, setIncludeExpenses] = useState(false);
+  /** 중간에 끊긴 복제. 서버에서 받은 내용이 담겨 있어 메모리에만 둔다. */
+  const [plan, setPlan] = useState<PublishPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const clone = async (): Promise<void> => {
+    const problem = plan ? null : textProblem(title, TITLE_MAX);
+    if (problem) return setError(textProblemMessage(problem, TITLE_MAX));
+    let current = plan ?? buildClonePlan(view, { title: title.trim(), includeExpenses });
+    setBusy(true);
+    setError(null);
+    try {
+      await publishRoom(api, rooms, current, (progress) => {
+        current = progress;
+        setPlan(progress);
+      });
+      await navigate(`/room/${current.roomId}`);
+    } catch (caught) {
+      setPlan(current);
+      setError(writeMessage(caught));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <p className="text-sm text-sub">
+        같은 멤버와 설정으로 새 방을 만들어요. 계좌와 송금 기록은 옮기지 않아요.
+      </p>
+      {plan === null ? (
+        <>
+          <TextInput
+            label="새 방 이름"
+            maxLength={TITLE_MAX}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+          <Switch
+            label="지출 내역도 함께 복사"
+            description="끄면 멤버와 설정만 옮겨요."
+            checked={includeExpenses}
+            onChange={setIncludeExpenses}
+          />
+        </>
+      ) : (
+        <p role="status">
+          복제 {plan.done}/{publishSteps(plan)}
+        </p>
+      )}
+      <ErrorText>{error}</ErrorText>
+      <Button disabled={busy} onClick={() => void clone()}>
+        {busy ? '복제 중…' : plan ? '이어서 복제' : '새 방으로 복제'}
+      </Button>
+    </>
+  );
+}
+
+function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) {
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = async (): Promise<void> => {
+    if (!window.confirm('방을 지금 삭제할까요? 모든 참여자가 더는 볼 수 없어요.')) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteRoom(roomId, keys, createToken());
+    } catch (caught) {
+      // 404 는 이미 삭제된 것이다(응답을 잃고 다시 누른 경우).
+      if (!(caught instanceof ApiError && caught.status === 404)) {
+        setError(writeMessage(caught));
+        setBusy(false);
+        return;
+      }
+    }
+    rooms.remove(roomId);
+    reissues.remove(roomId);
+    createExpenseDrafts(storage, roomId).clearAll();
+    await navigate('/', { replace: true });
+  };
+
+  return (
+    <>
+      <ErrorText>{error}</ErrorText>
+      <Button variant="danger" disabled={busy} onClick={() => void remove()}>
+        방 즉시 삭제
+      </Button>
+    </>
+  );
+}
+
+export function SettingsSheet({
+  session,
+  onClose,
+  onPickName,
+  onNotice,
+}: {
+  session: RoomSession;
+  onClose: () => void;
+  onPickName: () => void;
+  onNotice: (message: string) => void;
+}) {
+  const { view, isHost } = session;
+  const { room } = view;
+  const roomWrite = useWrite(session);
+  return (
+    <Sheet title="설정" onClose={onClose}>
+      <Button onClick={onPickName}>내 이름 바꾸기</Button>
+      {!isHost && (
+        <p className="text-sm text-sub">
+          방 설정, 멤버와 계좌, 정산 확정, 삭제는 총무 링크를 가진 사람만 할 수 있어요.
+        </p>
+      )}
+      {isHost && (
+        <Section title="방 설정">
+          <RoomForm key={room.version} session={session} write={roomWrite} />
+        </Section>
+      )}
+      <Section title="멤버와 계좌">
+        <MemberSettings session={session} />
+      </Section>
+      {isHost && (
+        <Section title="정산 확정">
+          <LockSection session={session} />
+        </Section>
+      )}
+      <Section title="링크">
+        <LinkSection session={session} onNotice={onNotice} />
+      </Section>
+      {isHost && (
+        <Section title="새 방으로 복제">
+          <CloneSection session={session} />
+        </Section>
+      )}
+      <Section title="개인정보 안내">
+        <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-sub">
+          <li>방 이름, 닉네임, 지출, 계좌 정보는 서버 데이터베이스(Cloudflare D1)에 저장돼요.</li>
+          <li>초대 링크를 가진 사람은 송금 화면에서 받는 사람의 전체 계좌번호를 볼 수 있어요.</li>
+          <li>
+            열린 방은 마지막 기록 후 90일, 확정한 방은 확정 후 30일이 지나면 삭제 대상이 돼요.
+          </li>
+          <li>
+            삭제한 방의 데이터도 데이터베이스 복구 기능(D1 Time Travel)으로 7일 안에는 복구할 수
+            있어요.
+          </li>
+        </ul>
+        {isHost && <DeleteSection session={session} />}
+      </Section>
+    </Sheet>
+  );
+}

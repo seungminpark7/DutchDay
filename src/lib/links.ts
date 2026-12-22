@@ -66,3 +66,9 @@ export function captureRoomLink(
   if (stripped !== null) history.replaceState(history.state, '', pathname + search + stripped);
   if (link && (link.inviteKey !== undefined || link.hostKey !== undefined)) remember(link);
 }
+
+export const isKakaoInApp = (userAgent: string): boolean => /KAKAOTALK/i.test(userAgent);
+
+/** 카카오톡 인앱 브라우저에서 같은 주소를 기본 브라우저로 여는 주소. */
+export const kakaoExternalUrl = (url: string): string =>
+  `kakaotalk://web/openExternal?url=${encodeURIComponent(url)}`;

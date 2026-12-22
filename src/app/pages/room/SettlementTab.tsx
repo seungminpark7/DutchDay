@@ -1,0 +1,354 @@
+import type { PlanLineView, RoomTransfer, TransferStatus } from '../../../lib/api-types';
+import { formatWon, localDate } from '../../../lib/format';
+import { createToken } from '../../../lib/ids';
+import {
+  activeMembers,
+  breakdownOf,
+  dateLabel,
+  expenseLabel,
+  memberName,
+  progressTotals,
+  transferGap,
+  unpaidOf,
+} from '../../../lib/room-view';
+import { buildSummaryText } from '../../../lib/summary';
+import { CopyButton } from '../../components/CopyButton';
+import { Button, Card, ErrorText, Switch } from '../../components/ui';
+import { api } from '../../services';
+import { useWrite } from './session';
+import type { RoomSession } from './session';
+
+const STATUS_LABEL: Record<TransferStatus, string> = {
+  pending: '확인 대기',
+  confirmed: '확인 완료',
+  cancelled: '취소됨',
+};
+
+function Net({ net }: { net: number }) {
+  if (net === 0) return <span className="text-sub">주고받을 돈 없음</span>;
+  return net > 0 ? (
+    <span className="font-bold text-receive">받을 돈 {formatWon(net)}</span>
+  ) : (
+    <span className="font-bold text-send">보낼 돈 {formatWon(-net)}</span>
+  );
+}
+
+function MyShare({ session, onPickName }: { session: RoomSession; onPickName: () => void }) {
+  const { view, me } = session;
+  const balance = view.settlement.balances.find((row) => row.member_id === me);
+  if (me === '' || !balance) {
+    return (
+      <Card title="내 몫">
+        <p className="text-sub">내 이름을 고르면 내 몫과 산출 근거를 보여 드려요.</p>
+        <Button onClick={onPickName}>내 이름 고르기</Button>
+      </Card>
+    );
+  }
+  const adjusted = balance.net_krw - balance.raw_net_krw;
+  return (
+    <Card title={`내 몫 · ${memberName(view.members, me)}`}>
+      <p className="text-2xl">
+        <Net net={balance.net_krw} />
+      </p>
+      <dl className="grid grid-cols-2 gap-x-3 text-sm text-sub">
+        <dt>내가 낸 돈</dt>
+        <dd className="text-right">{formatWon(balance.paid_krw)}</dd>
+        <dt>내 분담</dt>
+        <dd className="text-right">{formatWon(balance.share_krw)}</dd>
+        {balance.sent_krw > 0 && (
+          <>
+            <dt>보낸 송금</dt>
+            <dd className="text-right">{formatWon(balance.sent_krw)}</dd>
+          </>
+        )}
+        {balance.received_krw > 0 && (
+          <>
+            <dt>받은 송금</dt>
+            <dd className="text-right">{formatWon(balance.received_krw)}</dd>
+          </>
+        )}
+        {adjusted !== 0 && (
+          <>
+            <dt>금액 맞춤</dt>
+            <dd className="text-right">
+              {adjusted > 0 ? '+' : '-'}
+              {formatWon(Math.abs(adjusted))}
+            </dd>
+          </>
+        )}
+      </dl>
+      <details>
+        <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-accent">
+          항목별 산출 근거
+        </summary>
+        <ul className="flex flex-col gap-2">
+          {breakdownOf(view.expenses, me).map(({ expense, shareKrw, paid }) => (
+            <li key={expense.expense_id} className="flex justify-between gap-3 text-sm">
+              <span className="min-w-0">
+                {dateLabel(expense.expense_date)} {expenseLabel(expense)}
+                <span className="block text-sub">
+                  총 {formatWon(expense.amount_krw)}
+                  {paid && ' · 내가 결제'}
+                </span>
+              </span>
+              <span className="shrink-0 font-semibold">
+                {shareKrw === null ? '분담 없음' : `내 몫 ${formatWon(shareKrw)}`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </Card>
+  );
+}
+
+function PlanLine({
+  session: { view },
+  line,
+  onSend,
+}: {
+  session: RoomSession;
+  line: PlanLineView;
+  onSend: (from: string, to: string) => void;
+}) {
+  const from = memberName(view.members, line.from_member_id);
+  const to = memberName(view.members, line.to_member_id);
+  const snapshot = view.settlement.basis === 'snapshot';
+  return (
+    <li aria-label={`${from} → ${to}`} className="flex flex-col gap-2 rounded-xl bg-page p-3">
+      <p className="flex justify-between gap-3">
+        <span className="min-w-0 font-semibold">
+          {from} → {to}
+        </span>
+        <span className="font-bold">{formatWon(snapshot ? line.amount_krw : unpaidOf(line))}</span>
+      </p>
+      {(snapshot || line.pending_krw > 0) && (
+        <p className="text-sm text-sub">
+          {snapshot && `확인 완료 ${formatWon(line.confirmed_krw)} · `}
+          확인 대기 {formatWon(line.pending_krw)} · 남은 금액 {formatWon(line.remaining_krw)}
+        </p>
+      )}
+      {line.remaining_krw > 0 && (
+        <Button
+          aria-label={`${from} → ${to} 송금하기`}
+          onClick={() => onSend(line.from_member_id, line.to_member_id)}
+        >
+          송금하기
+        </Button>
+      )}
+    </li>
+  );
+}
+
+function TransferRecords({ session }: { session: RoomSession }) {
+  const { roomId, view, keys, isHost } = session;
+  const { busy, error, run } = useWrite(session);
+  const { room, members, transfers, settlement } = view;
+  if (transfers.length === 0) return null;
+
+  const change = (transfer: RoomTransfer, status: 'confirmed' | 'cancelled'): void => {
+    if (
+      transfer.status === 'confirmed' &&
+      !window.confirm('확인 완료한 송금을 취소할까요? 잘못 눌렀을 때만 취소해 주세요.')
+    ) {
+      return;
+    }
+    void run(() =>
+      api.patchTransfer(
+        roomId,
+        transfer.transfer_id,
+        keys,
+        { opId: createToken(), version: transfer.version },
+        status,
+      ),
+    );
+  };
+
+  return (
+    <Card title="송금 기록">
+      <ul className="flex flex-col gap-3">
+        {[...transfers].reverse().map((transfer) => {
+          const label = `${memberName(members, transfer.from_member_id)} → ${memberName(
+            members,
+            transfer.to_member_id,
+          )} ${formatWon(transfer.amount_krw)}`;
+          // 확정된 방에서는 지금 계획에 대한 송금만 바꿀 수 있다.
+          const editable =
+            isHost && (!room.is_locked || transfer.snapshot_id === settlement.snapshot_id);
+          return (
+            <li key={transfer.transfer_id} aria-label={label} className="flex flex-col gap-1">
+              <p className="flex justify-between gap-3">
+                <span className="min-w-0">{label}</span>
+                <span
+                  className={`shrink-0 text-sm font-semibold ${
+                    transfer.status === 'confirmed' ? 'text-receive' : 'text-sub'
+                  }`}
+                >
+                  {STATUS_LABEL[transfer.status]}
+                </span>
+              </p>
+              {editable && transfer.status !== 'cancelled' && (
+                <div className="flex gap-2">
+                  {transfer.status === 'pending' && (
+                    <Button disabled={busy} onClick={() => change(transfer, 'confirmed')}>
+                      받음 확인
+                    </Button>
+                  )}
+                  <Button
+                    variant="danger"
+                    disabled={busy}
+                    onClick={() => change(transfer, 'cancelled')}
+                  >
+                    {transfer.status === 'pending' ? '취소' : '확인 취소'}
+                  </Button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <ErrorText>{error}</ErrorText>
+    </Card>
+  );
+}
+
+export function SettlementTab({
+  session,
+  onSend,
+  onPickName,
+}: {
+  session: RoomSession;
+  onSend: (from: string, to: string) => void;
+  onPickName: () => void;
+}) {
+  const { roomId, view, keys, isHost } = session;
+  const { busy, error, run } = useWrite(session);
+  const { room, members, expenses, settlement } = view;
+  const name = (id: string): string => memberName(members, id);
+  const gap = transferGap(view);
+  const totals = progressTotals(settlement.transfers);
+  // 확정 전에는 확인된 송금이 이미 순잔액에 반영돼 있다. 확정한 계획은 끝난 줄도 보여 준다.
+  const lines = settlement.transfers.filter((line) => room.is_locked || unpaidOf(line) > 0);
+  const balances = members.flatMap((member) =>
+    settlement.balances.filter((row) => row.member_id === member.member_id),
+  );
+
+  return (
+    <>
+      {gap > 0 && (
+        <p role="alert" className="rounded-2xl bg-card p-4 font-bold text-send">
+          송금한 뒤 내용이 바뀌었어요 · 차액 {formatWon(gap)}
+          <span className="block text-sm font-semibold">아래 송금 목록을 다시 확인해 주세요.</span>
+        </p>
+      )}
+      {expenses.length === 0 && view.transfers.length === 0 ? (
+        <Card>
+          <p>아직 지출이 없어요.</p>
+        </Card>
+      ) : (
+        <>
+          <MyShare session={session} onPickName={onPickName} />
+          <Card title="이렇게 보내세요">
+            {room.is_locked ? (
+              <>
+                <p className="text-sm text-sub">
+                  정산 확정됨 · {dateLabel(localDate(new Date(room.expires_at)))}까지 보관
+                </p>
+                <dl aria-label="송금 현황" className="grid grid-cols-3 gap-2 text-center text-sm">
+                  {(
+                    [
+                      ['확인 완료', totals.confirmed],
+                      ['확인 대기', totals.pending],
+                      ['남은 금액', totals.remaining],
+                    ] as const
+                  ).map(([label, amount]) => (
+                    <div key={label} className="rounded-xl bg-page p-2">
+                      <dt className="text-sub">{label}</dt>
+                      <dd className="font-bold">{formatWon(amount)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </>
+            ) : (
+              <p className="text-sm text-sub">
+                확정 전이라 지출이 바뀌면 금액도 바뀌어요.
+                {isHost && ' 송금을 받기 전에 설정에서 정산을 확정해 주세요.'}
+              </p>
+            )}
+            {isHost && !room.is_locked ? (
+              <Switch
+                label="이체 줄이기"
+                description="끄면 총무에게 모아서 주고받아요."
+                checked={room.transfer_mode === 'min'}
+                onChange={(merge) => {
+                  if (busy) return;
+                  void run(() =>
+                    api.patchRoom(
+                      roomId,
+                      keys,
+                      { opId: createToken(), version: room.version },
+                      { transfer_mode: merge ? 'min' : 'hub' },
+                    ),
+                  );
+                }}
+              />
+            ) : (
+              <p className="text-sm font-semibold text-sub">
+                {room.transfer_mode === 'min'
+                  ? '이체 줄이기 방식이에요.'
+                  : '총무에게 모아서 주고받는 방식이에요.'}
+              </p>
+            )}
+            <ErrorText>{error}</ErrorText>
+            {lines.length === 0 ? (
+              <p className="text-sub">보낼 돈이 없어요.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {lines.map((line) => (
+                  <PlanLine
+                    key={`${line.from_member_id}>${line.to_member_id}`}
+                    session={session}
+                    line={line}
+                    onSend={onSend}
+                  />
+                ))}
+              </ul>
+            )}
+          </Card>
+          <TransferRecords session={session} />
+          <Card title="전체 잔액">
+            <ul className="flex flex-col gap-2">
+              {balances.map((row) => (
+                <li key={row.member_id} className="flex justify-between gap-3">
+                  <span className="min-w-0">{name(row.member_id)}</span>
+                  <Net net={row.net_krw} />
+                </li>
+              ))}
+            </ul>
+            <CopyButton
+              label="카톡 정산 요약 복사"
+              text={buildSummaryText({
+                title: room.title,
+                memberCount: activeMembers(members).length,
+                expenses: expenses.map((expense) => ({
+                  label: expenseLabel(expense),
+                  amountKrw: expense.amount_krw,
+                  payerName: name(expense.payer_id),
+                  participantCount: expense.shares.length,
+                })),
+                transfers: settlement.transfers
+                  .filter((line) => unpaidOf(line) > 0)
+                  .map((line) => ({
+                    fromName: name(line.from_member_id),
+                    toName: name(line.to_member_id),
+                    amountKrw: unpaidOf(line),
+                  })),
+                appliedUnit: settlement.applied_unit,
+              })}
+            />
+          </Card>
+        </>
+      )}
+    </>
+  );
+}
