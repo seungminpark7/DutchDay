@@ -15,5 +15,5 @@
     "noEmit": true
   },
   "include": ["src", "vitest.config.ts"],
-  "exclude": ["src/worker"]
+  "exclude": ["src/worker", "src/app", "src/lib"]
 }

@@ -1,0 +1,77 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../lib/api';
+import type { ApiClient } from '../../lib/api';
+import type { WriteResult } from '../../lib/api-types';
+import { emptyForm, submitExpense } from '../../lib/quick';
+import { createRecentRooms } from '../../lib/recent-rooms';
+import { createJsonStorage } from '../../lib/storage';
+import { memoryStore } from '../../lib/__tests__/memory';
+import { createQuickStore } from '../stores/quickStore';
+
+const ok = (): Promise<WriteResult> => Promise.resolve({} as WriteResult);
+
+function setup(backend = memoryStore()) {
+  const api = {
+    createRoom: vi.fn<ApiClient['createRoom']>(ok),
+    createExpense: vi.fn<ApiClient['createExpense']>(ok),
+    getRoom: vi.fn<ApiClient['getRoom']>(),
+  };
+  const storage = createJsonStorage(backend);
+  const rooms = createRecentRooms(storage);
+  const store = createQuickStore({ storage, rooms, api });
+  return { api, store, rooms, backend };
+}
+
+function addExpense(store: ReturnType<typeof setup>['store']): void {
+  store
+    .getState()
+    .attempt((draft) =>
+      submitExpense({ ...draft, form: { ...emptyForm(), amount: '10,000' } }, '2026-12-22'),
+    );
+}
+
+describe('빠른 N빵 스토어', () => {
+  it('두 번 눌러도 요청은 한 번이고, 끝나면 새 계산으로 바꾼다', async () => {
+    const { api, store, rooms } = setup();
+    addExpense(store);
+    const { roomId } = store.getState().draft;
+    const [first, second] = await Promise.all([
+      store.getState().publish('송년회'),
+      store.getState().publish('송년회'),
+    ]);
+    expect(first).toEqual({ ok: true, value: roomId });
+    expect(second).toEqual(first);
+    expect(api.createRoom).toHaveBeenCalledTimes(1);
+    expect(api.createExpense).toHaveBeenCalledTimes(1);
+    expect(store.getState().draft.expenses).toEqual([]);
+    expect(store.getState().draft.roomId).not.toBe(roomId);
+    expect(rooms.get(roomId)?.title).toBe('송년회');
+  });
+
+  it('실패하면 편집을 막고, 새로 연 뒤에도 같은 op_id 로 이어서 보낸다', async () => {
+    const failed = setup();
+    failed.api.createExpense.mockRejectedValueOnce(new ApiError(0, 'NETWORK', '연결 실패'));
+    addExpense(failed.store);
+    expect(await failed.store.getState().publish('송년회')).toEqual({
+      ok: false,
+      message: '연결 실패',
+    });
+    const { pending } = failed.store.getState().draft;
+    expect(pending?.done).toBe(1);
+    failed.store.getState().update((draft) => ({ ...draft, expenses: [] }));
+    expect(failed.store.getState().draft.expenses).toHaveLength(1);
+
+    const reopened = setup(failed.backend);
+    expect((await reopened.store.getState().publish('다른 이름')).ok).toBe(true);
+    expect(reopened.api.createRoom).not.toHaveBeenCalled();
+    expect(reopened.api.createExpense.mock.calls[0]).toEqual(
+      failed.api.createExpense.mock.calls[0],
+    );
+  });
+
+  it('지출이 없으면 저장하지 않는다', async () => {
+    const { api, store } = setup();
+    expect((await store.getState().publish('송년회')).ok).toBe(false);
+    expect(api.createRoom).not.toHaveBeenCalled();
+  });
+});

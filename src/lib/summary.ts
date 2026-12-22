@@ -1,0 +1,47 @@
+/** 카카오톡에 붙여넣는 정산 요약. 링크와 키는 넣지 않는다. */
+import { formatWon } from './format';
+
+export interface SummaryInput {
+  readonly title: string;
+  readonly memberCount: number;
+  readonly expenses: readonly {
+    readonly label: string;
+    readonly amountKrw: number;
+    readonly payerName: string;
+    readonly participantCount: number;
+  }[];
+  readonly transfers: readonly {
+    readonly fromName: string;
+    readonly toName: string;
+    readonly amountKrw: number;
+  }[];
+  readonly appliedUnit: number;
+}
+
+export function buildSummaryText({
+  title,
+  memberCount,
+  expenses,
+  transfers,
+  appliedUnit,
+}: SummaryInput): string {
+  const total = expenses.reduce((sum, expense) => sum + expense.amountKrw, 0);
+  return [
+    `[DutchDay 정산] ${title}`,
+    `총 지출 ${formatWon(total)} · ${memberCount}명`,
+    '',
+    '■ 보낼 돈',
+    ...(transfers.length === 0
+      ? ['- 보낼 돈이 없어요']
+      : transfers.map(
+          (line) => `- ${line.fromName} → ${line.toName}: ${formatWon(line.amountKrw)}`,
+        )),
+    '',
+    '■ 지출',
+    ...expenses.map(
+      (expense) =>
+        `- ${expense.label} ${formatWon(expense.amountKrw)} (${expense.payerName} 결제, ${expense.participantCount}명)`,
+    ),
+    ...(appliedUnit > 1 ? ['', `※ ${appliedUnit}원 단위로 맞췄어요`] : []),
+  ].join('\n');
+}

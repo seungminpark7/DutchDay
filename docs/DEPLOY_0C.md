@@ -15,6 +15,7 @@
 ```
 npm ci
 npx wrangler d1 migrations apply DB --local
+npm run build
 npx wrangler dev
 npm run deploy:dry-run
 ```
@@ -35,6 +36,7 @@ npx wrangler d1 create dutchday-production
 
 ```
 python3 scripts/check_infra.py --deploy
+npm ci && npm run build
 npx wrangler d1 migrations apply DB --env preview --remote
 npx wrangler deploy --env preview
 ```
@@ -49,13 +51,15 @@ npx wrangler deploy --env preview
 ## 4. Production 배포
 
 ```
+npm ci && npm run build
 npx wrangler d1 migrations apply DB --env production --remote
 npx wrangler deploy --env production
 ```
 
 - 순서는 항상 마이그레이션 → Worker다.
 - `--env` 없이 배포하지 않는다. 최상위 설정은 로컬 전용이다.
-- 지금 정적 자산 폴더는 `public/`이라 Phase 0-A 시험 페이지(`spike.html`)도 함께 올라간다. 공개 배포 전에 Phase 1 빌드 결과(`dist/`)로 바꾸거나 시험 페이지를 지운다.
+- 정적 자산 폴더는 빌드 결과인 `dist/`다. Phase 0-A 시험 페이지(`public/spike.html`)는 저장소에만 두고 빌드에서 뺀다. 실기기 시험은 `Deploy Spike (manual)` 워크플로로 한다.
+- 화면을 고치며 볼 때는 `npx wrangler dev`를 띄운 채 `npm run dev`를 쓴다(`/api`는 8787로 넘긴다).
 - GitHub Actions로 배포하려면 저장소 Secrets에 `CLOUDFLARE_API_TOKEN`(Workers 편집 + D1 편집 권한)과 `CLOUDFLARE_ACCOUNT_ID`를 넣고 `ci-deploy.yml`의 `deploy` job 주석을 푼다.
 
 ## 5. 운영 조회
