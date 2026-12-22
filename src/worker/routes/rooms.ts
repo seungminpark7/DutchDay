@@ -1,0 +1,344 @@
+import { HOST_KEY_HEADER, INVITE_KEY_HEADER } from '../auth';
+import { constantTimeEqual, sha256Hex } from '../crypto';
+import type { Env } from '../env';
+import { badRequest, HttpError, json, parseJson, readBody } from '../http';
+import { ACTIVE_TTL_MS, MAX_ACTIVE_MEMBERS } from '../limits';
+import type { MemberRow, RoomRow, WriteOpRow } from '../rows';
+import { buildSettlement } from '../settlement';
+import type { RoomState } from '../state';
+import { asArray, asFields, asOneOf, asText, asToken, maskBankAccount } from '../validate';
+import {
+  BASE_VERSION_HEADER,
+  commitWrite,
+  findOp,
+  insertOp,
+  readCounter,
+  readWriteOp,
+  replayOf,
+  roomVersionIs,
+  unlocked,
+} from '../write';
+import type { Condition, WriteContext } from '../write';
+
+const MODES = ['quick', 'trip'] as const;
+const ROUNDING_UNITS = [1, 10, 100, 1000] as const;
+const ROUNDING_MODES = ['floor', 'ceil', 'nearest'] as const;
+const TRANSFER_MODES = ['hub', 'min'] as const;
+
+// ─── 생성 ───────────────────────────────────────────────────
+
+/**
+ * 방 생성. room_id 와 두 키는 클라이언트가 만들어 먼저 저장해 두므로 응답을 잃어도 방을 잃지 않는다.
+ * 재시도는 키 해시까지 같을 때만 성공으로 처리한다.
+ */
+export async function createRoom(
+  request: Request,
+  { DB: db }: Env,
+  now: number,
+): Promise<Response> {
+  const body = await readBody(request);
+  const fields = asFields(parseJson(request, body), '본문', [
+    'room_id',
+    'title',
+    'mode',
+    'rounding_unit',
+    'rounding_mode',
+    'transfer_mode',
+    'members',
+  ]);
+  const roomId = asToken(fields.room_id, 'room_id');
+  const inviteKey = asToken(request.headers.get(INVITE_KEY_HEADER), INVITE_KEY_HEADER);
+  const hostKey = asToken(request.headers.get(HOST_KEY_HEADER), HOST_KEY_HEADER);
+  if (new Set([roomId, inviteKey, hostKey]).size !== 3) {
+    throw badRequest('room_id, 초대키, 방장키는 서로 달라야 합니다.');
+  }
+  const title = asText(fields.title, 'title', 60);
+  const mode = asOneOf(fields.mode, 'mode', MODES);
+  const roundingUnit = asOneOf(fields.rounding_unit ?? 1, 'rounding_unit', ROUNDING_UNITS);
+  const roundingMode = asOneOf(fields.rounding_mode ?? 'nearest', 'rounding_mode', ROUNDING_MODES);
+  const transferMode = asOneOf(fields.transfer_mode ?? 'hub', 'transfer_mode', TRANSFER_MODES);
+  // 첫 번째 멤버가 방장이다(v1.5: 첫 닉네임 = 나(총무)).
+  const members = asArray(fields.members, 'members', MAX_ACTIVE_MEMBERS).map((item) => {
+    const member = asFields(item, 'members[]', ['member_id', 'name']);
+    return { id: asToken(member.member_id, 'member_id'), name: asText(member.name, 'name', 20) };
+  });
+  if (new Set(members.map(({ id }) => id)).size !== members.length) {
+    throw badRequest('member_id 가 중복되었습니다.');
+  }
+  if (new Set(members.map(({ name }) => name)).size !== members.length) {
+    throw new HttpError(409, 'MEMBER_NAME_TAKEN', '같은 이름의 멤버가 있습니다.');
+  }
+
+  const inviteHash = await sha256Hex(inviteKey);
+  const hostHash = await sha256Hex(hostKey);
+  const op = await readWriteOp(request, body);
+  try {
+    await db.batch([
+      insertOp(
+        db,
+        op,
+        { roomId, entityId: roomId, baseVersion: 0, now },
+        'SELECT NOT EXISTS (SELECT 1 FROM rooms WHERE room_id = ?)',
+        [roomId],
+      ),
+      db
+        .prepare(
+          `INSERT INTO rooms (room_id, title, mode, invite_key_hash, host_key_hash, rounding_unit,
+             rounding_mode, transfer_mode, host_member_id, created_at, updated_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          roomId,
+          title,
+          mode,
+          inviteHash,
+          hostHash,
+          roundingUnit,
+          roundingMode,
+          transferMode,
+          members[0]?.id,
+          now,
+          now,
+          now + ACTIVE_TTL_MS,
+        ),
+      db
+        .prepare(
+          `INSERT INTO members (member_id, room_id, name, is_host, sort_order, created_at)
+           SELECT value ->> 'id', ?, value ->> 'name', key = 0, key, ? FROM json_each(?)`,
+        )
+        .bind(roomId, now, JSON.stringify(members)),
+    ]);
+  } catch (error) {
+    if (!(error instanceof Error && /constraint failed/i.test(error.message))) throw error;
+    const [opResult, roomResult] = await db.batch<unknown>([
+      findOp(db, op.opId),
+      db.prepare('SELECT * FROM rooms WHERE room_id = ? AND expires_at > ?').bind(roomId, now),
+    ]);
+    const room = roomResult?.results[0] as RoomRow | undefined;
+    const sameKeys =
+      room !== undefined &&
+      constantTimeEqual(room.invite_key_hash, inviteHash) &&
+      constantTimeEqual(room.host_key_hash, hostHash);
+    const replay = sameKeys
+      ? replayOf(op, opResult?.results[0] as WriteOpRow | undefined, room)
+      : null;
+    if (replay) return replay;
+    throw new HttpError(409, 'ID_TAKEN', '이미 사용한 ID 입니다.');
+  }
+  return json(
+    {
+      op_id: op.opId,
+      replayed: false,
+      entity_id: roomId,
+      entity_version: 1,
+      room_version: 1,
+      revision: 1,
+    },
+    201,
+  );
+}
+
+// ─── 조회 ───────────────────────────────────────────────────
+
+/** 계좌 원문이 섞이지 않도록 내보낼 필드를 하나씩 적는다. */
+function toMemberView(member: MemberRow): Record<string, unknown> {
+  return {
+    member_id: member.member_id,
+    name: member.name,
+    is_host: member.is_host === 1,
+    sort_order: member.sort_order,
+    bank:
+      member.account_no === null
+        ? null
+        : {
+            bank_name: member.bank_name,
+            account_no_masked: maskBankAccount(member.account_no),
+            account_holder: member.account_holder,
+          },
+    account_updated_at: member.account_updated_at,
+    version: member.version,
+    created_at: member.created_at,
+    deleted_at: member.deleted_at,
+  };
+}
+
+/** 방 전체 조회. 계좌는 끝 4자리만, 키 해시는 아예 내보내지 않는다. */
+export function getRoom(state: RoomState): Response {
+  const { room, members, expenses, shares, transfers } = state;
+  const sharesByExpense = Map.groupBy(shares, (share) => share.expense_id);
+  return json({
+    room: {
+      room_id: room.room_id,
+      title: room.title,
+      mode: room.mode,
+      rounding_unit: room.rounding_unit,
+      rounding_mode: room.rounding_mode,
+      transfer_mode: room.transfer_mode,
+      version: room.version,
+      revision: room.revision,
+      share_row_count: room.share_row_count,
+      is_locked: room.is_locked === 1,
+      locked_at: room.locked_at,
+      created_at: room.created_at,
+      updated_at: room.updated_at,
+      expires_at: room.expires_at,
+    },
+    members: members.map(toMemberView),
+    expenses: expenses.map((expense) => ({
+      ...expense,
+      shares: (sharesByExpense.get(expense.expense_id) ?? []).map(
+        ({ member_id, amount_krw, weight }) => ({ member_id, amount_krw, weight }),
+      ),
+    })),
+    transfers,
+    settlement: buildSettlement(state),
+  });
+}
+
+/** 송금 시트 전용. 전체 계좌번호를 돌려주는 유일한 API 이며, 송금 계획의 받는 사람 계좌만 담는다. */
+export function getTransferSheet(state: RoomState): Response {
+  const { room, members } = state;
+  const { basis, transfers } = buildSettlement(state);
+  const recipients = new Set(transfers.map((line) => line.to_member_id));
+  return json(
+    {
+      room_id: room.room_id,
+      revision: room.revision,
+      basis,
+      transfers,
+      accounts: members
+        .filter((member) => recipients.has(member.member_id) && member.account_no !== null)
+        .map((member) => ({
+          member_id: member.member_id,
+          bank_name: member.bank_name,
+          account_no: member.account_no,
+          account_holder: member.account_holder,
+          account_updated_at: member.account_updated_at,
+        })),
+    },
+    200,
+    { 'Cache-Control': 'no-store', Pragma: 'no-cache' },
+  );
+}
+
+// ─── 수정·삭제·키 재발급 ────────────────────────────────────
+
+/**
+ * 방 설정 수정과 방장 위임(host_member_id).
+ * 정산 결과를 바꾸는 항목은 확정된 방에서 거부한다. 제목과 mode 는 확정 뒤에도 고칠 수 있다.
+ */
+export async function patchRoom(context: WriteContext, body: unknown): Promise<Response> {
+  const { db, room, headers } = context;
+  const fields = asFields(body, '본문', [
+    'title',
+    'mode',
+    'rounding_unit',
+    'rounding_mode',
+    'transfer_mode',
+    'host_member_id',
+  ]);
+  if (Object.keys(fields).length === 0) throw badRequest('수정할 필드가 없습니다.');
+  const baseVersion = readCounter(headers, BASE_VERSION_HEADER);
+
+  const sets: string[] = ['version = version + 1'];
+  const params: unknown[] = [];
+  const conditions: Condition[] = [];
+  const statements: D1PreparedStatement[] = [];
+  const set = (column: string, value: unknown): void => {
+    sets.push(`${column} = ?`);
+    params.push(value);
+  };
+  let affectsSettlement = false;
+
+  if ('title' in fields) set('title', asText(fields.title, 'title', 60));
+  if ('mode' in fields) set('mode', asOneOf(fields.mode, 'mode', MODES));
+  if ('rounding_unit' in fields) {
+    set('rounding_unit', asOneOf(fields.rounding_unit, 'rounding_unit', ROUNDING_UNITS));
+    affectsSettlement = true;
+  }
+  if ('rounding_mode' in fields) {
+    set('rounding_mode', asOneOf(fields.rounding_mode, 'rounding_mode', ROUNDING_MODES));
+    affectsSettlement = true;
+  }
+  if ('transfer_mode' in fields) {
+    set('transfer_mode', asOneOf(fields.transfer_mode, 'transfer_mode', TRANSFER_MODES));
+    affectsSettlement = true;
+  }
+  if ('host_member_id' in fields) {
+    const newHostId = asToken(fields.host_member_id, 'host_member_id');
+    set('host_member_id', newHostId);
+    affectsSettlement = true;
+    conditions.push({
+      sql: `EXISTS (SELECT 1 FROM members m
+                    WHERE m.room_id = r.room_id AND m.member_id = ? AND m.deleted_at IS NULL)`,
+      params: [newHostId],
+      error: new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 멤버입니다.'),
+    });
+    // 부분 UNIQUE 때문에 기존 방장을 먼저 내린다. 0명인 중간 상태는 지연 외래 키가 커밋 때 검사한다.
+    statements.push(
+      db
+        .prepare(
+          `UPDATE members SET is_host = 0, version = version + 1
+           WHERE room_id = ? AND is_host = 1 AND member_id <> ?`,
+        )
+        .bind(room.room_id, newHostId),
+      db
+        .prepare(
+          `UPDATE members SET is_host = 1, version = version + 1
+           WHERE room_id = ? AND member_id = ? AND is_host = 0`,
+        )
+        .bind(room.room_id, newHostId),
+    );
+  }
+  if (affectsSettlement) conditions.unshift(unlocked);
+
+  return commitWrite(context, {
+    entityId: room.room_id,
+    baseVersion,
+    conditions: [...conditions, roomVersionIs(baseVersion)],
+    room: { set: sets.join(', '), params },
+    statements,
+  });
+}
+
+/** 방 즉시 삭제. 하위 데이터는 ON DELETE CASCADE 로 같은 트랜잭션에서 지워진다. */
+export async function deleteRoom({ db, room, credential }: WriteContext): Promise<Response> {
+  // op 기록도 방과 함께 사라지므로 write_ops 를 거치지 않는다. 재시도하면 404 이고 삭제는 완료된 상태다.
+  const result = await db
+    .prepare(`DELETE FROM rooms WHERE room_id = ? AND ${credential.column} = ? RETURNING room_id`)
+    .bind(room.room_id, credential.hash)
+    .all();
+  if (result.results.length === 0) {
+    throw new HttpError(409, 'WRITE_CONFLICT', '방이 이미 삭제되었거나 키가 바뀌었습니다.');
+  }
+  return json({ deleted: true, room_id: room.room_id });
+}
+
+/** 초대키·방장키 재발급. 새 키는 클라이언트가 만들고 서버는 해시만 바꾼다. */
+export async function reissueKeys(context: WriteContext, body: unknown): Promise<Response> {
+  const { room, headers } = context;
+  const fields = asFields(body, '본문', ['new_invite_key', 'new_host_key']);
+  const baseVersion = readCounter(headers, BASE_VERSION_HEADER);
+  const inviteHash =
+    'new_invite_key' in fields
+      ? await sha256Hex(asToken(fields.new_invite_key, 'new_invite_key'))
+      : room.invite_key_hash;
+  const hostHash =
+    'new_host_key' in fields
+      ? await sha256Hex(asToken(fields.new_host_key, 'new_host_key'))
+      : room.host_key_hash;
+  if (inviteHash === room.invite_key_hash && hostHash === room.host_key_hash) {
+    throw badRequest('새 키가 필요합니다.');
+  }
+  if (inviteHash === hostHash) throw badRequest('초대키와 방장키는 서로 달라야 합니다.');
+  return commitWrite(context, {
+    entityId: room.room_id,
+    baseVersion,
+    conditions: [roomVersionIs(baseVersion)],
+    room: {
+      set: 'version = version + 1, invite_key_hash = ?, host_key_hash = ?',
+      params: [inviteHash, hostHash],
+    },
+    statements: [],
+  });
+}

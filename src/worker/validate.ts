@@ -1,0 +1,110 @@
+import { badRequest } from './http';
+import { MAX_AMOUNT_KRW } from './limits';
+
+export type Fields = Record<string, unknown>;
+
+/** base64url 문자 22자 이상 = 128비트 이상. UUID(하이픈 포함 36자)와 16진수 32자도 통과한다. */
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{22,86}$/;
+/** 같은 글자를 반복한 값처럼 무작위가 아닌 것이 분명한 키를 거른다. */
+const MIN_DISTINCT_CHARS = 8;
+
+const CONTROL_CHARS = /\p{Cc}|\p{Cf}(?<![\u200c\u200d])/u;
+
+export function isToken(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    TOKEN_PATTERN.test(value) &&
+    new Set(value).size >= MIN_DISTINCT_CHARS
+  );
+}
+
+/** 객체인지, 모르는 필드가 없는지 확인한다. */
+export function asFields(value: unknown, name: string, allowed: readonly string[]): Fields {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw badRequest(`${name}은(는) 객체여야 합니다.`);
+  }
+  if (Object.keys(value).some((key) => !allowed.includes(key))) {
+    throw badRequest(`${name}에 허용하지 않는 필드가 있습니다. 허용: ${allowed.join(', ')}`);
+  }
+  return value as Fields;
+}
+
+export function asArray(value: unknown, name: string, max: number): unknown[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > max) {
+    throw badRequest(`${name}은(는) 1~${max}개의 배열이어야 합니다.`);
+  }
+  return value;
+}
+
+export function asToken(value: unknown, name: string): string {
+  if (!isToken(value)) {
+    throw badRequest(`${name}은(는) 128비트 이상의 무작위 값(base64url·16진수·UUID)이어야 합니다.`);
+  }
+  return value;
+}
+
+/** 앞뒤 공백과 제어 문자는 고치지 않고 거부한다. 길이는 코드 포인트로 센다. */
+export function asText(value: unknown, name: string, max: number): string {
+  if (
+    typeof value !== 'string' ||
+    value === '' ||
+    value !== value.trim() ||
+    [...value].length > max ||
+    CONTROL_CHARS.test(value)
+  ) {
+    throw badRequest(`${name}은(는) 앞뒤 공백 없는 1~${max}자여야 합니다.`);
+  }
+  return value;
+}
+
+export function asAmount(value: unknown, name: string, min = 1): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < min ||
+    (value as number) > MAX_AMOUNT_KRW
+  ) {
+    throw badRequest(
+      `${name}은(는) ${min}~${MAX_AMOUNT_KRW} 정수(원)여야 합니다.`,
+      'AMOUNT_INVALID',
+    );
+  }
+  return value as number;
+}
+
+export function asOneOf<const T extends string | number>(
+  value: unknown,
+  name: string,
+  allowed: readonly T[],
+): T {
+  if (!allowed.includes(value as T)) {
+    throw badRequest(`${name}은(는) ${allowed.join(', ')} 중 하나여야 합니다.`);
+  }
+  return value as T;
+}
+
+/** 실제로 있는 날짜의 YYYY-MM-DD 만 받는다. */
+export function asDate(value: unknown, name: string): string {
+  const time =
+    typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : NaN;
+  if (Number.isNaN(time) || new Date(time).toISOString().slice(0, 10) !== value) {
+    throw badRequest(`${name}은(는) YYYY-MM-DD 날짜여야 합니다.`);
+  }
+  return value as string;
+}
+
+/** 숫자와 하이픈만 받고 숫자는 7~20자리여야 한다. */
+export function asBankAccount(value: unknown): string {
+  if (
+    typeof value !== 'string' ||
+    !/^\d+(-\d+)*$/.test(value) ||
+    !/^\d{7,20}$/.test(value.replaceAll('-', ''))
+  ) {
+    throw badRequest('account_no 는 숫자 7~20자리(하이픈 허용)여야 합니다.');
+  }
+  return value;
+}
+
+/** 원래 길이를 드러내지 않고 끝 4자리만 남긴다. */
+export function maskBankAccount(account: string): string {
+  return `****${account.replaceAll('-', '').slice(-4)}`;
+}

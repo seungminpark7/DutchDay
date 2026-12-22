@@ -1,0 +1,74 @@
+# DutchDay 단일 Worker: 정적 자산 + /api/* + Cron. 배포 절차는 docs/DEPLOY_0C.md.
+#
+# D1 바인딩과 속도 제한은 환경 사이에 상속되지 않으므로 환경마다 직접 선언한다.
+# database_id 는 아직 플레이스홀더다. scripts/check_infra.py --deploy 가 실제 배포 전에 막는다.
+
+# 최상위 설정은 로컬 개발(wrangler dev)과 테스트 전용이다. 배포는 반드시 --env 를 붙인다.
+name = "dutchday-local"
+main = "src/worker/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[assets]
+directory = "./public"
+# not_found_handling 은 선언하지 않는다(기본값 none, SPA 폴백 OFF).
+run_worker_first = ["/api/*"]
+
+[triggers]
+crons = []
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dutchday-local"
+database_id = "00000000-0000-4000-8000-000000000000"
+migrations_dir = "migrations"
+
+# ─── Preview ────────────────────────────────────────────────
+[env.preview]
+name = "dutchday-preview"
+workers_dev = true
+
+[env.preview.triggers]
+crons = []
+
+[[env.preview.d1_databases]]
+binding = "DB"
+database_name = "dutchday-preview"
+database_id = "00000000-0000-4000-8000-000000000001"
+migrations_dir = "migrations"
+
+[[env.preview.ratelimits]]
+name = "API_RATE_LIMITER"
+namespace_id = "8101"
+simple = { limit = 120, period = 60 }
+
+[[env.preview.ratelimits]]
+name = "CREATE_RATE_LIMITER"
+namespace_id = "8102"
+simple = { limit = 10, period = 60 }
+
+# ─── Production ─────────────────────────────────────────────
+[env.production]
+name = "dutchday"
+workers_dev = true
+
+[env.production.triggers]
+# 매일 19:10 UTC = 04:10 KST
+crons = ["10 19 * * *"]
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "dutchday-production"
+database_id = "00000000-0000-4000-8000-000000000002"
+migrations_dir = "migrations"
+
+[[env.production.ratelimits]]
+name = "API_RATE_LIMITER"
+namespace_id = "8201"
+simple = { limit = 120, period = 60 }
+
+[[env.production.ratelimits]]
+name = "CREATE_RATE_LIMITER"
+namespace_id = "8202"
+simple = { limit = 10, period = 60 }
