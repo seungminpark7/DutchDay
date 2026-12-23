@@ -36,6 +36,21 @@ const quoteDigits = (currency: FxCurrency): number =>
 export const quoteLabel = (currency: FxCurrency): string =>
   `${10 ** quoteDigits(currency)} ${currency}`;
 
+/** 100 단위 통화를 1 단위 환율로 적었다고 볼 만큼 낮은 값(원)과 그때의 안내. */
+const RATE_HINTS: Partial<Record<FxCurrency, { readonly below: number; readonly text: string }>> = {
+  JPY: { below: 100, text: '100엔 기준 환율이에요. 예: 925' },
+  // 100동은 5~6원이라 엔과 같은 기준을 쓰면 맞는 환율에도 안내가 뜬다.
+  VND: { below: 1, text: '100동 기준 환율이에요. 예: 5.5' },
+};
+
+/** 환율이 비정상으로 낮으면 안내 문구, 아니면 null. 저장을 막지는 않는다. */
+export function rateHint(text: string, currency: FxCurrency): string | null {
+  const hint = RATE_HINTS[currency];
+  const scaled = parseRate(text, currency);
+  if (!hint || scaled === null) return null;
+  return scaled < hint.below * 10 ** (6 - quoteDigits(currency)) ? hint.text : null;
+}
+
 /** '1,234.5' 를 소수 digits 자리 정수로 읽는다. 읽을 수 없거나 0 이면 null. */
 function parseDecimal(text: string, digits: number): number | null {
   const match = /^(\d{1,15})(?:\.(\d*))?$/.exec(text.trim().replaceAll(',', ''));

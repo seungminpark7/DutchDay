@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BalanceView, RoomExpense, RoomTransfer, RoomView } from '../api-types';
+import type { BalanceView, RoomExpense, RoomMember, RoomTransfer, RoomView } from '../api-types';
 import {
   breakdownOf,
   dateLabel,
@@ -7,6 +7,7 @@ import {
   poolOf,
   progressTotals,
   transferGap,
+  transferLabel,
 } from '../room-view';
 import { PLAIN_EXPENSE, token } from './memory';
 
@@ -97,9 +98,9 @@ describe('송금 뒤 차액', () => {
     }
   });
 
-  it('확정 뒤의 송금은 스냅샷 순잔액에서 빼고 본다', () => {
+  it('확정 뒤의 송금은 서버가 순잔액에 반영해 주므로 다시 더하지 않는다', () => {
     const during = [transfer(amy, host, 1000, { snapshot_id: token('snapshot') })];
-    const snapshot = { [host]: 2000, [amy]: -1000, [bob]: -1000 };
+    const snapshot = { [host]: 1000, [amy]: 0, [bob]: -1000 };
     expect(transferGap(view(snapshot, during, { basis: 'snapshot' }))).toBe(0);
     // 확정 전에 보낸 뒤 지출이 바뀌어 다시 확정한 경우.
     const before = [transfer(amy, host, 1000)];
@@ -107,7 +108,8 @@ describe('송금 뒤 차액', () => {
     expect(transferGap(view(relocked, before, { basis: 'snapshot' }))).toBe(300);
     // 차액까지 보내면 사라진다.
     const paid = [...before, transfer(amy, host, 300, { snapshot_id: token('snapshot') })];
-    expect(transferGap(view(relocked, paid, { basis: 'snapshot' }))).toBe(0);
+    const settled = { [host]: 500, [amy]: 0, [bob]: -500 };
+    expect(transferGap(view(settled, paid, { basis: 'snapshot' }))).toBe(0);
   });
 
   it('이체 줄이기에서 나눠 보내는 중인 것은 차액이 아니다', () => {
@@ -182,4 +184,15 @@ it('회비 잔액은 확인된 회비에서 회비로 낸 지출을 뺀다', () 
       ],
     }),
   ).toEqual({ deposited: 10_000, spent: 5500, left: 4500 });
+});
+
+it("총무 본인의 회비는 '지영 → 지영' 대신 회비 입금으로 적는다", () => {
+  const members = [
+    { member_id: host, name: '지영' },
+    { member_id: amy, name: '민수' },
+  ] as RoomMember[];
+  const label = (from: string, to: string): string =>
+    transferLabel(members, { from_member_id: from, to_member_id: to });
+  expect(label(host, host)).toBe('지영 · 회비 입금');
+  expect(label(amy, host)).toBe('민수 → 지영');
 });

@@ -68,3 +68,7 @@ export function formatAmountInput(
   const value = formatDigits(digits);
   return { value, caret: caretAfter(value, before) };
 }
+
+/** 음수를 적으려 한 '-' 인지. 붙여넣은 계좌번호의 하이픈(숫자 사이)은 아니다. */
+export const isMinusTyped = (raw: string, inputType?: string): boolean =>
+  raw.includes('-') && (inputType === 'insertText' || !/\d-+\d/.test(raw));

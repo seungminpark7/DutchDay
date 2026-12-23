@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAmountInput, MAX_AMOUNT_KRW, parseAmount } from '../amount';
+import { formatAmountInput, isMinusTyped, MAX_AMOUNT_KRW, parseAmount } from '../amount';
 import { isSubmitEnter } from '../ime';
 
 /** "|" 로 커서를 표시해 읽기 쉽게 만든다. */
@@ -52,4 +52,11 @@ describe('한글 조합 Enter', () => {
     expect(isSubmitEnter({ key: 'Enter', isComposing: false, keyCode: 13 })).toBe(true);
     expect(isSubmitEnter({ key: 'a' })).toBe(false);
   });
+});
+
+it("음수를 적으려 한 '-' 와 붙여넣은 계좌번호의 하이픈을 구분한다", () => {
+  for (const raw of ['-', '-5000', '5,000-', '5-,000']) expect(isMinusTyped(raw)).toBe(true);
+  expect(isMinusTyped('1-2', 'insertText')).toBe(true);
+  expect(isMinusTyped('000-0000-0000-00', 'insertFromPaste')).toBe(false);
+  expect(isMinusTyped('5,000', 'insertText')).toBe(false);
 });

@@ -16,6 +16,7 @@ import {
   poolOf,
   progressTotals,
   transferGap,
+  transferLabel,
   unpaidOf,
 } from '../../../lib/room-view';
 import { CopyButton } from '../../components/CopyButton';
@@ -226,7 +227,7 @@ function TransferRecords({ session }: { session: RoomSession }) {
   const change = (transfer: RoomTransfer, status: 'confirmed' | 'cancelled'): void => {
     if (
       transfer.status === 'confirmed' &&
-      !window.confirm('확인 완료한 송금을 취소할까요? 잘못 눌렀을 때만 취소해 주세요.')
+      !window.confirm('이 송금 기록을 취소할까요? 확인 대기로 돌아가지 않고 기록이 무효가 돼요.')
     ) {
       return;
     }
@@ -245,10 +246,7 @@ function TransferRecords({ session }: { session: RoomSession }) {
     <Card title="송금 기록">
       <ul className="flex flex-col gap-3">
         {[...transfers].reverse().map((transfer) => {
-          const label = `${memberName(members, transfer.from_member_id)} → ${memberName(
-            members,
-            transfer.to_member_id,
-          )} ${formatWon(transfer.amount_krw)}`;
+          const label = `${transferLabel(members, transfer)} ${formatWon(transfer.amount_krw)}`;
           const type = TYPE_LABEL[transfer.transfer_type];
           // 확정된 방에서는 지금 계획에 대한 송금만 바꿀 수 있다. 참여자는 내가 보낸 확인 대기만 취소한다.
           const editable =
@@ -281,7 +279,7 @@ function TransferRecords({ session }: { session: RoomSession }) {
                     disabled={busy}
                     onClick={() => change(transfer, 'cancelled')}
                   >
-                    {transfer.status === 'pending' ? '취소' : '확인 취소'}
+                    {transfer.status === 'pending' ? '취소' : '기록 취소'}
                   </Button>
                 </div>
               )}

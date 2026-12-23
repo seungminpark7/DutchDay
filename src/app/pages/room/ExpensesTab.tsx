@@ -85,11 +85,13 @@ export function ExpensesTab({
           ))}
         </Card>
       ))}
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-10 mx-auto flex max-w-md justify-end px-4">
+      {/* 버튼만 띄우면 스크롤하기 전에 그 줄의 금액만 가려진다. 폭 전체에 바탕을 깔아 줄째로 덮는다.
+          맨 아래에서 마지막 줄이 띠 위에 오도록 하는 여백은 RoomPage 의 pb-40 이다. */}
+      <div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4rem)] z-10 mx-auto flex max-w-md justify-end bg-page px-4 py-2">
         <button
           type="button"
           disabled={locked}
-          className="pointer-events-auto flex min-h-14 items-center gap-2 rounded-full bg-primary px-6 text-[19px] font-bold text-white shadow-lg"
+          className="flex min-h-14 items-center gap-2 rounded-full bg-primary px-6 text-[19px] font-bold text-white shadow-lg"
           onClick={onAdd}
         >
           <Plus aria-hidden />

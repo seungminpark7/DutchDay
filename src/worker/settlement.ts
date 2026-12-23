@@ -139,11 +139,43 @@ function withProgress(
   });
 }
 
+/**
+ * 확정한 뒤 확인된 송금을 스냅샷 순잔액에 더한다. 저장한 스냅샷은 그대로이고 응답만 달라진다.
+ * 계획과 반올림은 다시 계산하지 않으므로, 계획대로 다 보내면 정확히 0 이 된다.
+ */
+function withConfirmed(
+  balances: readonly BalanceView[],
+  recorded: readonly TransferRow[],
+): BalanceView[] {
+  const sent = new Map<string, number>();
+  const received = new Map<string, number>();
+  const add = (map: Map<string, number>, id: string, amount: number): void => {
+    map.set(id, (map.get(id) ?? 0) + amount);
+  };
+  for (const { status, from_member_id: from, to_member_id: to, amount_krw } of recorded) {
+    if (status !== 'confirmed' || from === to) continue;
+    add(sent, from, amount_krw);
+    add(received, to, amount_krw);
+  }
+  return balances.map((row) => {
+    const out = sent.get(row.member_id) ?? 0;
+    const into = received.get(row.member_id) ?? 0;
+    return {
+      ...row,
+      sent_krw: row.sent_krw + out,
+      received_krw: row.received_krw + into,
+      raw_net_krw: row.raw_net_krw + out - into,
+      net_krw: row.net_krw + out - into,
+    };
+  });
+}
+
 /** 확정된 방은 스냅샷을, 열린 방은 지금 계산한 결과를 보여 준다. */
 export function buildSettlement(state: RoomState): SettlementView {
   const { room, snapshot, transfers } = state;
   if (room.is_locked === 1) {
     if (!snapshot) throw new Error('locked room without snapshot');
+    const recorded = transfers.filter((transfer) => transfer.snapshot_id === snapshot.snapshot_id);
     return {
       basis: 'snapshot',
       snapshot_id: snapshot.snapshot_id,
@@ -152,11 +184,8 @@ export function buildSettlement(state: RoomState): SettlementView {
       algorithm: snapshot.algorithm,
       applied_unit: snapshot.applied_unit,
       fallback_applied: snapshot.fallback_applied === 1,
-      balances: JSON.parse(snapshot.balances_json) as BalanceView[],
-      transfers: withProgress(
-        JSON.parse(snapshot.plan_json) as PlanLine[],
-        transfers.filter((transfer) => transfer.snapshot_id === snapshot.snapshot_id),
-      ),
+      balances: withConfirmed(JSON.parse(snapshot.balances_json) as BalanceView[], recorded),
+      transfers: withProgress(JSON.parse(snapshot.plan_json) as PlanLine[], recorded),
     };
   }
   const result = calculateLive(state);

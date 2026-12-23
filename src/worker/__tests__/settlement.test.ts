@@ -62,7 +62,7 @@ describe('정산 확정 스냅샷', () => {
       expect(reply.status).toBe(201);
       const view = await client.view();
       expect(lines(client, view)).toEqual(PLAN);
-      expect(view.settlement.balances).toEqual(locked.settlement.balances);
+      expect(view.settlement.snapshot_id).toBe(locked.settlement.snapshot_id);
       expect(view.settlement.fallback_applied).toBe(false);
     }
     const view = await client.view();
@@ -71,6 +71,83 @@ describe('정산 확정 스냅샷', () => {
     ]);
     const sheet = await client.call('GET', '/transfer-sheet');
     expect(sheet.body.transfers).toEqual(view.settlement.transfers);
+  });
+
+  /** 멤버마다 순잔액 = 아직 확인되지 않은 받을 돈 - 보낼 돈. */
+  const expectConsistent = ({ settlement }: View): void => {
+    for (const row of settlement.balances) {
+      const open = settlement.transfers.reduce((sum: number, line: View) => {
+        const left = line.remaining_krw + line.pending_krw;
+        if (line.to_member_id === row.member_id) return sum + left;
+        return line.from_member_id === row.member_id ? sum - left : sum;
+      }, 0);
+      expect(row.net_krw).toBe(open);
+      expect(row.raw_net_krw).toBe(row.paid_krw - row.share_krw + row.sent_krw - row.received_krw);
+    }
+  };
+
+  it('확정 뒤 확인된 송금만 순잔액에 반영하고, 다 보내면 모두 0 이며 스냅샷 원문은 그대로다', async () => {
+    const client = await roundedRoom();
+    await client.lock();
+    const stored = () =>
+      h.db
+        .prepare('SELECT balances_json, plan_json FROM settlement_snapshots WHERE room_id = ?')
+        .bind(client.roomId)
+        .first();
+    const original = await stored();
+    const locked = await client.view();
+    expectConsistent(locked);
+    const [host, creditor, a, ...rest] = client.members as [string, string, string, ...string[]];
+    const row = (view: View, id: string): View =>
+      view.settlement.balances.find((item: View) => item.member_id === id);
+    const patch = (id: string, version: number, status: string): ReturnType<RoomClient['call']> =>
+      client.call('PATCH', `/transfers/${id}`, { key: 'host', version, body: { status } });
+
+    // 확인 대기는 아직 반영하지 않는다.
+    const { transferId } = await client.addTransfer(a, host, 5000, 'pending');
+    let view = await client.view();
+    expect(view.settlement.balances).toEqual(locked.settlement.balances);
+    expectConsistent(view);
+
+    // 받음 확인: 보낸 사람과 받은 사람이 함께 바뀐다.
+    expect((await patch(transferId, 1, 'confirmed')).status).toBe(200);
+    view = await client.view();
+    expect(row(view, a)).toMatchObject({ sent_krw: 5000, received_krw: 0, net_krw: -4300 });
+    expect(row(view, host).received_krw).toBe(5000);
+    expect(row(view, host).net_krw).toBe(row(locked, host).net_krw - 5000);
+    expectConsistent(view);
+
+    // 기록 취소: 처음으로 돌아간다.
+    expect((await patch(transferId, 2, 'cancelled')).status).toBe(200);
+    view = await client.view();
+    expect(view.settlement.balances).toEqual(locked.settlement.balances);
+
+    for (const member of [a, ...rest]) await client.addTransfer(member, host, 9300);
+    await client.addTransfer(host, creditor, 27_800);
+    view = await client.view();
+    expect(view.settlement.balances.map((item: View) => item.net_krw)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(row(view, host)).toMatchObject({ sent_krw: 27_800, received_krw: 37_200 });
+    expectConsistent(view);
+    expect(lines(client, view)).toEqual(PLAN);
+    expect(await stored()).toEqual(original);
+  });
+
+  it('확정 전에 확인된 송금은 스냅샷에 이미 있으므로 두 번 더하지 않는다', async () => {
+    const client = await RoomClient.create(h.env, 2);
+    await client.addExpense(0, 20_000);
+    const [host, a] = client.members as [string, string];
+    await client.addTransfer(a, host, 4000);
+    // 총무 본인 회비(from = to)도 순잔액을 바꾸지 않는다.
+    await client.addTransfer(host, host, 3000, 'confirmed', newId('t'), 'pool_deposit');
+    await client.lock();
+    expect((await client.view()).settlement.balances[1]).toMatchObject({
+      sent_krw: 4000,
+      net_krw: -6000,
+    });
+    await client.addTransfer(a, host, 6000);
+    const { settlement } = await client.view();
+    expect(settlement.balances[1]).toMatchObject({ sent_krw: 10_000, net_krw: 0 });
+    expect(settlement.balances[0]).toMatchObject({ received_krw: 10_000, net_krw: 0 });
   });
 
   it('나눠 보낼 수 있지만 계획에 없는 송금과 초과 송금은 거부한다', async () => {

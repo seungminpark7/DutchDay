@@ -1,5 +1,5 @@
 /** 방 조회 응답을 화면에 보일 모양으로 바꾸는 순수 함수. */
-import type { PlanLineView, RoomExpense, RoomMember, RoomView } from './api-types';
+import type { PlanLineView, RoomExpense, RoomMember, RoomTransfer, RoomView } from './api-types';
 import { foreignLabel } from './currency';
 
 export const expenseLabel = (expense: Pick<RoomExpense, 'round_label' | 'title'>): string =>
@@ -22,6 +22,15 @@ export function expenseTags(expense: RoomExpense): string[] {
 
 export const memberName = (members: readonly RoomMember[], id: string): string =>
   members.find((member) => member.member_id === id)?.name ?? '?';
+
+/** 송금 기록의 '누가 → 누구'. 총무가 자기 회비를 맡긴 기록은 보내고 받는 사람이 같다. */
+export const transferLabel = (
+  members: readonly RoomMember[],
+  { from_member_id: from, to_member_id: to }: Pick<RoomTransfer, 'from_member_id' | 'to_member_id'>,
+): string =>
+  from === to
+    ? `${memberName(members, from)} · 회비 입금`
+    : `${memberName(members, from)} → ${memberName(members, to)}`;
 
 /** 삭제하지 않은 멤버를 넣은 순서로. */
 export const activeMembers = (members: readonly RoomMember[]): RoomMember[] =>
@@ -104,11 +113,9 @@ export function transferGap({ room, members, expenses, transfers, settlement }: 
   const net = new Map(settlement.balances.map((row) => [row.member_id, row.net_krw]));
   const settled = new Map<string, { at: number; sent: boolean; received: boolean }>();
   for (const transfer of confirmed) {
-    const { from_member_id: from, to_member_id: to, amount_krw: amount } = transfer;
-    // 스냅샷의 순잔액은 확정 시점 값이다. 그 뒤의 송금은 여기서 반영하고 '이전 송금'으로 보지 않는다.
+    const { from_member_id: from, to_member_id: to } = transfer;
+    // 확정한 계획을 이행한 송금이다. 순잔액에는 서버가 이미 반영했고 '이전 송금'으로 보지 않는다.
     if (settlement.basis === 'snapshot' && transfer.snapshot_id === settlement.snapshot_id) {
-      net.set(from, (net.get(from) ?? 0) + amount);
-      net.set(to, (net.get(to) ?? 0) - amount);
       continue;
     }
     for (const [id, direction] of [

@@ -216,6 +216,8 @@ export interface RoomView {
   settlement: SettlementView;
   /** 서버에 영수증 인식 키가 있는지. 없거나 false 면 촬영 버튼을 숨긴다. */
   ocr_enabled?: boolean;
+  /** 영수증 인식에 사용 코드가 필요한지. */
+  ocr_requires_code?: boolean;
 }
 
 export interface ReceiptItem {

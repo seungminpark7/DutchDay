@@ -7,18 +7,22 @@ import type { ReceiptDraft } from '../../../lib/api-types';
 import { compressReceipt, RECEIPT_INPUT, ReceiptError } from '../../../lib/receipt-image';
 import { canvasImageTools } from '../../image-tools';
 import { Button, ErrorText } from '../../components/ui';
-import { api } from '../../services';
+import { api, ocrCode } from '../../services';
+import { OcrCodeSheet } from './OcrCodeSheet';
 
 const IMAGE_MESSAGE = '사진을 읽지 못했어요. 다시 찍어 주세요.';
 
 export function ReceiptScan({
   roomId,
   keys,
+  requiresCode,
   onStart,
   onDraft,
 }: {
   roomId: string;
   keys: RoomKeys;
+  /** 이 서버는 사용 코드를 아는 사람에게만 인식을 연다. */
+  requiresCode: boolean;
   /** 카메라를 열기 직전. 돌아왔을 때 화면이 새로 열려도 시트가 남게 한다. */
   onStart: () => void;
   onDraft: (draft: ReceiptDraft) => void;
@@ -28,6 +32,8 @@ export function ReceiptScan({
   const [busy, setBusy] = useState(false);
   const [disabled, setDisabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 사용 코드를 묻는 중. rejected 면 서버가 거부해 다시 묻는다. */
+  const [asking, setAsking] = useState<'first' | 'rejected' | null>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -41,16 +47,25 @@ export function ReceiptScan({
     setError(null);
     try {
       const { blob } = await compressReceipt(file, canvasImageTools);
-      const { draft } = await api.scanReceipt(roomId, keys, blob);
+      const { draft } = await api.scanReceipt(roomId, keys, blob, ocrCode.get());
       // 그 사이 시트를 닫았으면 버린다.
       if (mounted.current) onDraft(draft);
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'OCR_DISABLED') setDisabled(true);
-      else if (caught instanceof ApiError) setError(caught.message);
+      else if (caught instanceof ApiError && caught.code === 'OCR_CODE_INVALID') {
+        ocrCode.clear();
+        setAsking('rejected');
+      } else if (caught instanceof ApiError) setError(caught.message);
       else setError(caught instanceof ReceiptError ? IMAGE_MESSAGE : '영수증을 읽지 못했어요.');
     } finally {
       if (mounted.current) setBusy(false);
     }
+  };
+
+  /** 누른 동작 안에서 바로 불러야 브라우저가 카메라를 연다. */
+  const openCamera = (): void => {
+    onStart();
+    input.current?.click();
   };
 
   if (disabled) return null;
@@ -72,8 +87,9 @@ export function ReceiptScan({
         className="flex items-center justify-center gap-2"
         disabled={busy}
         onClick={() => {
-          onStart();
-          input.current?.click();
+          setError(null);
+          if (requiresCode && ocrCode.get() === null) setAsking('first');
+          else openCamera();
         }}
       >
         <Camera aria-hidden size={20} />
@@ -84,6 +100,17 @@ export function ReceiptScan({
         촬영해 주세요.
       </p>
       <ErrorText>{error}</ErrorText>
+      {asking && (
+        <OcrCodeSheet
+          rejected={asking === 'rejected'}
+          onClose={() => setAsking(null)}
+          onSubmit={(code) => {
+            if (!ocrCode.save(code)) return;
+            setAsking(null);
+            openCamera();
+          }}
+        />
+      )}
     </div>
   );
 }

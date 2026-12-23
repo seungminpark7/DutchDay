@@ -211,7 +211,7 @@ test('4) 확정 → 부분 송금해도 남은 금액 불변 → 확인·취소'
   await expect(status).toContainText('확인 완료3,000원확인 대기0원남은 금액3,000원');
   await expect(bob).toContainText('남은 금액 3,000원');
 
-  await record.getByRole('button', { name: '확인 취소' }).click();
+  await record.getByRole('button', { name: '기록 취소' }).click();
   await expect(record).toContainText('취소됨');
   await expect(status).toContainText('확인 완료0원확인 대기0원남은 금액6,000원');
 });

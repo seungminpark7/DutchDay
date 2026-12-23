@@ -10,6 +10,7 @@ import {
   parseForeign,
   parseRate,
   quoteLabel,
+  rateHint,
 } from '../../../lib/currency';
 import {
   MEMO_MAX,
@@ -68,6 +69,8 @@ export function ExpenseOptions({
   const enter = (event: KeyboardEvent): void => {
     if (isSubmitEnter(event.nativeEvent)) onEnter();
   };
+
+  const hint = form.currency === '' ? null : rateHint(form.rate, form.currency);
 
   const changeCurrency = (value: string): void => {
     const currency = isFxCurrency(value) ? value : '';
@@ -129,6 +132,11 @@ export function ExpenseOptions({
             }}
             onKeyDown={enter}
           />
+          {hint !== null && (
+            <p role="status" className="text-sm font-semibold text-send">
+              {hint}
+            </p>
+          )}
           <AmountInput
             label="실제 카드 청구액 (나중에 적어도 돼요)"
             value={form.billed}
