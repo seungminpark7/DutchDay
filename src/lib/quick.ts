@@ -10,6 +10,8 @@ import { addPeople } from './people';
 import type { AddedPeople } from './people';
 import { buildPublishPlan } from './publish';
 import type { PublishPlan } from './publish';
+import { PLAIN_DEFAULTS } from './room-defaults';
+import type { RoomDefaults } from './room-defaults';
 import { containsAccountNumber, ROUND_LABEL_MAX, textProblem, TITLE_MAX } from './text';
 import { textProblemMessage, NAME_MAX } from './text';
 
@@ -88,7 +90,13 @@ export function emptyForm(): ExpenseForm {
   };
 }
 
-export function createDraft(): QuickDraft {
+/** 빠른 정산의 금액 맞춤은 100원까지다. */
+export const quickDefaults = ({ roundingUnit, mergeTransfers }: RoomDefaults) => ({
+  roundingUnit: roundingUnit === 1000 ? (100 as const) : roundingUnit,
+  mergeTransfers,
+});
+
+export function createDraft(defaults: RoomDefaults = PLAIN_DEFAULTS): QuickDraft {
   return {
     roomId: createToken(),
     inviteKey: createToken(),
@@ -96,8 +104,7 @@ export function createDraft(): QuickDraft {
     title: '',
     members: [{ id: createToken(), name: DEFAULT_MY_NAME }],
     expenses: [],
-    roundingUnit: 1,
-    mergeTransfers: false,
+    ...quickDefaults(defaults),
     form: emptyForm(),
     pending: null,
   };

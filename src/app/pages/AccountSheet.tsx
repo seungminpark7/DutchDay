@@ -2,6 +2,7 @@
  * 로그인(선택), 새 계정, 복구 코드, 동기화, 로그아웃과 계정 삭제.
  * 비밀번호와 복구 코드는 컴포넌트 상태에만 둔다.
  */
+import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -19,11 +20,14 @@ import { syncedLabel } from '../../lib/format';
 import { ConfirmButton, ConfirmPanel } from '../components/Confirm';
 import { CopyButton } from '../components/CopyButton';
 import { PasswordInput } from '../components/PasswordInput';
+import { PeopleSheet } from '../components/PeoplePicker';
 import { Sheet } from '../components/Sheet';
 import { Button, Checkbox, ErrorText, Segmented, TextInput } from '../components/ui';
 import { useTask } from '../hooks';
 import { account } from '../services';
 import { showToast } from '../toasts';
+import { MyAccountsSheet } from './MyAccountsSheet';
+import { RoomDefaultsSheet } from './RoomDefaultsSheet';
 
 const MERGE_LABEL = '이 기기 기록을 계정에 함께 저장';
 
@@ -342,6 +346,33 @@ function PasswordGate({
   );
 }
 
+const SETTINGS = [
+  { id: 'accounts', label: '내 계좌 · 카카오페이' },
+  { id: 'people', label: '자주 쓰는 참여자 · 그룹' },
+  { id: 'defaults', label: '새 방 기본 설정' },
+] as const;
+type Setting = (typeof SETTINGS)[number]['id'];
+
+/** 방에 들어가지 않고 고치는 것들. */
+function MySettings({ onOpen }: { onOpen: (setting: Setting) => void }) {
+  return (
+    <section aria-label="내 설정" className="flex flex-col gap-2 border-b border-line pb-3">
+      <h3 className="font-bold">내 설정</h3>
+      {SETTINGS.map(({ id, label }) => (
+        <Button
+          key={id}
+          aria-haspopup="dialog"
+          className="flex items-center justify-between gap-3 text-left"
+          onClick={() => onOpen(id)}
+        >
+          {label}
+          <ChevronRight aria-hidden size={16} className="shrink-0 text-sub" />
+        </Button>
+      ))}
+    </section>
+  );
+}
+
 function syncLabel({ busy, waiting, syncedAt }: AccountSnapshot): string {
   if (busy) return '동기화 중…';
   if (waiting) return '아직 저장되지 않은 변경이 있어요. 연결되면 다시 저장해요.';
@@ -352,8 +383,10 @@ function SignedIn({
   state,
   onCode,
   onDone,
+  onOpen,
 }: {
   state: AccountSnapshot;
+  onOpen: (setting: Setting) => void;
   onCode: (code: string) => void;
   onDone: () => void;
 }) {
@@ -381,6 +414,7 @@ function SignedIn({
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
+      <MySettings onOpen={onOpen} />
       <p className="text-sm text-sub">
         최근 정산 방(방 이름과 링크), 저장한 계좌, 자주 쓰는 참여자를 이 계정에 암호화해 저장해요.
         다른 기기에서 같은 아이디로 로그인하면 그대로 이어져요.
@@ -519,6 +553,9 @@ export function AccountSheet({
   /** 비밀번호를 잊은 아이디. 코드를 다시 정하면 로그인 폼에 채운다. */
   const [forgotten, setForgotten] = useState('');
   const [recovered, setRecovered] = useState('');
+  /** 계정 시트 위에 연 관리 시트. */
+  const [setting, setSetting] = useState<Setting | null>(null);
+  const closeSetting = (): void => setSetting(null);
 
   const showCode = (value: string): void => {
     setCode(value);
@@ -552,7 +589,9 @@ export function AccountSheet({
         />
       );
     }
-    if (username !== null) return <SignedIn state={state} onCode={showCode} onDone={onClose} />;
+    if (username !== null) {
+      return <SignedIn state={state} onCode={showCode} onDone={onClose} onOpen={setSetting} />;
+    }
     if (view === 'recover') {
       return (
         <RecoverForm
@@ -582,13 +621,18 @@ export function AccountSheet({
   };
 
   return (
-    <Sheet
-      title={username ?? (view === 'recover' ? '비밀번호 다시 정하기' : '로그인')}
-      onClose={close}
-      // 복구 코드를 보관하기 전에는 닫기를 거절한다.
-      animateClose={view !== 'code' || confirmed}
-    >
-      {content()}
-    </Sheet>
+    <>
+      <Sheet
+        title={username ?? (view === 'recover' ? '비밀번호 다시 정하기' : '로그인')}
+        onClose={close}
+        // 복구 코드를 보관하기 전에는 닫기를 거절한다.
+        animateClose={view !== 'code' || confirmed}
+      >
+        {content()}
+      </Sheet>
+      {setting === 'accounts' && <MyAccountsSheet onClose={closeSetting} />}
+      {setting === 'people' && <PeopleSheet current={[]} onClose={closeSetting} />}
+      {setting === 'defaults' && <RoomDefaultsSheet onClose={closeSetting} />}
+    </>
   );
 }

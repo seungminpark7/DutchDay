@@ -12,10 +12,17 @@ import { NameAdder } from './NameAdder';
 import { Sheet } from './Sheet';
 import { Button, Chip, ErrorText, TextInput } from './ui';
 
-/** 접었을 때 보여 주는 이름의 수. */
-const SHORT = 12;
+/** 접었을 때 보여 주는 그룹과 이름의 수. 카드가 길어지지 않게 한다. */
+const SHORT_GROUPS = 4;
+const SHORT_NAMES = 6;
 
-function PeopleSheet({ current, onClose }: { current: readonly string[]; onClose: () => void }) {
+export function PeopleSheet({
+  current,
+  onClose,
+}: {
+  current: readonly string[];
+  onClose: () => void;
+}) {
   const { value, loading, unreadable } = usePresets(people);
   const signedIn = useAccount().username !== null;
   const [name, setName] = useState('');
@@ -214,7 +221,9 @@ export function PeoplePicker({
   const [all, setAll] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const left = value.names.filter((name) => !current.includes(name));
-  const shown = all ? left : left.slice(0, SHORT);
+  const groups = all ? value.groups : value.groups.slice(0, SHORT_GROUPS);
+  const shown = all ? left : left.slice(0, SHORT_NAMES);
+  const more = value.groups.length > SHORT_GROUPS || left.length > SHORT_NAMES;
 
   const pick = (names: readonly string[]): void => {
     const result = onPick(names);
@@ -245,7 +254,7 @@ export function PeoplePicker({
       </div>
       {(value.groups.length > 0 || shown.length > 0) && (
         <div className="flex flex-wrap gap-2">
-          {value.groups.map((group) => (
+          {groups.map((group) => (
             <Button
               key={`group:${group.name}`}
               aria-label={`${group.name} 그룹 ${group.members.length}명 넣기`}
@@ -262,12 +271,12 @@ export function PeoplePicker({
               aria-label={`${name} 넣기`}
               onClick={() => pick([name])}
             >
-              + {name}
+              {name}
             </Button>
           ))}
-          {left.length > shown.length && (
-            <Button variant="plain" onClick={() => setAll(true)}>
-              {left.length - shown.length}명 더 보기
+          {more && (
+            <Button variant="plain" aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? '접기' : '더 보기'}
             </Button>
           )}
         </div>

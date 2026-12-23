@@ -2,10 +2,17 @@ import { create } from 'zustand';
 import { ApiError } from '../../lib/api';
 import { publishRoom } from '../../lib/flows';
 import type { PublishApi } from '../../lib/publish';
-import { createDraft, planPromotion, publishProblem, renewIdentity } from '../../lib/quick';
+import {
+  createDraft,
+  planPromotion,
+  publishProblem,
+  quickDefaults,
+  renewIdentity,
+} from '../../lib/quick';
 import type { QuickDraft, Result } from '../../lib/quick';
 import { loadDraft, saveDraft } from '../../lib/quick-storage';
 import type { RecentRooms } from '../../lib/recent-rooms';
+import { loadRoomDefaults } from '../../lib/room-defaults';
 import type { JsonStorage } from '../../lib/storage';
 
 export interface QuickState {
@@ -16,6 +23,8 @@ export interface QuickState {
   /** 받아들이지 못하면 이유를 돌려준다. */
   attempt(change: (draft: QuickDraft) => Result<QuickDraft>): string | null;
   reset(): void;
+  /** 새 방 기본 설정이 바뀌었다. 아직 아무것도 넣지 않은 초안에만 반영한다. */
+  applyDefaults(): void;
   cancelPublish(): void;
   publish(title: string): Promise<Result<string>>;
 }
@@ -33,6 +42,7 @@ export function createQuickStore(deps: QuickDependencies) {
       set({ draft });
     };
     let inFlight: Promise<Result<string>> | null = null;
+    const fresh = (): QuickDraft => createDraft(loadRoomDefaults(deps.storage));
 
     const run = async (title: string): Promise<Result<string>> => {
       let draft = get().draft;
@@ -53,12 +63,12 @@ export function createQuickStore(deps: QuickDependencies) {
         const message = error instanceof ApiError ? error.message : '저장하지 못했어요.';
         return { ok: false, message };
       }
-      commit(createDraft());
+      commit(fresh());
       return { ok: true, value: plan.roomId };
     };
 
     return {
-      draft: loadDraft(deps.storage) ?? createDraft(),
+      draft: loadDraft(deps.storage) ?? fresh(),
       publishing: false,
       update(change) {
         if (!get().draft.pending) commit(change(get().draft));
@@ -71,7 +81,12 @@ export function createQuickStore(deps: QuickDependencies) {
         return null;
       },
       reset() {
-        if (!get().publishing) commit(createDraft());
+        if (!get().publishing) commit(fresh());
+      },
+      applyDefaults() {
+        const { draft } = get();
+        if (draft.pending || draft.expenses.length > 0 || draft.members.length > 1) return;
+        commit({ ...draft, ...quickDefaults(loadRoomDefaults(deps.storage)) });
       },
       cancelPublish() {
         if (!get().publishing) commit(renewIdentity(get().draft));
