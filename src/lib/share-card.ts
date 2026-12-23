@@ -9,6 +9,8 @@ export interface CardMember {
   readonly shareKrw: number;
   /** 양수면 받을 돈. */
   readonly netKrw: number;
+  /** 확정한 뒤 주고받을 송금이 모두 확인됐다. 순잔액이 0 일 때만 쓴다. */
+  readonly settled?: boolean;
 }
 
 export interface ShareCardData {
@@ -197,9 +199,18 @@ export function layoutShareCard(data: ShareCardData, measure: Measure): CardLayo
   for (const member of data.members) {
     const net =
       member.netKrw === 0
-        ? '정산 없음'
+        ? member.settled
+          ? '송금 완료'
+          : '주고받을 돈 없음'
         : `${member.netKrw > 0 ? '받을 돈' : '보낼 돈'} ${formatWon(Math.abs(member.netKrw))}`;
-    const tone = member.netKrw === 0 ? 'sub' : member.netKrw > 0 ? 'receive' : 'send';
+    const tone =
+      member.netKrw === 0
+        ? member.settled
+          ? 'receive'
+          : 'sub'
+        : member.netKrw > 0
+          ? 'receive'
+          : 'send';
     const share = `분담 ${formatWon(member.shareKrw)}`;
     const room = INNER - measure(net, STRONG) - 12;
     text(fitText(member.name, room, STRONG, measure), PAD, STRONG);

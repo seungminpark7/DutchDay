@@ -1,0 +1,168 @@
+import { Fragment } from 'react';
+import { formatDigits, parseAmount } from '../../lib/amount';
+import { payersTotal, restForLast, shortPayers, withPayers } from '../../lib/payers';
+import type { NamedPayer, PayerFields } from '../../lib/payers';
+import { AmountInput } from './AmountInput';
+import { Button, Chip, Won } from './ui';
+
+/** 결제한 사람 한 명을 고르거나, '나눠 결제'로 여러 명과 각자 낸 금액을 적는다. */
+export function PayerPicker({
+  form,
+  people,
+  payerId,
+  refund = false,
+  blocked = null,
+  onSingle,
+  onChange,
+  onEnter,
+}: {
+  form: PayerFields;
+  people: readonly { readonly id: string; readonly name: string }[];
+  /** 한 명이 낼 때 골라 둔 사람. */
+  payerId: string;
+  refund?: boolean;
+  /** 나눠 결제할 수 없는 이유. 있으면 전환 버튼을 끄고 한 줄로 알린다. */
+  blocked?: string | null;
+  onSingle: (payerId: string) => void;
+  onChange: (patch: Partial<PayerFields>) => void;
+  onEnter: () => void;
+}) {
+  const label = refund ? '환불받은 사람' : '결제한 사람';
+  const payers = blocked === null ? form.payers : null;
+  const total = parseAmount(form.amount) ?? 0;
+  const rest = total - payersTotal(payers ?? []);
+  const last = restForLast(total, payers ?? []);
+
+  const toggle = (): void =>
+    payers === null
+      ? onChange(withPayers(form, [{ id: payerId, amount: '' }]))
+      : onChange({ payers: null, amountFromPayers: false });
+
+  const pick = (id: string): void => {
+    if (payers === null) return onSingle(id);
+    const kept = payers.filter((payer) => payer.id !== id);
+    onChange(
+      withPayers(form, kept.length < payers.length ? kept : [...payers, { id, amount: '' }]),
+    );
+  };
+
+  const write = (id: string, amount: string): void =>
+    onChange(
+      withPayers(
+        form,
+        (payers ?? []).map((payer) => (payer.id === id ? { id, amount } : payer)),
+      ),
+    );
+
+  return (
+    <div role="group" aria-label={label} className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 text-sm font-semibold text-sub">
+          {label}
+          {payers !== null && ` ${payers.length}명 · 함께 낸 사람을 모두 골라 주세요`}
+        </span>
+        <button
+          type="button"
+          aria-pressed={payers !== null}
+          disabled={blocked !== null}
+          className={`min-h-11 shrink-0 rounded-xl border px-3 text-sm font-semibold whitespace-nowrap ${
+            payers === null
+              ? 'border-line bg-card text-accent'
+              : 'border-accent bg-accent text-white'
+          }`}
+          onClick={toggle}
+        >
+          {refund ? '나눠 받기' : '나눠 결제'}
+        </button>
+      </div>
+      {blocked !== null && <p className="text-sm text-sub">{blocked}</p>}
+      <div className="flex flex-wrap gap-2">
+        {people.map(({ id, name }) => (
+          <Chip
+            key={id}
+            selected={payers === null ? id === payerId : payers.some((payer) => payer.id === id)}
+            onClick={() => pick(id)}
+          >
+            {name}
+          </Chip>
+        ))}
+      </div>
+      {payers !== null && payers.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+          {payers.map(({ id, amount }, index) => {
+            const name = people.find((person) => person.id === id)?.name ?? '?';
+            return (
+              <div key={id} className="flex items-start gap-2">
+                <AmountInput
+                  label={`${name}${refund ? ' 환불받은 금액' : ' 결제 금액'}`}
+                  value={amount}
+                  onChange={(value) => write(id, value)}
+                  onEnter={onEnter}
+                />
+                {index > 0 && index === payers.length - 1 && (
+                  // 위의 이름표 높이만큼 내려 입력칸과 줄을 맞춘다.
+                  <Button
+                    className="mt-6 shrink-0 px-3! text-sm whitespace-nowrap"
+                    disabled={last === null || form.amountFromPayers}
+                    onClick={() => last !== null && write(id, formatDigits(String(last)))}
+                  >
+                    나머지 채우기
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+          <p
+            role="status"
+            aria-label="결제 금액 확인"
+            className={`text-sm font-semibold ${rest === 0 ? 'text-sub' : 'text-send'}`}
+          >
+            {total === 0 ? (
+              '총 금액을 비워 두면 적은 금액의 합으로 채워요.'
+            ) : form.amountFromPayers ? (
+              <>
+                합계 <Won amount={total} />을 총 금액에 넣었어요.
+              </>
+            ) : rest === 0 ? (
+              '금액이 딱 맞아요.'
+            ) : (
+              <>
+                {rest > 0 ? '남은 금액' : '초과 금액'} <Won amount={Math.abs(rest)} />
+              </>
+            )}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 여러 명이 낸 지출의 결제자. 두 명까지는 금액도 적고, 더 많으면 목록에서는 '지영 외 2명 나눠 결제'로 줄인다.
+ * all 이면 몇 명이든 모두 적는다.
+ */
+export function PayersLine({
+  payers,
+  refund = false,
+  all = false,
+}: {
+  payers: readonly NamedPayer[];
+  refund?: boolean;
+  all?: boolean;
+}) {
+  const verb = refund ? '환불받음' : '결제';
+  if (!all && payers.length > 2) {
+    return `${shortPayers(payers.map((payer) => payer.name))} 나눠 ${verb}`;
+  }
+  return (
+    <>
+      {payers.map(({ name, amountKrw }, index) => (
+        <Fragment key={index}>
+          {index > 0 && ' · '}
+          {name} <Won amount={amountKrw} />
+        </Fragment>
+      ))}{' '}
+      {verb}
+    </>
+  );
+}

@@ -13,6 +13,7 @@ import {
   remainderOf,
   resumeDraft,
   selectableMembers,
+  splitPayBlocked,
 } from '../expense-form';
 import type { SheetForm } from '../expense-form';
 import { createJsonStorage } from '../storage';
@@ -108,6 +109,82 @@ describe('지출 입력', () => {
     const result = buildExpenseBody(form(patch), active);
     expect(result).toMatchObject({ ok: false });
     if (!result.ok) expect(result.message).toContain(message);
+  });
+
+  describe('나눠 결제', () => {
+    const payers = [
+      { id: b, amount: '7,000' },
+      { id: a, amount: '3,000' },
+    ];
+
+    it('첫 번째 사람을 대표 결제자로 보내고, 환불이면 모두 음수다', () => {
+      expect(buildExpenseBody(form({ payers }), active)).toMatchObject({
+        ok: true,
+        value: {
+          payer_id: b,
+          amount_krw: 10_000,
+          payers: [
+            { member_id: b, amount_krw: 7_000 },
+            { member_id: a, amount_krw: 3_000 },
+          ],
+        },
+      });
+      expect(buildExpenseBody(form({ payers, refund: true }), active)).toMatchObject({
+        value: {
+          amount_krw: -10_000,
+          payers: [
+            { member_id: b, amount_krw: -7_000 },
+            { member_id: a, amount_krw: -3_000 },
+          ],
+        },
+      });
+    });
+
+    it.each([
+      [[{ id: a, amount: '10,000' }], '두 명 이상'],
+      [[payers[0], { id: a, amount: '' }], '사람마다 금액'],
+      [[payers[0], { id: a, amount: '2,000' }], '합이 지출 금액과'],
+      [[payers[0], { id: b, amount: '3,000' }], '다시 골라'],
+      [[payers[0], { id: token('nobody'), amount: '3,000' }], '결제한 사람을 골라'],
+    ])('%j 는 거부한다', (list, message) => {
+      const result = buildExpenseBody(form({ payers: list as typeof payers }), active);
+      expect(result.ok ? '' : result.message).toContain(message);
+    });
+
+    it('회비나 외화를 고르면 적어 둔 값은 두고 한 명이 낸 것으로 보낸다', () => {
+      const pool = form({ payers, fromPool: true });
+      expect(splitPayBlocked(pool)).toContain('회비');
+      expect(splitPayBlocked(form({ currency: 'JPY' }))).toContain('외화');
+      expect(splitPayBlocked(form())).toBeNull();
+      const result = buildExpenseBody(pool, active);
+      expect(result).toMatchObject({ ok: true, value: { payer_id: a, paid_from_pool: true } });
+      expect(result.ok && result.value).not.toHaveProperty('payers');
+    });
+
+    it('저장한 지출을 열면 결제자와 금액이 그대로고, 삭제된 결제자도 고를 수 있다', () => {
+      const saved: RoomExpense = {
+        ...expense,
+        payer_id: a,
+        payers: [
+          { member_id: a, amount_krw: 5_000 },
+          { member_id: c, amount_krw: 4_000 },
+        ],
+        shares: expense.shares.slice(0, 1),
+      };
+      expect(selectableMembers(members, saved).map((item) => item.member_id)).toEqual([a, b, c]);
+      expect(formFromExpense(saved, members).payers).toEqual([
+        { id: a, amount: '5,000' },
+        { id: c, amount: '4,000' },
+      ]);
+    });
+
+    it('작성 중인 결제자도 임시 저장에서 되살린다', () => {
+      const backend = memoryStore();
+      const drafts = createExpenseDrafts(createJsonStorage(backend), token('room'));
+      const filled = form({ payers, amountFromPayers: true });
+      drafts.put('new', newDraft(filled));
+      expect(drafts.get('new')?.form).toMatchObject({ payers, amountFromPayers: true });
+    });
   });
 
   it('지출에 남은 삭제된 멤버는 수정할 때 고를 수 있다', () => {

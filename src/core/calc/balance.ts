@@ -1,4 +1,5 @@
 import { CalcError } from './errors';
+import { resolvePayers } from './payers';
 import { splitExpense } from './split';
 import type { Expense, Member, MemberBalance, Transfer } from './types';
 import { assertAmountKrw, assertMember, compareId, MAX_TOTAL_KRW, requireHost } from './validate';
@@ -57,10 +58,11 @@ export function computeBalances(
     }
   };
 
-  for (const { payerId, amountKrw, split } of expenses) {
+  for (const { payerId, payers, amountKrw, split } of expenses) {
     const shares = splitExpense(amountKrw, split);
+    const paid = resolvePayers(amountKrw, payerId, payers);
     addToTotal(Math.abs(amountKrw));
-    tallyOf(payerId).paid += amountKrw;
+    for (const payer of paid) tallyOf(payer.memberId).paid += payer.amountKrw;
     for (const share of shares) tallyOf(share.memberId).share += share.amountKrw;
   }
 

@@ -43,6 +43,7 @@ export const MAX_ACTIVE_MEMBERS = 50;
 export const MAX_MEMBER_ROWS = 100;
 export const MAX_EXPENSES = 500;
 export const MAX_TRANSFERS = 1000;
+/** 분담 행과 복수 결제자 행을 더한 상한. */
 export const MAX_SHARE_ROWS = 5000;
 /** migrations 의 amount_krw CHECK 와 같다. 환불은 절댓값으로 본다. */
 export const MAX_AMOUNT_KRW = 1_000_000_000_000;
@@ -57,7 +58,7 @@ export const MAX_DEFAULT_WEIGHT = 100;
  * 받아 주는 가장 낮은 클라이언트 버전(X-Client-Version). 헤더가 없으면 Phase 1 화면으로 보고 426 이다.
  * 옛 화면이 잘못 해석하거나 보낼 수 없는 변경을 할 때만 올린다. src/lib/api.ts 의 CLIENT_VERSION 이하여야 한다.
  */
-export const MIN_CLIENT_VERSION = 5;
+export const MIN_CLIENT_VERSION = 6;
 
 /** docs/RULES.md 의 문서 버전. 스냅샷에 함께 저장한다. */
-export const RULES_VERSION = 'RULES-1.1.0';
+export const RULES_VERSION = 'RULES-1.2.0';

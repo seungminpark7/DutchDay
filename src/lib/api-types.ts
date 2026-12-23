@@ -46,7 +46,13 @@ export interface FxBody {
 
 export interface CreateExpenseBody {
   expense_id: string;
+  /** payers 가 있으면 그 첫 번째 사람(대표 결제자)이다. */
   payer_id: string;
+  /**
+   * 여러 명이 나눠 냈을 때 사람별 금액. 2명 이상이고 합계가 amount_krw 와 같다. 빼거나 null 이면 payer_id 가
+   * 전액을 냈다. fx, paid_from_pool 과 함께 쓸 수 없다.
+   */
+  payers?: MemberAmount[] | null;
   /** 음수는 환불. */
   amount_krw: number;
   split: SplitBody;
@@ -59,7 +65,7 @@ export interface CreateExpenseBody {
   memo?: string | null;
 }
 
-/** 지출 수정. amount_krw, split, fx 는 한 묶음으로 보낸다. null 은 지운다는 뜻이다. */
+/** 지출 수정. amount_krw, split, fx, payers 는 한 묶음으로 보낸다. null 은 지운다는 뜻이다. */
 export type PatchExpenseBody = Omit<CreateExpenseBody, 'expense_id'>;
 
 export interface PatchRoomBody {
@@ -130,6 +136,8 @@ export interface RoomMember {
 export interface RoomExpense {
   expense_id: string;
   payer_id: string;
+  /** 여러 명이 나눠 낸 지출에만 있다. 첫 번째가 payer_id 다. */
+  payers?: MemberAmount[];
   amount_krw: number;
   split_type: 'equal' | 'exact' | 'weight';
   paid_from_pool: boolean;

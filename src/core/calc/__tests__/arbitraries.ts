@@ -80,6 +80,7 @@ export function refundOf(expense: Expense): Expense {
   const { split } = expense;
   return {
     ...expense,
+    ...(expense.payers && { payers: negate(expense.payers) }),
     amountKrw: -expense.amountKrw,
     split:
       split.method === 'exact'
@@ -88,16 +89,47 @@ export function refundOf(expense: Expense): Expense {
   };
 }
 
+/** 한 명이 전액, 또는 여러 명이 1원 이상씩 나눠 낸다. */
+function payersOf(
+  ids: readonly string[],
+  amount: number,
+): fc.Arbitrary<Pick<Expense, 'payerId' | 'payers'>> {
+  const single = fc.constantFrom(...ids).map((payerId) => ({ payerId }));
+  const most = Math.min(ids.length, amount);
+  if (most < 2) return single;
+  const several = fc.shuffledSubarray([...ids], { minLength: 2, maxLength: most }).chain((chosen) =>
+    fc
+      .uniqueArray(fc.integer({ min: 1, max: amount - 1 }), {
+        minLength: chosen.length - 1,
+        maxLength: chosen.length - 1,
+      })
+      .map((cuts) => {
+        const points = [0, ...cuts.sort((a, b) => a - b), amount];
+        return {
+          payerId: chosen[0] as string,
+          payers: chosen.map((memberId, index) => ({
+            memberId,
+            amountKrw: (points[index + 1] as number) - (points[index] as number),
+          })),
+        };
+      }),
+  );
+  return fc.oneof(single, several);
+}
+
 function expenseOf(ids: readonly string[]): fc.Arbitrary<Expense> {
   return amountKrw.chain((amount) =>
     fc
       .record({
-        payerId: fc.constantFrom(...ids),
+        payer: payersOf(ids, amount),
         amountKrw: fc.constant(amount),
         split: splitOf(ids, amount),
         refund: fc.constantFrom(false, false, false, true),
       })
-      .map(({ refund, ...expense }) => (refund ? refundOf(expense) : expense)),
+      .map(({ refund, payer, ...rest }) => {
+        const expense: Expense = { ...payer, ...rest };
+        return refund ? refundOf(expense) : expense;
+      }),
   );
 }
 

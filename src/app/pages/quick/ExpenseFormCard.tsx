@@ -4,12 +4,14 @@ import { parseAmount } from '../../../lib/amount';
 import type { ReceiptDraft } from '../../../lib/api-types';
 import { localDate } from '../../../lib/format';
 import { isSubmitEnter } from '../../../lib/ime';
+import { NO_PAYERS } from '../../../lib/payers';
 import { perPersonLabel } from '../../../lib/per-person';
 import { fillQuickFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
 import { emptyForm, exactRemainder, nextRoundLabel, submitExpense } from '../../../lib/quick';
 import type { ExpenseForm } from '../../../lib/quick';
 import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
+import { PayerPicker } from '../../components/PayerPicker';
 import {
   Button,
   Card,
@@ -35,7 +37,7 @@ export function ExpenseFormCard() {
   /** 지출을 넣을 때마다 커진다. 그 전에 시작한 인식 결과가 다음 지출 칸을 채우지 않게 한다. */
   const [entry, setEntry] = useState(0);
   const { form, members } = draft;
-  const payerId = form.payerId || members[0]?.id;
+  const payerId = form.payerId || (members[0]?.id ?? '');
   const participants = members.filter((member) => !form.excludedIds.includes(member.id));
   const remainder = exactRemainder(draft);
   const amount = parseAmount(form.amount) ?? 0;
@@ -69,7 +71,8 @@ export function ExpenseFormCard() {
   /** 읽은 항목만 입력 칸에 덮는다. 저장은 사용자가 확인하고 '지출 추가'를 누를 때 한다. */
   const applyReceipt = (receipt: ReceiptDraft): void => {
     const { patch, warnings } = fillQuickFromReceipt(receipt);
-    change(patch);
+    // 읽은 총액을 결제 금액의 합으로 덮지 않는다.
+    change({ ...patch, ...(patch.amount && { amountFromPayers: false }) });
     setScanned(warnings);
   };
   const submitOnEnter = (event: React.KeyboardEvent): void => {
@@ -122,23 +125,17 @@ export function ExpenseFormCard() {
         large
         label="금액"
         value={form.amount}
-        onChange={(amount) => change({ amount })}
+        onChange={(amount) => change({ amount, amountFromPayers: false })}
         onEnter={submit}
       />
-      <div role="group" aria-label="결제한 사람" className="flex flex-col gap-2">
-        <span className="text-sm font-semibold text-sub">결제한 사람</span>
-        <div className="flex flex-wrap gap-2">
-          {members.map((member) => (
-            <Chip
-              key={member.id}
-              selected={member.id === payerId}
-              onClick={() => change({ payerId: member.id })}
-            >
-              {member.name}
-            </Chip>
-          ))}
-        </div>
-      </div>
+      <PayerPicker
+        form={form}
+        people={members}
+        payerId={payerId}
+        onSingle={(id) => change({ payerId: id, ...NO_PAYERS })}
+        onChange={change}
+        onEnter={submit}
+      />
       <div role="group" aria-label="함께한 사람" className="flex flex-col gap-2">
         <span className="text-sm font-semibold text-sub">
           함께한 사람 {participants.length}명 · 빠진 사람만 눌러 주세요

@@ -1,5 +1,6 @@
 import { deleteExpense, editExpense } from '../../../lib/quick';
 import { ConfirmButton } from '../../components/Confirm';
+import { PayersLine } from '../../components/PayerPicker';
 import { Button, Card, Won } from '../../components/ui';
 import { useQuickStore } from '../../stores/useQuickStore';
 import { showToast } from '../../toasts';
@@ -28,8 +29,17 @@ export function ExpenseListCard() {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-x-2">
                 <span className="min-w-0 flex-1 text-sm text-sub">
-                  {name(expense.payerId)} 결제 · {count}명 ·{' '}
-                  {expense.split.type === 'equal' ? '균등' : '직접 지정'}
+                  {expense.payers ? (
+                    <PayersLine
+                      payers={expense.payers.map((payer) => ({
+                        name: name(payer.memberId),
+                        amountKrw: payer.amountKrw,
+                      }))}
+                    />
+                  ) : (
+                    `${name(expense.payerId)} 결제`
+                  )}{' '}
+                  · {count}명 · {expense.split.type === 'equal' ? '균등' : '직접 지정'}
                 </span>
                 <span className="contents">
                   <Button

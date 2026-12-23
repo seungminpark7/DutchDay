@@ -5,8 +5,10 @@ import type { FetchLike } from '../../lib/api';
 import type { RoomView, TransferSheetView } from '../../lib/api-types';
 import { buildClonePlan } from '../../lib/clone';
 import { buildExpenseBody, emptySheetForm, selectableMembers } from '../../lib/expense-form';
+import type { SheetForm } from '../../lib/expense-form';
 import { publishRoom } from '../../lib/flows';
 import { createToken } from '../../lib/ids';
+import { addMembers, createDraft, emptyForm, planPromotion, submitExpense } from '../../lib/quick';
 import { createRecentRooms } from '../../lib/recent-rooms';
 import { createReissueStore, reissueKeys } from '../../lib/reissue';
 import { createPendingLinks, openRoom } from '../../lib/room-access';
@@ -61,6 +63,12 @@ function device() {
     },
   };
 }
+
+/** 멤버 순서대로 적은 순잔액. */
+const netsOf = ({ members, settlement }: RoomView): (number | undefined)[] =>
+  members.map(
+    ({ member_id }) => settlement.balances.find((row) => row.member_id === member_id)?.net_krw,
+  );
 
 async function open(client: ReturnType<typeof device>, roomId: string) {
   const access = await openRoom(client.deps, roomId);
@@ -327,6 +335,65 @@ describe('지출·송금·복제', () => {
     const empty = buildClonePlan(source, { title: '빈 복제', includeExpenses: false });
     expect(empty.expenses).toEqual([]);
     expect(empty.room.body.members).toHaveLength(3);
+  });
+
+  it('화면에서 만든 나눠 결제가 저장·복제·수정을 거쳐도 그대로다', async () => {
+    const { room, phone, keys, view, host, amy, bob, expenseId } = await setup();
+    const { members } = await view();
+    const send = async (patch: Partial<SheetForm>, version: number) => {
+      const start = { ...emptySheetForm('2026-12-22', host), amount: '9,000', ...patch };
+      const body = buildExpenseBody(start, selectableMembers(members));
+      if (!body.ok) throw new Error(body.message);
+      const ids = { opId: createToken(), version };
+      await phone.api.patchExpense(room.roomId, expenseId, keys, ids, body.value);
+    };
+    const payers = [
+      { id: amy, amount: '6,000' },
+      { id: bob, amount: '3,000' },
+    ];
+    await send({ payers }, 1);
+    const source = await view();
+    expect(source.expenses[0]).toMatchObject({
+      payer_id: amy,
+      payers: [
+        { member_id: amy, amount_krw: 6_000 },
+        { member_id: bob, amount_krw: 3_000 },
+      ],
+    });
+    expect(netsOf(source)).toEqual([-3_000, 3_000, 0]);
+
+    const plan = buildClonePlan(source, { title: '복제', includeExpenses: true });
+    await publishRoom(phone.api, phone.rooms, plan);
+    const copy = await phone.api.getRoom(plan.roomId, { hostKey: plan.hostKey });
+    expect(copy.expenses[0]?.payers?.map((payer) => payer.amount_krw)).toEqual([6_000, 3_000]);
+    expect(netsOf(copy)).toEqual([-3_000, 3_000, 0]);
+
+    await send({}, 2);
+    expect((await view()).expenses[0]).not.toHaveProperty('payers');
+  });
+
+  it('빠른 N빵의 나눠 결제를 공유 방으로 옮겨도 정산이 같다', async () => {
+    const phone = device();
+    const named = addMembers(createDraft(), ['지영', '민수']).draft;
+    const [, jiyoung = '', minsu = ''] = named.members.map((member) => member.id);
+    const payers = [
+      { id: jiyoung, amount: '70,000' },
+      { id: minsu, amount: '50,000' },
+    ];
+    const form = { ...emptyForm(), amount: '120,000', payers };
+    const draft = submitExpense({ ...named, form }, '2026-12-22');
+    if (!draft.ok) throw new Error(draft.message);
+    await publishRoom(phone.api, phone.rooms, planPromotion(draft.value, '송년회'));
+    const { roomId, hostKey } = draft.value;
+    const room = await phone.api.getRoom(roomId, { hostKey });
+    expect(room.expenses[0]).toMatchObject({
+      payer_id: jiyoung,
+      payers: [
+        { member_id: jiyoung, amount_krw: 70_000 },
+        { member_id: minsu, amount_krw: 50_000 },
+      ],
+    });
+    expect(netsOf(room)).toEqual([-40_000, 30_000, 10_000]);
   });
 
   it('방을 지우면 다시 열 수 없다', async () => {

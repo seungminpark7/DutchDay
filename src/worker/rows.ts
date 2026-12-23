@@ -81,6 +81,13 @@ export interface ShareRow {
   deducted_amount: number;
 }
 
+/** 여러 명이 낸 지출에만 있다. */
+export interface PayerRow {
+  expense_id: string;
+  member_id: string;
+  amount_krw: number;
+}
+
 export type TransferStatus = 'pending' | 'confirmed' | 'cancelled';
 
 export interface TransferRow {

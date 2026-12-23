@@ -94,7 +94,7 @@ describe('빠른 N빵 화면', () => {
     expect(box('친구 1 새 이름')).toBeTruthy();
     fireEvent.change(box('친구 1 새 이름'), { target: { value: '  ' } });
     fireEvent.keyDown(box('친구 1 새 이름'), { key: 'Enter' });
-    expect(alert()).toBe('내용을 입력해 주세요.');
+    expect(alert()).toBe('이름을 입력해 주세요.');
     fireEvent.keyDown(box('친구 1 새 이름'), { key: 'Escape' });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('button', { name: '친구 1 빼기' })).toBeTruthy();

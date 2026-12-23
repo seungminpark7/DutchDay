@@ -153,10 +153,20 @@ describe('지출 묶음', () => {
       ],
       amy,
     );
-    expect(items.map(({ shareKrw, paid }) => [shareKrw, paid])).toEqual([
-      [null, true],
-      [10, false],
+    expect(items.map(({ shareKrw, paidKrw }) => [shareKrw, paidKrw])).toEqual([
+      [null, expense({}).amount_krw],
+      [10, null],
     ]);
+    // 나눠 낸 지출은 대표 결제자가 아니어도 각자 낸 금액으로 담는다.
+    const split = expense({
+      amount_krw: 100,
+      payers: [
+        { member_id: host, amount_krw: 70 },
+        { member_id: amy, amount_krw: 30 },
+      ],
+    });
+    expect(breakdownOf([split], amy)[0]?.paidKrw).toBe(30);
+    expect(breakdownOf([split], host)[0]?.paidKrw).toBe(70);
   });
 
   it('송금 현황 합계', () => {

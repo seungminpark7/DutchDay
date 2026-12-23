@@ -1,4 +1,12 @@
-import type { ExpenseRow, MemberRow, RoomRow, ShareRow, SnapshotRow, TransferRow } from './rows';
+import type {
+  ExpenseRow,
+  MemberRow,
+  PayerRow,
+  RoomRow,
+  ShareRow,
+  SnapshotRow,
+  TransferRow,
+} from './rows';
 
 /** 한 시점의 방 전체. */
 export interface RoomState {
@@ -6,6 +14,8 @@ export interface RoomState {
   readonly members: readonly MemberRow[];
   readonly expenses: readonly ExpenseRow[];
   readonly shares: readonly ShareRow[];
+  /** 여러 명이 낸 지출의 사람별 금액. 한 명이 낸 지출은 행이 없다. */
+  readonly payers: readonly PayerRow[];
   readonly transfers: readonly TransferRow[];
   /** 잠긴 방의 유효 스냅샷. */
   readonly snapshot: SnapshotRow | null;
@@ -13,7 +23,7 @@ export interface RoomState {
 
 /** batch 는 하나의 트랜잭션이므로 여러 테이블을 같은 시점으로 읽는다. 방이 없으면 null. */
 export async function loadState(db: D1Database, roomId: string): Promise<RoomState | null> {
-  const [room, members, expenses, shares, transfers, snapshot] = await db.batch<unknown>([
+  const [room, members, expenses, shares, payers, transfers, snapshot] = await db.batch<unknown>([
     db.prepare('SELECT * FROM rooms WHERE room_id = ?').bind(roomId),
     db
       .prepare(
@@ -40,6 +50,12 @@ export async function loadState(db: D1Database, roomId: string): Promise<RoomSta
       .bind(roomId),
     db
       .prepare(
+        `SELECT expense_id, member_id, amount_krw
+         FROM expense_payers WHERE room_id = ? ORDER BY expense_id, member_id`,
+      )
+      .bind(roomId),
+    db
+      .prepare(
         `SELECT transfer_id, from_member_id, to_member_id, amount_krw, transfer_type, status,
                 snapshot_id, version, created_at, updated_at
          FROM transfers WHERE room_id = ? ORDER BY created_at, transfer_id`,
@@ -62,6 +78,7 @@ export async function loadState(db: D1Database, roomId: string): Promise<RoomSta
     members: members?.results as MemberRow[],
     expenses: expenses?.results as ExpenseRow[],
     shares: shares?.results as ShareRow[],
+    payers: payers?.results as PayerRow[],
     transfers: transfers?.results as TransferRow[],
     snapshot: (snapshot?.results[0] as SnapshotRow | undefined) ?? null,
   };

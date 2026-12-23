@@ -2,7 +2,7 @@
 
 2026-12-23 기준 상태:
 
-- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0006_ocr_calls.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. OCR 시크릿 두 개를 등록하기 전에는 영수증 인식이 꺼져 있다(§5).
+- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0007_expense_payers.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. OCR 시크릿 두 개를 등록하기 전에는 영수증 인식이 꺼져 있다(§5).
 - **Production**: D1을 만들지 않았고 배포도 하지 않았다. `database_id`는 형식만 맞는 플레이스홀더다.
 
 | 환경 | Worker | D1 | database_id | Cron |
@@ -60,11 +60,12 @@ npx wrangler deploy --env preview
 - `/`와 `/sw.js`의 응답에 `Content-Security-Policy`, `X-Frame-Options: DENY`가 있고 화면이 정상으로 뜸(`public/_headers`)
 - 새 계정 → 다른 세션에서 로그인 → 방 목록·계좌·참여자 조회 → 복구 코드로 비밀번호 재설정 → 옛 세션 401 → 계정 삭제. 로그인 요청의 CPU 시간이 10ms 안인지 Dashboard에서 본다(§3.1)
 - Dashboard에서 Preview Worker에 Cron이 없음
+- 나눠 결제한 지출을 추가 → 방 조회의 `payers`와 전체 잔액 확인 → 한 명 결제로 고치면 `payers`가 사라짐
 - 휴대폰 브라우저: 메인 화면 맨 아래 '홈 화면에 앱처럼 추가하기'가 보이고, 추가한 앱으로 열면 사라짐. 강제 다크모드에서 로고 글자가 읽힘
 
-### 3.1 마이그레이션 0003~0005와 로그인
+### 3.1 마이그레이션 0003~0007과 로그인
 
-- 0003은 컬럼만 더한다. 기존 방은 승인 꺼짐, 기존 지출은 `approved`다. 0004는 새 테이블만 만든다. 0005는 `users`에 복구 코드 컬럼, `expenses`에 `author_key_hash`를 더하고 `user_people`을 만든다. 셋 다 옛 Worker와 함께 있어도 문제가 없다.
+- 0003은 컬럼만 더한다. 기존 방은 승인 꺼짐, 기존 지출은 `approved`다. 0004는 새 테이블만 만든다. 0005는 `users`에 복구 코드 컬럼, `expenses`에 `author_key_hash`를 더하고 `user_people`을 만든다. 0006(`ocr_calls`)과 0007(`expense_payers`)은 새 테이블만 만든다. 모두 옛 Worker와 함께 있어도 문제가 없다. 0007 뒤에 Worker를 0006 이전으로 되돌리면 나눠 결제한 지출이 대표 결제자가 전액 낸 것으로 계산되므로 되돌리지 않는다.
 - 확인: `npx wrangler d1 migrations list DB --env preview --remote`에 남은 것이 없어야 한다.
 - 로그인에는 시크릿이나 `wrangler.toml` 설정이 필요 없다. 비밀번호 해싱은 `src/worker/vault.ts`의 `PASSWORD_ITERATIONS`(15,000회)이며 무료 플랜의 CPU 10ms에 여유를 둔 값이다. 계정마다 횟수를 저장하므로 25,000회로 만든 기존 계정은 그대로 로그인된다.
 - CPU 실측(2026-12-23). PBKDF2 한 번: 개발 컨테이너의 Node에서 15,000회 2.6ms, 25,000회 4.1ms, 600,000회 93ms. Preview Worker 전체 요청(25,000회일 때, 시간별 361건): P50 2.2~4.9ms, P90 3.9~9.0ms, P99 7.8~11.7ms. 로그인이 섞인 시간의 P99가 10ms를 넘어 15,000회로 낮췄다. 배포 뒤 Dashboard의 CPU Time에서 다시 확인한다.
@@ -84,8 +85,8 @@ npx wrangler deploy --env production
 ```
 
 - 순서는 항상 마이그레이션 → Worker다.
-- 새 DB에는 0001부터 0005까지 한 번에 적용된다. 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
-- `MIN_CLIENT_VERSION`을 올린 Worker를 배포하면 옛 화면은 426을 받고 스스로 새로고침한다. 지금 값은 5다(승인 방의 수정 권한과 `is_mine`).
+- 새 DB에는 0001부터 0007까지 한 번에 적용된다. 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
+- `MIN_CLIENT_VERSION`을 올린 Worker를 배포하면 옛 화면은 426을 받고 스스로 새로고침한다. 지금 값은 6이다(복수 결제자).
 - `--env` 없이 배포하지 않는다. 최상위 설정은 로컬 전용이다.
 - 보안 헤더는 `public/_headers`가 `dist/`로 복사돼 붙는다. 외부 주소의 스크립트·글꼴·이미지를 쓰게 되면 CSP도 함께 고친다.
 - 정적 자산 폴더는 빌드 결과인 `dist/`다. Phase 0-A 시험 페이지(`public/spike.html`)는 저장소에만 두고 빌드에서 뺀다. 실기기 시험은 `Deploy Spike (manual)` 워크플로로 한다.
@@ -133,8 +134,8 @@ npx wrangler secret put OCR_ACCESS_CODE --env production
 
 ```
 BASE=https://dutchday-preview.aroli77.workers.dev/api/rooms/<방 ID>
-curl -s "$BASE" -H 'X-Client-Version: 5' -H 'X-Invite-Key: <초대키>' | grep -o '"ocr_[a-z_]*":[a-z]*'
-curl -s -X POST "$BASE/receipt-ocr" -H 'X-Client-Version: 5' -H 'X-Invite-Key: <초대키>' \
+curl -s "$BASE" -H 'X-Client-Version: 6' -H 'X-Invite-Key: <초대키>' | grep -o '"ocr_[a-z_]*":[a-z]*'
+curl -s -X POST "$BASE/receipt-ocr" -H 'X-Client-Version: 6' -H 'X-Invite-Key: <초대키>' \
   -H 'X-OCR-Passcode: wrong' -H 'Content-Type: image/jpeg' --data-binary @receipt.jpg
 ```
 

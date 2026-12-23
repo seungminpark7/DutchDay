@@ -8,6 +8,7 @@ import { neutralizeFormula } from './import-rows';
 import { isKakaoPayLink } from './kakaopay';
 import { formatWon, localDate } from './format';
 import type { PayInfo } from './messages';
+import { fullPayers, namedPayers } from './payers';
 import { approvedOf, expenseLabel, isPending, memberName, totalOf } from './room-view';
 
 /** write-excel-file 의 셀 서식 중 쓰는 것. */
@@ -293,9 +294,11 @@ function expenseSheet({ room, members, expenses }: RoomView): Sheet {
     '구분',
     '메모',
   ];
+  // 나눠 낸 지출은 모두의 금액이 한 칸에 보이게 넓힌다.
+  const several = expenses.some((expense) => expense.payers);
   return {
     sheet: '지출 상세',
-    columns: widths(14, 12, 32, 16, 10, 18, 20, 18, 14, 40),
+    columns: widths(14, 12, 32, several ? 44 : 16, 10, 18, 20, 18, 14, 40),
     stickyRowsCount: 2,
     showGridLines: false,
     data: [
@@ -305,11 +308,12 @@ function expenseSheet({ room, members, expenses }: RoomView): Sheet {
         approvedOf(expenses).map((expense): Cell[] => {
           const { currency, original_amount, original_minor_digits, fx_rate_snapshot } = expense;
           const digits = original_minor_digits ?? 0;
+          const payers = namedPayers(expense, members);
           return [
             text(expense.expense_date),
             text(expense.round_label ?? ''),
             text(expense.title ?? ''),
-            text(memberName(members, expense.payer_id)),
+            text(payers ? fullPayers(payers) : memberName(members, expense.payer_id)),
             text(currency ?? 'KRW'),
             original_amount === null
               ? num(expense.amount_krw)

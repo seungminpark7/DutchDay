@@ -45,6 +45,7 @@ export async function purgeExpired(db: D1Database, now: number): Promise<PurgeRe
          + (SELECT COUNT(*) FROM members t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM expenses t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM expense_shares t WHERE t.room_id = r.room_id)
+         + (SELECT COUNT(*) FROM expense_payers t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM transfers t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM settlement_snapshots t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM audit_logs t WHERE t.room_id = r.room_id)
@@ -135,6 +136,7 @@ async function trimRoom(
 ): Promise<{ rows: number; written: number }> {
   const targets = [
     ['expense_shares', '(expense_id, member_id)', 'expense_id, member_id', ''],
+    ['expense_payers', '(expense_id, member_id)', 'expense_id, member_id', ''],
     ['expenses', 'expense_id', 'expense_id', ''],
     ['transfers', 'transfer_id', 'transfer_id', ''],
     ['audit_logs', 'revision', 'revision', ''],

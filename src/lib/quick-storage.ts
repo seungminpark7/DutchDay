@@ -1,5 +1,6 @@
 /** 빠른 N빵 임시 저장. 저장할 필드를 하나씩 옮기고 글자 값은 계좌번호 꼴을 가린다. */
 import { isToken } from './ids';
+import { cleanPayers } from './payers';
 import type { PublishPlan } from './publish';
 import { emptyForm, settleDraft } from './quick';
 import type { ExpenseForm, QuickDraft, QuickExpense, QuickSplit } from './quick';
@@ -16,13 +17,16 @@ function cleanSplit(split: QuickSplit): QuickSplit {
 }
 
 function cleanExpense(expense: QuickExpense): QuickExpense {
-  const { id, amountKrw, title, roundLabel, payerId, date, split } = expense;
+  const { id, amountKrw, title, roundLabel, payerId, payers, date, split } = expense;
   return {
     id,
     amountKrw,
     title: safeText(title),
     roundLabel: safeText(roundLabel),
     payerId,
+    ...(payers && {
+      payers: payers.map(({ memberId, amountKrw }) => ({ memberId, amountKrw })),
+    }),
     date,
     split: cleanSplit(split),
   };
@@ -36,6 +40,8 @@ function cleanForm(form: ExpenseForm): ExpenseForm {
     title: safeText(title),
     roundLabel: safeText(roundLabel),
     payerId,
+    payers: cleanPayers(form.payers),
+    amountFromPayers: form.amountFromPayers === true,
     excludedIds: [...excludedIds],
     splitType,
     exact: { ...exact },

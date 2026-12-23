@@ -8,6 +8,7 @@ import { ONE_PORTION, portionLabel } from './expense-form';
 import { formatWon, localDate } from './format';
 import { isKakaoPayLink } from './kakaopay';
 import { withHonorific } from './names';
+import { payerNames } from './payers';
 import {
   activeMembers,
   approvedOf,
@@ -122,7 +123,7 @@ export function buildGroupMessage(
             expenseLine({
               label: expenseLabel(expense),
               amountKrw: expense.amount_krw,
-              payerName: name(expense.payer_id),
+              payerName: payerNames(expense, members),
               participantCount: expense.shares.length,
             }),
           ),
@@ -138,7 +139,11 @@ const shortDate = ({ expense_date }: RoomExpense): string => {
 };
 
 /** 한 지출에서 부담액이 나온 근거. */
-function basisLine(view: RoomView, memberId: string, { expense, shareKrw }: BreakdownItem): string {
+function basisLine(
+  view: RoomView,
+  memberId: string,
+  { expense, shareKrw, paidKrw }: BreakdownItem,
+): string {
   const share = expense.shares.find((item) => item.member_id === memberId);
   const details = [
     foreignLabel(expense),
@@ -149,7 +154,11 @@ function basisLine(view: RoomView, memberId: string, { expense, shareKrw }: Brea
     share && share.deducted_amount !== 0
       ? `개인 부담 ${formatWon(Math.abs(share.deducted_amount))} 포함`
       : null,
-    payerLabel(memberName(view.members, expense.payer_id), expense.amount_krw),
+    payerLabel(payerNames(expense, view.members), expense.amount_krw),
+    // 나눠 냈으면 이 사람이 낸 금액도 적어 아래의 '결제한 돈'과 맞춰 볼 수 있게 한다.
+    paidKrw !== null && expense.payers
+      ? `${expense.amount_krw < 0 ? '환불받은 금액' : '결제한 금액'} ${formatWon(Math.abs(paidKrw))}`
+      : null,
   ].filter((detail) => detail !== null);
   const amount = `${expense.amount_krw < 0 ? '환불 ' : ''}${formatWon(Math.abs(expense.amount_krw))}`;
   return [

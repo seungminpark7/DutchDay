@@ -54,7 +54,7 @@ describe('정산 확정 스냅샷', () => {
     const client = await roundedRoom();
     expect((await client.lock()).status).toBe(200);
     const locked = await client.view();
-    expect(locked.settlement).toMatchObject({ basis: 'snapshot', rules_version: 'RULES-1.1.0' });
+    expect(locked.settlement).toMatchObject({ basis: 'snapshot', rules_version: 'RULES-1.2.0' });
     expect(lines(client, locked)).toEqual(PLAN);
 
     for (const member of client.members.slice(2, 5)) {

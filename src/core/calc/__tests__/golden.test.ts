@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyRounding,
   calculateSettlement,
+  computeBalances,
   convertToKrw,
   createTransferPlan,
   formatFxRate,
@@ -11,6 +12,7 @@ import {
   splitExpense,
 } from '../index';
 import type {
+  CalcErrorCode,
   Expense,
   RoundingMode,
   RoundingUnit,
@@ -565,6 +567,100 @@ describe('6. Phase 2: 회비·선차감·인분·환불', () => {
     expectCode(equal(1_000, [of('A', 600), of('B', 401)]), 'SPLIT_DEDUCTION_EXCEEDED');
     const mixed: Split = { method: 'exact', shares: [of('A', -1_500), of('B', 500)] as never };
     expectCode(() => splitExpense(-1_000, mixed), 'SPLIT_SHARE_INVALID');
+  });
+});
+
+describe('복수 결제자 (RULES §2.2)', () => {
+  const ABC = ['A', 'B', 'C'];
+  const of = (memberId: string, amountKrw: number) => ({ memberId, amountKrw });
+  const dinner: Expense = {
+    payerId: 'A',
+    payers: [of('A', 70_000), of('B', 50_000)],
+    amountKrw: 120_000,
+    split: { method: 'equal', memberIds: ABC },
+  };
+  const balances = (...expenses: Expense[]) => computeBalances(membersOf(...ABC), expenses, []);
+  const net = (...expenses: Expense[]) => toRecord(balances(...expenses));
+
+  it('각자 낸 금액만큼 결제액에 더하고 분담은 총액으로 나눈다', () => {
+    expect(net(dinner)).toEqual({ A: 30_000, B: 10_000, C: -40_000 });
+    expect(balances(dinner).map(({ paid, share }) => [paid, share])).toEqual([
+      [70_000, 40_000],
+      [50_000, 40_000],
+      [0, 40_000],
+    ]);
+  });
+
+  it('적은 순서와 대표 결제자는 결과에 영향이 없다', () => {
+    const reversed: Expense = {
+      ...dinner,
+      payerId: 'B',
+      payers: [of('B', 50_000), of('A', 70_000)],
+    };
+    expect(net(reversed)).toEqual(net(dinner));
+  });
+
+  it('결제자가 분담자가 아니어도 되고, 직접 지정·인분·선차감과 함께 쓴다', () => {
+    const paid = { payerId: 'A', payers: [of('A', 6_000), of('B', 4_000)], amountKrw: 10_000 };
+    expect(net({ ...paid, split: { method: 'exact', shares: [of('C', 10_000)] } })).toEqual({
+      A: 6_000,
+      B: 4_000,
+      C: -10_000,
+    });
+    expect(
+      net({
+        ...paid,
+        split: {
+          method: 'weight',
+          weights: [
+            { memberId: 'A', weight: 10 },
+            { memberId: 'C', weight: 20 },
+          ],
+          deductions: [of('C', 1_000)],
+        },
+      }),
+    ).toEqual({ A: 3_000, B: 4_000, C: -7_000 });
+  });
+
+  it('나눠 돌려받은 환불은 같은 조건의 지출을 정확히 상쇄한다', () => {
+    const refund: Expense = {
+      ...dinner,
+      payers: [of('A', -70_000), of('B', -50_000)],
+      amountKrw: -120_000,
+    };
+    expect(net(refund)).toEqual({ A: -30_000, B: -10_000, C: 40_000 });
+    expect(net(dinner, refund)).toEqual({ A: 0, B: 0, C: 0 });
+  });
+
+  it('반올림과 송금 횟수 줄이기는 그대로 총 잔액에 적용한다', () => {
+    const { rounding, plan } = calculateSettlement({
+      members: membersOf(...ABC),
+      expenses: [{ ...dinner, payers: [of('A', 6_000), of('B', 4_000)], amountKrw: 10_000 }],
+      transfers: [],
+      rounding: { unit: 100, mode: 'nearest' },
+      planMode: 'min',
+    });
+    expect(toRecord(rounding.balances)).toEqual({ A: 2_600, B: 700, C: -3_300 });
+    expect(plan.transfers).toEqual([
+      { fromId: 'C', toId: 'A', amountKrw: 2_600 },
+      { fromId: 'C', toId: 'B', amountKrw: 700 },
+    ]);
+  });
+
+  it.each<[string, Partial<Expense>, CalcErrorCode]>([
+    ['0명', { payers: [] }, 'PAYERS_TOO_FEW'],
+    ['1명', { payers: [of('A', 120_000)] }, 'PAYERS_TOO_FEW'],
+    ['중복', { payers: [of('A', 70_000), of('A', 50_000)] }, 'PAYER_DUPLICATED'],
+    ['대표 결제자가 없음', { payerId: 'C' }, 'PAYER_NOT_LISTED'],
+    ['0원', { payers: [of('A', 120_000), of('B', 0)] }, 'PAYER_AMOUNT_INVALID'],
+    ['소수', { payers: [of('A', 119_999.5), of('B', 0.5)] }, 'PAYER_AMOUNT_INVALID'],
+    ['섞인 부호', { payers: [of('A', 130_000), of('B', -10_000)] }, 'PAYER_AMOUNT_INVALID'],
+    ['환불인데 양수', { amountKrw: -120_000 }, 'PAYER_AMOUNT_INVALID'],
+    ['1원 모자람', { payers: [of('A', 70_000), of('B', 49_999)] }, 'PAYERS_SUM_MISMATCH'],
+    ['1원 넘침', { payers: [of('A', 70_000), of('B', 50_001)] }, 'PAYERS_SUM_MISMATCH'],
+    ['방에 없는 사람', { payers: [of('A', 70_000), of('X', 50_000)] }, 'MEMBER_NOT_FOUND'],
+  ])('거부: %s', (_, patch, code) => {
+    expectCode(() => net({ ...dinner, ...patch }), code);
   });
 });
 

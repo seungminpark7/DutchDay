@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 기준 | v1.5 설계서 + Phase 0-C 착수 지시. 둘이 다르면 착수 지시를 따른다(§8) |
-| 구현 | `src/worker/`, `migrations/0001_init.sql`, `migrations/0002_phase2.sql`, `migrations/0003_expense_approval.sql`, `migrations/0004_accounts.sql`, `migrations/0005_recovery_people.sql`, `wrangler.toml` |
+| 구현 | `src/worker/`, `migrations/0001_init.sql`, `migrations/0002_phase2.sql`, `migrations/0003_expense_approval.sql`, `migrations/0004_accounts.sql`, `migrations/0005_recovery_people.sql`, `migrations/0006_ocr_calls.sql`, `migrations/0007_expense_payers.sql`, `wrangler.toml` |
 | 검증 | `src/worker/__tests__/` (메모리 D1 = 실제 workerd SQLite) |
 
 ## 1. 요청 규약
@@ -41,8 +41,8 @@
 | `POST /:roomId/members` | 방장 | `member_id, name` |
 | `PATCH /:roomId/members/:id` | 방장 | `bank: {bank_name, account_no, account_holder}` 또는 `null`, `kakaopay_link` 또는 `null`, `default_weight`(1~100) 중 일부 |
 | `DELETE /:roomId/members/:id` | 방장 | 없음 |
-| `POST /:roomId/expenses` | 초대 | `expense_id, payer_id, amount_krw, split, expense_date`, 선택: `fx, paid_from_pool, title, round_label, memo` |
-| `PATCH /:roomId/expenses/:id` | 초대 | `payer_id`, `expense_date`, `title`, `round_label`, `memo`, `paid_from_pool`, `amount_krw`+`split`+`fx`(한 묶음) 중 일부. `approval_status: 'approved'`만 보내면 승인(방장, §11). 승인 방의 초대키는 자기가 올린 대기 지출만 |
+| `POST /:roomId/expenses` | 초대 | `expense_id, payer_id, amount_krw, split, expense_date`, 선택: `payers[{member_id, amount_krw}]`(§9.8), `fx, paid_from_pool, title, round_label, memo` |
+| `PATCH /:roomId/expenses/:id` | 초대 | `payer_id`, `expense_date`, `title`, `round_label`, `memo`, `paid_from_pool`, `amount_krw`+`split`+`fx`+`payers`(한 묶음) 중 일부. `approval_status: 'approved'`만 보내면 승인(방장, §11). 승인 방의 초대키는 자기가 올린 대기 지출만 |
 | `DELETE /:roomId/expenses/:id` | 초대 | 없음. 승인 방의 초대키는 자기가 올린 대기 지출만 |
 | `POST /:roomId/transfers` | 초대. `confirmed`로 만들면 방장 | `transfer_id, from_member_id, to_member_id, amount_krw, transfer_type, status?`(기본 `pending`) |
 | `PATCH /:roomId/transfers/:id` | 방장. 확인 대기의 취소만 초대 | `status`: `confirmed` 또는 `cancelled` |
@@ -61,7 +61,7 @@
 방 생성·삭제를 뺀 모든 쓰기는 `commitWrite`가 만드는 batch(트랜잭션) 하나로 실행한다.
 
 1. `write_ops` INSERT. `guard`에 "만료 전, 같은 키, 잠금 상태, 버전·revision 일치, 상한 이내"를 한 번에 계산해 넣는다. 1이 아니면 CHECK 위반으로 전부 롤백된다.
-2. `rooms.revision + 1`, 만료 시각 갱신, `share_row_count` 갱신(5,000 초과 시 CHECK 위반).
+2. `rooms.revision + 1`, 만료 시각 갱신, `share_row_count`(분담 행 + 결제자 행) 갱신(5,000 초과 시 CHECK 위반).
 3. `audit_logs`에 변경 이력 한 줄(§9.5).
 4. 실제 변경.
 
@@ -77,6 +77,7 @@
 | `PENDING_EXPENSES_EXIST` | 승인을 기다리는 지출이 있어 확정 불가 |
 | `SHARE_ROW_LIMIT`, `MEMBER_LIMIT`, `EXPENSE_LIMIT`, `TRANSFER_LIMIT` | 상한 5,000행 / 50명 / 500건 / 1,000건 |
 | `POOL_RECEIVER_NOT_HOST`, `POOL_PAYER_NOT_HOST` | 회비를 총무가 아닌 사람에게 맡김 / 회비 지출의 결제자가 총무가 아님 |
+| `PAYERS_WITH_POOL` | 그사이 회비 지출로 바뀐 지출에 복수 결제자를 넣거나 그 반대(본문 안의 충돌은 400) |
 | `MEMBER_NOT_SETTLED`, `HOST_NOT_REMOVABLE` | 순잔액 ≠ 0 / 방장 삭제 |
 
 방 삭제는 op 기록까지 지우므로 `write_ops`를 쓰지 않는다. 재시도의 404는 삭제 완료를 뜻한다. 키 재발급은 응답을 잃을 수 있으므로 클라이언트가 새 키를 먼저 저장하고, 옛 키가 거부되면 새 키로 같은 요청을 재시도한다.
@@ -93,6 +94,7 @@
 
 - `confirmed` 이체만 `active`로 넘긴다(RULES.md DD-3). `approval_status`가 `pending`인 지출은 넘기지 않는다.
 - 방장 본인 회비(from = to)는 스키마가 허용하지만 엔진은 `TRANSFER_SELF`로 거부한다. 순잔액에 영향이 없으므로 호출 전에 뺀다.
+- `expense_payers`에 행이 있는 지출은 그 행을 `payers`로 넘긴다. 없으면 `payer_id`가 전액을 낸 것이다.
 - 분담액은 저장된 값을 `exact`로 넘긴다. 나중에 분할 규칙이 바뀌어도 이미 기록한 지출은 바뀌지 않는다.
 - 건당 1조 원, 지출 500건, 이체 1,000건 상한 때문에 엔진의 총액 상한(`TOTAL_OVERFLOW`)에는 닿지 않는다.
 
@@ -110,7 +112,7 @@
 - `purgeExpired()`: 하루 한 번(04:10 KST). `system_meta` 60초 임대 잠금을 얻은 실행만 진행하며, 끝나도 풀지 않는다.
 - 만료 후 5분이 지난 방을 오래된 순서로, 하위 행까지 합쳐 회당 5,000행 이내로 지운다. 예산보다 큰 방은 하위 행부터 나눠 지운다.
 - 로컬 D1 실측: 분담 행 위주 4,912행 삭제 → `rows_written` 4,912, op 기록 위주 4,921행 삭제 → 4,921. 로컬 값은 인덱스 쓰기를 세지 않는다.
-- 인덱스를 모두 세도 행당 쓰기는 `write_ops`·스냅샷 3, 분담·이체 2, `audit_logs` 1, 지출·방 3, 멤버(방당 100행 이하) 최대 5다. 5,000행이면 약 15,000으로 하루 예산 30,000의 절반이다. 실제 값은 Preview 배포 뒤 `system_meta.last_rows_written`으로 확인한다.
+- 인덱스를 모두 세도 행당 쓰기는 `write_ops`·스냅샷 3, 분담·결제자·이체 2, `audit_logs` 1, 지출·방 3, 멤버(방당 100행 이하) 최대 5다. 5,000행이면 약 15,000으로 하루 예산 30,000의 절반이다. 실제 값은 Preview 배포 뒤 `system_meta.last_rows_written`으로 확인한다.
 
 ## 8. v1.5 설계서와 다른 점
 
@@ -119,7 +121,7 @@
 | 이체 상태 | `sent`/`received`, 둘 다 계산에 반영 | `pending`/`confirmed`, `confirmed`만 반영 |
 | 이체 종류 이름 | `prepayment` | `advance`(엔진과 같음) |
 | 추천안 저장 | 저장하지 않음 | 확정한 방만 스냅샷 저장 |
-| 결제자 | `expense_payers`(여러 명) | 지출당 1명(RULES.md DD-4) |
+| 결제자 | `expense_payers`(여러 명) | 같음. 한 명이 낸 지출은 행 없이 `payer_id`만 쓴다(§9.8) |
 | 지출 삭제 | 삭제 표시 | 행 삭제. 멤버는 v1.5대로 삭제 표시 |
 
 ## 9. Phase 2 확장
@@ -168,6 +170,25 @@
 
 - `amount_krw > 0` CHECK를 바꿀 수 없어 `expenses`와 `expense_shares`를 새로 만들어 옮긴다. 부모를 먼저 지우면 CASCADE로 분담 행이 사라지므로 파일의 순서를 지킨다. 빈 DB와 0001 데이터가 있는 DB를 `migration.test.ts`가 확인한다.
 - 배포는 마이그레이션 → Worker 순서다. 그 사이 옛 Worker가 새 스키마에서 하는 쓰기는 그대로 동작한다.
+
+### 9.8 복수 결제자 (마이그레이션 0007)
+
+- `expense_payers(room_id, expense_id, member_id, amount_krw)`는 여러 명이 나눠 낸 지출에만 행이 있다. 한 명이 낸 지출은 `expenses.payer_id`만 쓰므로 기존 데이터는 옮기지 않는다. 지출을 지우면 CASCADE로 함께 지워진다.
+- 요청의 `payers`는 선택이다(없거나 `null`이면 `payer_id`가 전액). 보낼 때의 규칙은 아래와 같고, 화면과 서버가 같은 엔진 함수 `resolvePayers`로 확인한다. 어긋나면 고쳐 쓰지 않고 400으로 거부한다.
+
+| 코드 (400) | 규칙 |
+| --- | --- |
+| `PAYERS_TOO_FEW` | 2명 이상 |
+| `PAYER_DUPLICATED` | 같은 `member_id`를 두 번 쓰지 않음 |
+| `PAYER_AMOUNT_INVALID` | 0이 아니고 `amount_krw`와 부호가 같음(환불이면 모두 음수) |
+| `PAYERS_SUM_MISMATCH` | 합계 = `amount_krw` |
+| `PAYER_NOT_FIRST` | `payer_id`는 대표 결제자, 곧 `payers`의 첫 번째 사람 |
+| `PAYERS_WITH_FX`, `PAYERS_WITH_POOL` | 외화 지출, 회비에서 낸 지출과 함께 쓰지 않음 |
+
+- 수정할 때 `payers`는 `amount_krw`·`split`과 한 묶음이다. `amount_krw`나 `payer_id`를 보내면서 `payers`를 빼면 한 명이 낸 지출이 되고 결제자 행을 지운다. 내용·날짜·메모만 고치면 그대로 남는다.
+- 방 조회의 `expenses[].payers`는 여러 명이 냈을 때만 있다. 대표 결제자가 먼저고 나머지는 멤버 순서다.
+- 멤버 삭제는 `payer_id`와 같은 규칙이다. 순잔액이 0이 아니거나 기다리는 지출의 결제자면 거부하고, 삭제한 뒤에도 기록과 이름은 남는다.
+- 옛 화면은 대표 결제자가 전액을 냈다고 보여 주고 고치면 내역을 잃으므로 `CLIENT_VERSION`을 6으로 올렸다.
 
 ## 10. Phase 3
 

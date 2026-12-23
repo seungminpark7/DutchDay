@@ -1,9 +1,10 @@
+import type { MemberAmount } from '../../lib/api-types';
 import { HOST_KEY_HEADER, INVITE_KEY_HEADER } from '../auth';
 import { constantTimeEqual, sha256Hex } from '../crypto';
 import type { Env } from '../env';
 import { badRequest, HttpError, json, parseJson, readBody } from '../http';
 import { ACTIVE_TTL_MS, DEFAULT_WEIGHT, MAX_ACTIVE_MEMBERS } from '../limits';
-import type { MemberRow, RoomRow, WriteOpRow } from '../rows';
+import type { ExpenseRow, MemberRow, RoomRow, WriteOpRow } from '../rows';
 import { buildSettlement } from '../settlement';
 import type { RoomState } from '../state';
 import {
@@ -188,8 +189,21 @@ function toMemberView(member: MemberRow): Record<string, unknown> {
 /** 방 전체 조회. 계좌는 끝 4자리만, 키 해시는 아예 내보내지 않는다. */
 /** author 는 요청한 기기의 지출 확인용 키 해시다. */
 export function getRoom(state: RoomState, env: Env, author: string | null): Response {
-  const { room, members, expenses, shares, transfers } = state;
+  const { room, members, expenses, shares, payers, transfers } = state;
   const sharesByExpense = Map.groupBy(shares, (share) => share.expense_id);
+  const payersByExpense = Map.groupBy(payers, (payer) => payer.expense_id);
+  const order = new Map(members.map((member, index) => [member.member_id, index]));
+  /** 대표 결제자가 맨 앞이고 나머지는 방에 넣은 순서다. */
+  const payersOf = ({
+    expense_id,
+    payer_id,
+  }: Pick<ExpenseRow, 'expense_id' | 'payer_id'>): MemberAmount[] | undefined => {
+    const place = (id: string): number => (id === payer_id ? -1 : (order.get(id) ?? 0));
+    return payersByExpense
+      .get(expense_id)
+      ?.map(({ member_id, amount_krw }) => ({ member_id, amount_krw }))
+      .sort((a, b) => place(a.member_id) - place(b.member_id));
+  };
   return json({
     room: {
       room_id: room.room_id,
@@ -213,6 +227,8 @@ export function getRoom(state: RoomState, env: Env, author: string | null): Resp
       ...expense,
       is_mine: owner !== null && owner === author,
       paid_from_pool: expense.paid_from_pool === 1,
+      // 한 명이 낸 지출에는 이 필드가 없다(JSON 은 undefined 를 뺀다).
+      payers: payersOf(expense),
       shares: (sharesByExpense.get(expense.expense_id) ?? []).map(
         ({ member_id, amount_krw, weight, deducted_amount }) => ({
           member_id,

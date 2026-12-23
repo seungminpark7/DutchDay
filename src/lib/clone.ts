@@ -40,7 +40,10 @@ export function buildClonePlan(
   const { room, members, expenses } = view;
   const copied = includeExpenses ? approvedOf(expenses) : [];
   const referenced = new Set(
-    copied.flatMap((expense) => [expense.payer_id, ...expense.shares.map((s) => s.member_id)]),
+    copied.flatMap((expense) => [
+      expense.payer_id,
+      ...[...(expense.payers ?? []), ...expense.shares].map((item) => item.member_id),
+    ]),
   );
   // 첫 번째가 방장이 된다. 지출을 옮길 때는 그 지출에 남은 삭제된 멤버도 필요하다.
   const source = [
@@ -71,6 +74,9 @@ export function buildClonePlan(
   const bodies = copied.map((expense): CreateExpenseBody => ({
     expense_id: createToken(),
     payer_id: rename(expense.payer_id),
+    ...(expense.payers && {
+      payers: expense.payers.map((payer) => ({ ...payer, member_id: rename(payer.member_id) })),
+    }),
     amount_krw: expense.amount_krw,
     expense_date: expense.expense_date,
     split: splitBody(expense, rename),

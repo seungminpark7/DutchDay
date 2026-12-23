@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react';
-import type { RoomExpense } from '../../../lib/api-types';
+import type { RoomExpense, RoomMember } from '../../../lib/api-types';
 import { createToken } from '../../../lib/ids';
+import { namedPayers } from '../../../lib/payers';
 import {
   activeMembers,
   canEditExpense,
@@ -12,11 +13,20 @@ import {
   totalOf,
 } from '../../../lib/room-view';
 import { ConfirmButton } from '../../components/Confirm';
+import { PayersLine } from '../../components/PayerPicker';
 import { Button, Card, ErrorText, Won } from '../../components/ui';
 import { api } from '../../services';
 import { showToast } from '../../toasts';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
+
+/** 누가 냈는지. 나눠 낸 지출은 두 명까지 금액도 보인다. */
+function PaidBy({ expense, members }: { expense: RoomExpense; members: readonly RoomMember[] }) {
+  const refund = expense.amount_krw < 0;
+  const payers = namedPayers(expense, members);
+  if (payers) return <PayersLine payers={payers} refund={refund} />;
+  return `${memberName(members, expense.payer_id)} ${refund ? '환불받음' : '결제'}`;
+}
 
 /** 승인 대기 지출 아래의 총무 전용 버튼. 반려하면 지출을 지운다. */
 function ApprovalButtons({ session, expense }: { session: RoomSession; expense: RoomExpense }) {
@@ -136,8 +146,7 @@ export function ExpensesTab({
                           </span>
                         )}
                         <span className="block text-sm text-sub">
-                          {memberName(members, expense.payer_id)}{' '}
-                          {expense.amount_krw < 0 ? '환불받음' : '결제'} · {expense.shares.length}명
+                          <PaidBy expense={expense} members={members} /> · {expense.shares.length}명
                           {expenseTags(expense).map((tag) => ` · ${tag}`)}
                           {expense.memo !== null && ` · ${expense.memo}`}
                         </span>

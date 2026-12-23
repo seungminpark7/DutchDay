@@ -151,6 +151,7 @@ export async function removeMember(
   );
   const inWaiting =
     state.expenses.some((item) => waiting.has(item.expense_id) && item.payer_id === memberId) ||
+    state.payers.some((payer) => waiting.has(payer.expense_id) && payer.member_id === memberId) ||
     state.shares.some((share) => waiting.has(share.expense_id) && share.member_id === memberId);
   if (net !== 0 || hasPending || inWaiting) {
     throw new HttpError(

@@ -4,6 +4,8 @@ import type { SettlementResult, Split } from '../core/calc';
 import { MAX_AMOUNT_KRW, parseAmount } from './amount';
 import type { CreateExpenseBody, TransferMode } from './api-types';
 import { createToken } from './ids';
+import { checkPayers, NO_PAYERS } from './payers';
+import type { PayerFields } from './payers';
 import { addPeople } from './people';
 import type { AddedPeople } from './people';
 import { buildPublishPlan } from './publish';
@@ -34,20 +36,20 @@ export interface QuickExpense {
   readonly amountKrw: number;
   readonly title: string;
   readonly roundLabel: string;
+  /** payers 가 있으면 그 첫 번째 사람이다. */
   readonly payerId: string;
+  /** 여러 명이 나눠 냈을 때만 있다. */
+  readonly payers?: readonly { readonly memberId: string; readonly amountKrw: number }[];
   readonly date: string;
   readonly split: QuickSplit;
 }
 
 /** 작성 중인 지출. 금액은 화면에 보이는 콤마 문자열 그대로 둔다. */
-export interface ExpenseForm {
+export interface ExpenseForm extends PayerFields {
   readonly editingId: string | null;
-  readonly amount: string;
   readonly title: string;
   /** 비우면 "n차"를 자동으로 붙인다. */
   readonly roundLabel: string;
-  /** 빈 값이면 나(총무). */
-  readonly payerId: string;
   /** 참여자는 전원 기본 선택이므로 빠진 사람만 적는다. */
   readonly excludedIds: readonly string[];
   readonly splitType: 'equal' | 'exact';
@@ -77,7 +79,9 @@ export function emptyForm(): ExpenseForm {
     amount: '',
     title: '',
     roundLabel: '',
+    // 빈 값이면 나(총무).
     payerId: '',
+    ...NO_PAYERS,
     excludedIds: [],
     splitType: 'equal',
     exact: {},
@@ -107,6 +111,7 @@ const done = <T>(value: T): Result<T> => ({ ok: true, value });
 
 export function nameProblem(name: string, others: readonly string[]): string | null {
   const problem = textProblem(name, NAME_MAX);
+  if (problem === 'EMPTY') return '이름을 입력해 주세요.';
   if (problem) return textProblemMessage(problem, NAME_MAX);
   return others.includes(name.trim()) ? '같은 이름이 이미 있어요.' : null;
 }
@@ -165,8 +170,9 @@ const splitMemberIds = (split: QuickSplit): readonly string[] =>
 export function removeMember(draft: QuickDraft, id: string): Result<QuickDraft> {
   if (draft.members[0]?.id === id) return fail('나(총무)는 뺄 수 없어요.');
   const blocked = draft.expenses.some(
-    ({ payerId, split }) =>
+    ({ payerId, payers, split }) =>
       payerId === id ||
+      payers?.some((payer) => payer.memberId === id) ||
       (split.type === 'exact'
         ? split.shares.some((share) => share.memberId === id && share.amountKrw > 0)
         : split.memberIds.length === 1 && split.memberIds[0] === id),
@@ -194,6 +200,7 @@ export function removeMember(draft: QuickDraft, id: string): Result<QuickDraft> 
     form: {
       ...draft.form,
       payerId: draft.form.payerId === id ? '' : draft.form.payerId,
+      payers: draft.form.payers?.filter((payer) => payer.id !== id) ?? null,
       excludedIds: draft.form.excludedIds.filter((memberId) => memberId !== id),
       exact,
     },
@@ -235,6 +242,8 @@ export function submitExpense(draft: QuickDraft, today: string): Result<QuickDra
     const problem = textProblem(value, max);
     if (problem && problem !== 'EMPTY') return fail(textProblemMessage(problem, max));
   }
+  const paid = form.payers && checkPayers(amountKrw, form.payers);
+  if (paid && !paid.ok) return paid;
   const participants = formParticipants(draft);
   if (participants.length === 0) return fail('함께한 사람을 한 명 이상 골라 주세요.');
   if (form.splitType === 'exact' && exactRemainder(draft) !== 0) {
@@ -255,7 +264,8 @@ export function submitExpense(draft: QuickDraft, today: string): Result<QuickDra
     amountKrw,
     title: form.title.trim(),
     roundLabel: form.roundLabel.trim() || editing?.roundLabel || nextRoundLabel(draft),
-    payerId: form.payerId || (members[0]?.id ?? ''),
+    payerId: paid?.value[0]?.memberId ?? (form.payerId || (members[0]?.id ?? '')),
+    ...(paid && { payers: paid.value }),
     date: editing?.date ?? today,
     split,
   };
@@ -280,6 +290,12 @@ export function editExpense(draft: QuickDraft, id: string): QuickDraft {
       title: expense.title,
       roundLabel: expense.roundLabel,
       payerId: expense.payerId,
+      payers:
+        expense.payers?.map((payer) => ({
+          id: payer.memberId,
+          amount: payer.amountKrw.toLocaleString('en-US'),
+        })) ?? null,
+      amountFromPayers: false,
       excludedIds: draft.members
         .map((member) => member.id)
         .filter((memberId) => !included.includes(memberId)),
@@ -323,6 +339,7 @@ export function settleDraft(draft: QuickDraft): SettlementResult {
     members: draft.members.map((member, index) => ({ memberId: member.id, isHost: index === 0 })),
     expenses: draft.expenses.map((expense) => ({
       payerId: expense.payerId,
+      ...(expense.payers && { payers: expense.payers }),
       amountKrw: expense.amountKrw,
       split: engineSplit(expense.split),
     })),
@@ -346,6 +363,12 @@ export function planPromotion(draft: QuickDraft, title: string): PublishPlan {
   const expenses = draft.expenses.map((expense): CreateExpenseBody => ({
     expense_id: expense.id,
     payer_id: expense.payerId,
+    ...(expense.payers && {
+      payers: expense.payers.map((payer) => ({
+        member_id: payer.memberId,
+        amount_krw: payer.amountKrw,
+      })),
+    }),
     amount_krw: expense.amountKrw,
     expense_date: expense.date,
     split:
@@ -395,6 +418,9 @@ export function renewIdentity(draft: QuickDraft): QuickDraft {
       ...expense,
       id: createToken(),
       payerId: rename(expense.payerId),
+      ...(expense.payers && {
+        payers: expense.payers.map((payer) => ({ ...payer, memberId: rename(payer.memberId) })),
+      }),
       split:
         expense.split.type === 'equal'
           ? { type: 'equal', memberIds: expense.split.memberIds.map(rename) }
@@ -411,6 +437,7 @@ export function renewIdentity(draft: QuickDraft): QuickDraft {
       : {
           ...draft.form,
           payerId: rename(draft.form.payerId),
+          payers: draft.form.payers?.map((payer) => ({ ...payer, id: rename(payer.id) })) ?? null,
           excludedIds: draft.form.excludedIds.map(rename),
           exact: Object.fromEntries(
             Object.entries(draft.form.exact).map(([id, amount]) => [rename(id), amount]),

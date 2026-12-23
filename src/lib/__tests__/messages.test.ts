@@ -170,6 +170,27 @@ describe('환불과 승인 대기', () => {
     expect(quick).toContain('- 저녁 환불 30,000원 (지영 환불 수령, 3명)');
   });
 
+  it('여러 명이 낸 지출은 짧게 적고, 개인 글에는 그 사람이 낸 금액을 덧붙인다', () => {
+    const split = sampleView({
+      expenses: [
+        {
+          ...base,
+          payers: [
+            { member_id: HOST, amount_krw: 20_000 },
+            { member_id: AMY, amount_krw: 10_000 },
+          ],
+        },
+      ],
+    });
+    expect(buildGroupMessage(split, { includeItems: true, payInfo: null })).toContain(
+      '- 저녁 30,000원 (지영 외 1명 결제, 3명)',
+    );
+    expect(buildPersonalMessage(split, AMY, { payInfo: null })).toContain(
+      '지영 외 1명 결제, 결제한 금액 10,000원',
+    );
+    expect(buildPersonalMessage(split, BOB, { payInfo: null })).not.toContain('결제한 금액');
+  });
+
   it('승인 대기 지출은 합계와 항목에서 빼고 건수만 알린다', () => {
     const waiting = sampleView({
       expenses: [
