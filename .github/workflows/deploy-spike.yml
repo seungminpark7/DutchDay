@@ -34,6 +34,8 @@ jobs:
           CI: 'true'
         run: |
           set -euo pipefail
+          # 시험 페이지는 인라인 스크립트를 쓴다. 앱의 CSP 를 함께 올리지 않는다.
+          rm -f public/_headers
           # 저장소의 다른 wrangler 설정을 읽지 않도록 전용 설정을 만든다.
           # html_handling=none: /spike.html 을 리다이렉트 없이 그대로 제공
           CONFIG="$RUNNER_TEMP/wrangler.spike.json"

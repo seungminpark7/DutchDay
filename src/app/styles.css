@@ -26,7 +26,9 @@
     color: var(--color-ink);
     font-variant-numeric: tabular-nums;
     word-break: keep-all;
-    overflow-wrap: anywhere;
+    /* 단어 안에서 끊는 것은 한 줄에 다 들어가지 않는 긴 단어뿐이다. 링크처럼 어디서든 끊어야 하는 곳만
+       wrap-anywhere 를 따로 쓴다. */
+    overflow-wrap: break-word;
   }
   button {
     cursor: pointer;

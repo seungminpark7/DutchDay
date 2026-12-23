@@ -1,4 +1,5 @@
 import { ChevronDown } from 'lucide-react';
+import { useId } from 'react';
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -196,5 +197,38 @@ export function Switch({
         <span className={`size-6 rounded-full bg-card ${checked ? 'translate-x-6' : ''}`} />
       </span>
     </button>
+  );
+}
+
+export function Checkbox({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint?: ReactNode;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const hintId = useId();
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="flex min-h-11 items-center gap-3">
+        <input
+          type="checkbox"
+          aria-describedby={hint === undefined ? undefined : hintId}
+          className="size-6 shrink-0"
+          checked={checked}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <span className="font-semibold">{label}</span>
+      </label>
+      {hint !== undefined && (
+        <p id={hintId} className="text-sm text-sub">
+          {hint}
+        </p>
+      )}
+    </div>
   );
 }

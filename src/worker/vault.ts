@@ -5,16 +5,20 @@
  *                            └ sha256('wrap')    → 데이터 키를 감싸는 키
  *   쿠키 값(무작위 32바이트) ┬ sha256            → token_hash (세션 찾기)
  *                            └ sha256('session') → 같은 데이터 키를 감싸는 키
+ *   복구 코드(무작위 130비트) ┬ sha256('recovery-check') → recovery_code_hash (복구 코드 확인)
+ *                             └ sha256('recovery-wrap')  → 같은 데이터 키를 감싸는 키
  *
  * 데이터 키는 계정마다 무작위다. DB 에는 감싼 값만 있으므로, DB 만으로는 방 키와 계좌번호를 읽을 수 없다.
  */
+import { formatRecoveryCode, RECOVERY_ALPHABET, RECOVERY_LENGTH } from '../lib/account';
 import { sha256Hex } from './crypto';
 
 /**
- * 무료 플랜은 요청마다 CPU 10ms 까지다. PBKDF2 는 1,000회에 약 0.14ms 라 25,000회가 약 3.5ms 이고,
- * 나머지는 암호화와 JSON 처리에 남긴다. 계정마다 횟수를 저장하므로 유료 플랜에서 올릴 수 있다.
+ * 무료 플랜은 요청마다 CPU 10ms 까지다. 여유를 두려고 OWASP 권장치보다 훨씬 낮은 15,000회를 쓰고,
+ * 흔한 비밀번호 차단(lib/account.ts)과 시도 상한(limits.ts)으로 보완한다. 한계는 docs/DEPLOY_0C.md 에 적었다.
+ * 계정마다 횟수를 저장하므로 유료 플랜에서 올려도 기존 계정이 로그인할 수 있다.
  */
-export const PASSWORD_ITERATIONS = 25_000;
+export const PASSWORD_ITERATIONS = 15_000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -35,7 +39,10 @@ export const randomToken = (bytes: number): string =>
 export type DataKey = CryptoKey;
 
 /** 용도마다 다른 키를 만든다. secret 은 이미 256비트 무작위이거나 PBKDF2 의 결과다. */
-async function wrapKey(purpose: 'wrap' | 'session', secret: string): Promise<CryptoKey> {
+async function wrapKey(
+  purpose: 'wrap' | 'session' | 'recovery-wrap',
+  secret: string,
+): Promise<CryptoKey> {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`${purpose}:${secret}`));
   return crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
@@ -104,23 +111,43 @@ export interface NewPassword extends PasswordRecord {
   readonly data_key: string;
 }
 
-/** 새 계정의 비밀번호 기록과 새 데이터 키. */
+export const createRawKey = (): string => randomToken(32);
+
+/** 새 비밀번호 기록. 비밀번호를 바꿔도 rawKey 는 그대로라 동기화한 데이터를 계속 읽는다. */
 export async function createPassword(
   userId: string,
   password: string,
-): Promise<{ record: NewPassword; rawKey: string }> {
+  rawKey: string,
+): Promise<NewPassword> {
   const base = { password_salt: randomToken(16), password_iterations: PASSWORD_ITERATIONS };
   const { verifier, secret } = await deriveMaster(password, base);
-  const rawKey = randomToken(32);
   return {
-    record: {
-      ...base,
-      password_verifier: verifier,
-      data_key: await seal(await wrapKey('wrap', secret), `key:${userId}`, rawKey),
-    },
-    rawKey,
+    ...base,
+    password_verifier: verifier,
+    data_key: await seal(await wrapKey('wrap', secret), `key:${userId}`, rawKey),
   };
 }
+
+/** 저장하는 해시와 데이터 키를 감싸는 키는 다른 접두어로 만든다. 해시로는 데이터 키를 풀 수 없다. */
+export const recoveryHash = (code: string): Promise<string> => sha256Hex(`recovery-check:${code}`);
+
+/** 새 복구 코드. code 는 응답으로 한 번만 내보내고 DB 에는 해시와 감싼 키만 넣는다. */
+export async function createRecovery(userId: string, rawKey: string) {
+  const code = [...crypto.getRandomValues(new Uint8Array(RECOVERY_LENGTH))]
+    .map((byte) => RECOVERY_ALPHABET[byte % RECOVERY_ALPHABET.length])
+    .join('');
+  return {
+    code: formatRecoveryCode(code),
+    hash: await recoveryHash(code),
+    dataKey: await seal(await wrapKey('recovery-wrap', code), `key:${userId}`, rawKey),
+  };
+}
+
+export const openWithRecovery = async (
+  userId: string,
+  code: string,
+  dataKey: string,
+): Promise<string> => unseal(await wrapKey('recovery-wrap', code), `key:${userId}`, dataKey);
 
 export const openWithPassword = async (
   userId: string,

@@ -7,6 +7,7 @@ import { MAX_AMOUNT_KRW, parseAmount } from '../../../lib/amount';
 import { ApiError } from '../../../lib/api';
 import type { CreateTransferBody } from '../../../lib/api-types';
 import { createToken } from '../../../lib/ids';
+import { hostTitle, withHonorific } from '../../../lib/names';
 import { activeMembers, hostId, memberName } from '../../../lib/room-view';
 import { AmountInput } from '../../components/AmountInput';
 import { Sheet } from '../../components/Sheet';
@@ -153,7 +154,7 @@ export function RecordSheet({
         />
         <p className="text-sm text-sub">
           {type === 'pool_deposit'
-            ? `여행 전에 총무(${memberName(members, host)})에게 맡긴 돈이에요. 쓰고 남은 회비는 정산할 때 돌려받아요.`
+            ? `여행 전에 ${hostTitle(memberName(members, host))}에게 맡긴 돈이에요. 쓰고 남은 회비는 정산할 때 돌려받아요.`
             : '정산하기 전에 따로 보낸 돈이에요. 정산할 때 그만큼 빼 드려요.'}
         </p>
         <AmountInput
@@ -224,7 +225,7 @@ export function RecordSheet({
         )}
         {!isHost && (
           <p className="text-sm text-sub">
-            {memberName(members, me)} 님이 보낸 것으로 적고, 총무가 확인하면 반영돼요.
+            {withHonorific(memberName(members, me))}이 보낸 것으로 적고, 총무가 확인하면 반영돼요.
           </p>
         )}
       </fieldset>

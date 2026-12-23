@@ -5,6 +5,8 @@ import { isToken } from './validate';
 
 export const INVITE_KEY_HEADER = 'X-Invite-Key';
 export const HOST_KEY_HEADER = 'X-Host-Key';
+/** 기기가 방마다 만든 무작위 키. 초대키는 모두 같으므로, 지출을 올린 기기를 알아보는 데만 쓴다. */
+export const AUTHOR_KEY_HEADER = 'X-Author-Key';
 
 export type Need = 'member' | 'host';
 
@@ -15,10 +17,16 @@ export interface Credential {
 }
 
 export function hostKeyRequired(): HttpError {
-  return new HttpError(403, 'HOST_KEY_REQUIRED', '방장키가 필요합니다.');
+  return new HttpError(403, 'HOST_KEY_REQUIRED', '총무만 할 수 있어요. 총무 링크로 들어와 주세요.');
 }
 
 export const isHostCredential = ({ column }: Credential): boolean => column === 'host_key_hash';
+
+/** 지출을 올린 기기의 키 해시. 키를 보내지 않았거나 모양이 틀리면 null. */
+export async function authorHash({ headers }: Pick<Request, 'headers'>): Promise<string | null> {
+  const key = headers.get(AUTHOR_KEY_HEADER);
+  return isToken(key) ? sha256Hex(key) : null;
+}
 
 async function matches(
   key: string | null,
@@ -40,5 +48,5 @@ export async function authenticate(
   if (need === 'host') throw hostKeyRequired();
   const inviteHash = await matches(request.headers.get(INVITE_KEY_HEADER), room.invite_key_hash);
   if (inviteHash) return { column: 'invite_key_hash', hash: inviteHash };
-  throw new HttpError(401, 'INVITE_KEY_INVALID', '초대키가 없거나 올바르지 않습니다.');
+  throw new HttpError(401, 'INVITE_KEY_INVALID', '초대 링크가 맞지 않아요. 새 링크를 받아 주세요.');
 }

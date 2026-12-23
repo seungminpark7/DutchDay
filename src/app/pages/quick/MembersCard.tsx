@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { addMember, removeMember, renameMember } from '../../../lib/quick';
+import { addMember, addMembers, removeMember, renameMember } from '../../../lib/quick';
 import { NAME_MAX } from '../../../lib/text';
+import type { AddedPeople } from '../../../lib/people';
 import { NameAdder } from '../../components/NameAdder';
+import { PeoplePicker } from '../../components/PeoplePicker';
 import { Button, Card, ErrorText, TextInput } from '../../components/ui';
 import { useQuickStore } from '../../stores/useQuickStore';
 
@@ -63,6 +65,19 @@ export function MembersCard() {
         error={null}
         onChange={setInput}
         onAdd={add}
+      />
+      <PeoplePicker
+        current={members.map((member) => member.name)}
+        onPick={(picked) => {
+          let result: AddedPeople | null = null;
+          const problem = attempt((draft) => {
+            const added = addMembers(draft, picked);
+            result = added.result;
+            return { ok: true, value: added.draft };
+          });
+          setError(null);
+          return problem ?? result ?? '';
+        }}
       />
       <ErrorText>{error}</ErrorText>
     </Card>

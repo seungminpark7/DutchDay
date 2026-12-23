@@ -1,7 +1,9 @@
-import { authenticate } from './auth';
+import { authenticate, authorHash } from './auth';
 import type { Need } from './auth';
-import type { Env, RateLimiter } from './env';
-import { errorCode, errorResponse, HttpError, parseJson, readBody } from './http';
+import { clientOf } from './client';
+import { limit } from './env';
+import type { Env } from './env';
+import { errorCode, errorResponse, HttpError, parseJson, rateLimited, readBody } from './http';
 import { MIN_CLIENT_VERSION } from './limits';
 import { purgeExpired, recordPurgeFailure } from './purge';
 import type { RoomRow, WriteOpRow } from './rows';
@@ -40,7 +42,7 @@ interface WriteRoute {
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
-const READS: Record<string, (state: RoomState, env: Env) => Response> = {
+const READS: Record<string, (state: RoomState, env: Env, author: string | null) => Response> = {
   '': getRoom,
   '/transfer-sheet': getTransferSheet,
 };
@@ -114,14 +116,6 @@ const CLIENT_VERSION_HEADER = 'X-Client-Version';
 const ID = '[A-Za-z0-9_-]{22,86}';
 const ROOM_PATH = new RegExp(`^/api/rooms/(${ID})(/[a-z-]+)?(?:/(${ID}))?$`);
 
-async function limit(limiter: RateLimiter | undefined, key: string): Promise<void> {
-  if (!limiter) return;
-  const { success } = await limiter.limit({ key });
-  if (!success) {
-    throw new HttpError(429, 'RATE_LIMITED', '요청이 너무 많습니다. 잠시 뒤 다시 시도하세요.');
-  }
-}
-
 /** 옛 화면(캐시된 PWA)의 요청은 본문을 읽기 전에 막는다. 화면은 426 을 받으면 새 버전으로 갱신한다. */
 function requireSupportedClient(request: Request): void {
   const version = request.headers.get(CLIENT_VERSION_HEADER) ?? '';
@@ -136,26 +130,31 @@ function notFound(): HttpError {
 async function handleApi(request: Request, env: Env, now: number): Promise<Response> {
   const { pathname } = new URL(request.url);
   const method = request.method as Method;
-  const client = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  await limit(env.API_RATE_LIMITER, client);
+  const client = clientOf(request);
+  if (!(await limit(env.API_RATE_LIMITER, client))) throw rateLimited();
 
   if (pathname === '/api/rooms') {
     if (method !== 'POST') return methodNotAllowed(['POST']);
     requireSupportedClient(request);
-    await limit(env.CREATE_RATE_LIMITER, client);
+    if (!(await limit(env.CREATE_RATE_LIMITER, client))) throw rateLimited();
     return createRoom(request, env, now);
   }
 
   if (pathname === '/api/ocr/verify') {
     if (method !== 'POST') return methodNotAllowed(['POST']);
     requireSupportedClient(request);
+    if (!(await limit(env.OCR_VERIFY_RATE_LIMITER, client))) {
+      throw rateLimited('코드를 여러 번 확인했어요. 1분 뒤에 다시 해 주세요.');
+    }
     return verifyAccessCode(request, env);
   }
 
   // 전용 헤더(X-Client-Version)를 요구하므로 다른 사이트가 쿠키를 실어 보내는 요청은 여기서 막힌다.
   if (pathname === '/api/account' || pathname.startsWith('/api/account/')) {
     requireSupportedClient(request);
-    if (pathname === '/api/account/signup') await limit(env.CREATE_RATE_LIMITER, client);
+    if (pathname === '/api/account/signup' && !(await limit(env.CREATE_RATE_LIMITER, client))) {
+      throw rateLimited();
+    }
     const reply = await handleAccount(request, env.DB, now, client);
     if (reply instanceof Response) return reply;
     if (reply.length === 0) throw notFound();
@@ -179,7 +178,7 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
     const state = await loadState(env.DB, roomId);
     if (!state || state.room.expires_at <= now) throw roomNotFound();
     await authenticate(request, state.room, 'member');
-    return read(state, env);
+    return read(state, env, await authorHash(request));
   }
   if (!write) {
     const allowed = (['POST', 'PATCH', 'DELETE'] as const).filter(
@@ -224,9 +223,11 @@ async function handleWrite(
 }
 
 function methodNotAllowed(allowed: readonly string[]): Response {
-  return errorResponse(new HttpError(405, 'METHOD_NOT_ALLOWED', '허용하지 않는 메서드입니다.'), {
-    Allow: allowed.join(', '),
-  });
+  return errorResponse(
+    new HttpError(405, 'METHOD_NOT_ALLOWED', '허용하지 않는 메서드입니다.', {
+      Allow: allowed.join(', '),
+    }),
+  );
 }
 
 function log(event: string, error: unknown): void {

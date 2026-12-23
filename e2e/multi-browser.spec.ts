@@ -66,7 +66,6 @@ async function expectCleanLayout(page: Page, screen: string): Promise<void> {
 test('홈과 빠른 N빵', async ({ page }) => {
   const errors: string[] = [];
   watchErrors(page, errors);
-  page.on('dialog', (dialog) => void dialog.accept());
 
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'DutchDay' })).toBeVisible();

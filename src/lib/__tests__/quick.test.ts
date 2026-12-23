@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addMember,
+  addMembers,
   createDraft,
   deleteExpense,
   editExpense,
@@ -166,5 +167,19 @@ describe('카톡 정산 요약', () => {
     const text = buildSummaryText({ ...input, transfers: [], appliedUnit: 100 });
     expect(text).toContain('보낼 돈이 없어요');
     expect(text).toContain('100원 단위');
+  });
+});
+
+describe('자주 쓰는 참여자 한 번에 넣기', () => {
+  it('이미 있는 이름은 건너뛰고 50명에서 멈춘다', () => {
+    const draft = withMembers('지영');
+    const { draft: next, result } = addMembers(draft, ['지영', '민수', '민수', '수진']);
+    expect(next.members.map((member) => member.name)).toEqual(['나', '지영', '민수', '수진']);
+    expect(next.members.slice(0, 2)).toEqual(draft.members);
+    expect(new Set(next.members.map((member) => member.id)).size).toBe(4);
+    expect(result).toMatchObject({ added: 2, skipped: 1 });
+
+    const many = Array.from({ length: 60 }, (_, index) => `친구${index}`);
+    expect(addMembers(next, many).draft.members).toHaveLength(50);
   });
 });

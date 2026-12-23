@@ -43,7 +43,8 @@ export default tseslint.config(
   {
     files: ['src/app/**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
-    rules: reactHooks.configs.recommended.rules,
+    // 확인은 앱 안의 ConfirmButton·ConfirmPanel 로 받는다. 인앱 브라우저는 window.confirm 을 막기도 한다.
+    rules: { ...reactHooks.configs.recommended.rules, 'no-alert': 'error' },
   },
   {
     files: ['src/core/calc/**/*.ts'],

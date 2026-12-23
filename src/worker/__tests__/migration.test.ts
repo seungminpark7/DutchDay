@@ -184,3 +184,30 @@ describe('0003_expense_approval 마이그레이션', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('0005_recovery_people 마이그레이션', () => {
+  it('기존 계정과 지출은 그대로이고 새 컬럼만 비어 있다', async () => {
+    await seedPhase1();
+    await migrate(h.db, 2, 4);
+    await h.db
+      .prepare("INSERT INTO users VALUES (?, 'old_name', 'salt', 25000, ?, 'key', 1)")
+      .bind(newId('user'), 'f'.repeat(64))
+      .run();
+    const users = await rows('SELECT * FROM users');
+    const expenses = await rows('SELECT * FROM expenses ORDER BY expense_id');
+    expect(expenses).toHaveLength(4);
+    await migrate(h.db, 5, 5);
+
+    expect(await rows('SELECT * FROM users')).toEqual(
+      users.map((row) => ({ ...row, recovery_code_hash: null, recovery_data_key: null })),
+    );
+    expect(await rows('SELECT * FROM expenses ORDER BY expense_id')).toEqual(
+      expenses.map((row) => ({ ...row, author_key_hash: null })),
+    );
+    expect(await rows('SELECT * FROM user_people')).toEqual([]);
+    // 원문이 실수로 들어가지 않게 해시 길이를 DB 가 지킨다.
+    await expect(
+      h.db.prepare("UPDATE users SET recovery_code_hash = 'ABCDE'").run(),
+    ).rejects.toThrow();
+  });
+});

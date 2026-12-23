@@ -202,7 +202,11 @@ export async function commitWrite(context: WriteContext, plan: WritePlan): Promi
     {
       sql: `r.${credential.column} = ?`,
       params: [credential.hash],
-      error: new HttpError(403, 'KEY_REVOKED', '키가 재발급되었습니다. 새 링크로 접속하세요.'),
+      error: new HttpError(
+        403,
+        'KEY_REVOKED',
+        '링크가 새로 만들어졌어요. 새 링크로 들어와 주세요.',
+      ),
     },
     ...plan.conditions,
   ];
@@ -282,7 +286,7 @@ async function explainFailure(
     throw new HttpError(409, 'SHARE_ROW_LIMIT', '방의 분담 행 상한(5,000행)을 넘습니다.');
   }
   if (message.includes('members.room_id, members.name')) {
-    throw new HttpError(409, 'MEMBER_NAME_TAKEN', '같은 이름의 멤버가 있습니다.');
+    throw new HttpError(409, 'MEMBER_NAME_TAKEN', '같은 이름의 참여자가 있어요.');
   }
   if (plan.baseVersion === 0 && /UNIQUE/i.test(message)) {
     throw new HttpError(409, 'ID_TAKEN', '이미 사용한 ID 입니다.');

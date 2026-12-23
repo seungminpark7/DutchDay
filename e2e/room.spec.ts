@@ -16,11 +16,9 @@ import {
   storageDump,
   storedRoom,
   VERSION_HEADER,
+  confirmIn,
+  lockRoom,
 } from './helpers';
-
-test.beforeEach(({ page }) => {
-  page.on('dialog', (dialog) => void dialog.accept());
-});
 
 test('1) 2필드 방 생성 → 총무 키 제거 → 지출 추가·수정·삭제', async ({ page, browser }) => {
   const room = await createRoom(page);
@@ -53,6 +51,7 @@ test('1) 2필드 방 생성 → 총무 키 제거 → 지출 추가·수정·삭
 
   await expenseRow(page, '흑돼지').click();
   await sheet.getByRole('button', { name: '이 지출 삭제' }).click();
+  await confirmIn(sheet, '삭제하기');
   await expect(page.getByText('아직 지출이 없어요.', { exact: false })).toBeVisible();
 
   // 총무 링크를 그대로 열어도 주소창에서 총무 키는 지워지고, 확인 뒤 저장된다.
@@ -181,8 +180,7 @@ test('4) 확정 → 부분 송금해도 남은 금액 불변 → 확인·취소'
   await addExpense(page, '9000', '택시');
 
   let settings = await openSettings(page);
-  await settings.getByRole('button', { name: '정산 확정하기' }).click();
-  await expect(settings.getByRole('button', { name: '확정 해제' })).toBeVisible();
+  await lockRoom(settings);
   await settings.getByRole('button', { name: '닫기' }).click();
 
   await expect(page.getByText('정산이 확정돼 지출을 바꿀 수 없어요.')).toBeVisible();
@@ -212,6 +210,7 @@ test('4) 확정 → 부분 송금해도 남은 금액 불변 → 확인·취소'
   await expect(bob).toContainText('남은 금액 3,000원');
 
   await record.getByRole('button', { name: '기록 취소' }).click();
+  await confirmIn(record, '기록 취소하기');
   await expect(record).toContainText('취소됨');
   await expect(status).toContainText('확인 완료0원확인 대기0원남은 금액6,000원');
 });
@@ -225,7 +224,7 @@ test('5) 틀린 초대 링크를 붙여넣어도 기존 초대 키는 남는다'
   await guest.goto('/');
   await guest.getByLabel('초대 링크', { exact: true }).fill(`https://dutchday.example${wrong}`);
   await guest.getByRole('button', { name: '들어가기' }).click();
-  await expect(guest.getByRole('alert')).toContainText('저장해 둔 키로 열었어요');
+  await expect(guest.getByRole('alert')).toContainText('저장해 둔 링크로 열었어요');
   await expect(guest.getByRole('tablist')).toBeVisible();
   expect((await storedRoom(guest, room.roomId))?.inviteKey).toBe(room.inviteKey);
 

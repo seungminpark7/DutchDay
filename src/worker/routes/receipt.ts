@@ -6,6 +6,7 @@ import type { ReceiptDraft, ReceiptItem } from '../../lib/api-types';
 import { redactAccountNumbers, TITLE_MAX } from '../../lib/text';
 import { authenticate } from '../auth';
 import { constantTimeEqual, hmacSha256Hex, sha256Hex } from '../crypto';
+import { limit } from '../env';
 import type { Env } from '../env';
 import { generate, logFailure, ocrFailed } from '../gemini';
 import { HttpError, json, readBytes } from '../http';
@@ -55,7 +56,7 @@ type Mime = keyof typeof MIME_SIGNATURES;
 
 const unsupported = (): HttpError =>
   new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'JPEG, PNG, WebP 사진만 받습니다.');
-const rateLimited = (): HttpError =>
+const ocrRateLimited = (): HttpError =>
   new HttpError(
     429,
     'RATE_LIMITED',
@@ -197,23 +198,23 @@ const ocrDisabled = (): HttpError =>
   new HttpError(503, 'OCR_DISABLED', '영수증 인식을 쓰지 않는 서버입니다.');
 
 /** 코드의 길이가 비교 시간에 드러나지 않게 해시끼리 비교한다. */
-async function requireAccessCode(request: Request, env: Env): Promise<void> {
-  if (!ocrRequiresCode(env)) return;
+async function accessCodeMatches(request: Request, env: Env): Promise<boolean> {
+  if (!ocrRequiresCode(env)) return true;
   const [sent, expected] = await Promise.all([
     sha256Hex(sentCode(request)),
     sha256Hex(accessCode(env)),
   ]);
-  if (!constantTimeEqual(sent, expected)) throw codeInvalid();
+  return constantTimeEqual(sent, expected);
 }
 
 /**
  * POST /api/ocr/verify. 화면이 카메라를 열기 전에 사용 코드를 확인한다.
  * 코드는 방과 관계없는 서버 설정이라 방 키를 받지 않는다. D1 과 Gemini 를 쓰지 않는다.
+ * 틀린 코드도 묻고 답한 정상 요청이므로 200 { ok: false } 다(브라우저 콘솔에 오류를 남기지 않는다).
  */
 export async function verifyAccessCode(request: Request, env: Env): Promise<Response> {
   if (!env.GEMINI_API_KEY) throw ocrDisabled();
-  await requireAccessCode(request, env);
-  return json({ ok: true });
+  return json({ ok: await accessCodeMatches(request, env) });
 }
 
 /** POST /api/rooms/:roomId/receipt-ocr. 본문은 압축한 사진 바이트 그대로다. */
@@ -237,7 +238,11 @@ export async function scanReceipt(
     throw new HttpError(409, 'ROOM_LOCKED', '정산이 확정돼 바꿀 수 없어요.');
   }
   // 본문을 읽고 호출 횟수를 적기 전에 막아, 틀린 코드가 D1 과 Gemini 한도를 쓰지 않게 한다.
-  await requireAccessCode(request, env);
+  if (ocrRequiresCode(env)) {
+    // verify 의 횟수 제한을 이 경로로 피해 코드를 짐작하지 못하게 한다. 인식 상한(분당 5회)과 같다.
+    if (!(await limit(env.OCR_VERIFY_RATE_LIMITER, `scan:${client}`))) throw ocrRateLimited();
+    if (!(await accessCodeMatches(request, env))) throw codeInvalid();
+  }
 
   const mime = (request.headers.get('Content-Type') ?? '').trim().toLowerCase();
   if (!Object.hasOwn(MIME_SIGNATURES, mime)) throw unsupported();
@@ -246,7 +251,7 @@ export async function scanReceipt(
 
   const day = new Date(now).toISOString().slice(0, 10);
   const clientKey = await hmacSha256Hex(env.GEMINI_API_KEY, `${day}|${client}`);
-  if (!(await reserveOcrCall(db, { roomId, clientKey, now }))) throw rateLimited();
+  if (!(await reserveOcrCall(db, { roomId, clientKey, now }))) throw ocrRateLimited();
 
   const draft = toDraft(await askGemini(env, mime as Mime, image));
   if (!draft) throw notReceipt();

@@ -49,7 +49,7 @@ export function ExportCard({ session: { roomId, view, keys, refresh } }: { sessi
 
   return (
     <Card title="엑셀로 내려받기">
-      <p className="text-sm text-sub">정산 요약, 지출 상세, 멤버별 분담을 시트 3개로 담아요.</p>
+      <p className="text-sm text-sub">정산 요약, 지출 상세, 참여자별 분담을 시트 3개로 담아요.</p>
       <Switch
         label="파일에 계좌번호 · 카카오페이 링크 넣기"
         description="파일을 다른 사람에게 보내면 함께 전해져요."

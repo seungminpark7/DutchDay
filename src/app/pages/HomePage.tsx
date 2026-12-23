@@ -1,5 +1,5 @@
-import { CalendarDays, ChevronRight, CircleUserRound, Trash2, Zap } from 'lucide-react';
-import { useState, useSyncExternalStore } from 'react';
+import { CalendarDays, ChevronRight, CircleUserRound, Trash2, X, Zap } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import {
@@ -13,11 +13,19 @@ import type { CreateForm } from '../../lib/create-form';
 import { publishRoom } from '../../lib/flows';
 import { isSubmitEnter } from '../../lib/ime';
 import { parseRoomLink } from '../../lib/links';
+import { addPeople } from '../../lib/people';
+import { MAX_MEMBERS } from '../../lib/quick';
+import type { RecentRoom } from '../../lib/recent-rooms';
+import { STORAGE_KEYS } from '../../lib/storage';
 import { TITLE_MAX } from '../../lib/text';
+import { ConfirmPanel } from '../components/Confirm';
 import { NameAdder } from '../components/NameAdder';
+import { PeoplePicker } from '../components/PeoplePicker';
 import { Button, Card, ErrorText, INPUT_CLASS, TextInput } from '../components/ui';
-import { account, api, pendingLinks, rooms, storage } from '../services';
+import { useAccount } from '../hooks';
+import { account, api, pendingLinks, rooms, storage, tabStorage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
+import { showToast } from '../toasts';
 import { AccountSheet } from './AccountSheet';
 import { InstallGuide } from './InstallGuide';
 
@@ -97,6 +105,15 @@ function CreateRoomForm() {
         onAdd={add}
       />
       <p className="text-sm text-sub">첫 번째 닉네임이 나(총무)예요.</p>
+      <PeoplePicker
+        current={form.names}
+        onPick={(picked) => {
+          const result = addPeople(form.names, picked, MAX_MEMBERS);
+          setNameError(null);
+          change({ ...form, names: result.names });
+          return result;
+        }}
+      />
       <ErrorText>{error}</ErrorText>
       <Button variant="primary" onClick={() => void create()}>
         {busy ? '만드는 중…' : '방 만들기'}
@@ -144,16 +161,25 @@ function PasteLink() {
   );
 }
 
-function RecentRoomList() {
-  // 계정에서 새 목록을 받으면 HomePage 가 다시 그린다.
-  const [, redraw] = useState(0);
-  const list = rooms.list();
+/** 목록에서 지우면 무엇을 잃는지. 계정에 합치지 않은 방은 이 기기에서만 지워진다. */
+function removeQuestion(room: RecentRoom): string {
+  const state = account.roomState(room.roomId);
+  const lost = room.hostKey
+    ? '총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.'
+    : '다시 들어오려면 초대 링크가 필요해요.';
+  return state === null || state === 'local'
+    ? `이 기기의 목록에서 지울까요? 방은 남지만, ${lost}`
+    : `계정과 이 기기의 목록에서 지울까요? 방은 남지만, ${lost}`;
+}
+
+function RecentRoomList({ list, onRemove }: { list: readonly RecentRoom[]; onRemove: () => void }) {
+  const [asking, setAsking] = useState<string | null>(null);
   if (list.length === 0) return null;
   return (
     <Card title="최근 정산 방">
       <ul className="flex flex-col gap-1">
         {list.map((room) => (
-          <li key={room.roomId} className="flex items-center gap-2">
+          <li key={room.roomId} className="flex flex-wrap items-center gap-x-2">
             <Link
               to={`/room/${room.roomId}`}
               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 font-semibold"
@@ -168,25 +194,54 @@ function RecentRoomList() {
             <Button
               variant="plain"
               aria-label={`${room.title || '방'} 목록에서 지우기`}
-              onClick={() => {
-                const warning = [
-                  '최근 목록에서만 지워지고 방은 그대로 남아요.',
-                  room.hostKey
-                    ? '총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.'
-                    : '다시 들어오려면 초대 링크가 필요해요.',
-                  '목록에서 지울까요?',
-                ].join('\n');
-                if (!window.confirm(warning)) return;
-                rooms.remove(room.roomId);
-                redraw((count) => count + 1);
-              }}
+              onClick={() => setAsking(asking === room.roomId ? null : room.roomId)}
             >
               <Trash2 aria-hidden size={18} />
             </Button>
+            {asking === room.roomId && (
+              <ConfirmPanel
+                question={removeQuestion(room)}
+                confirmLabel="목록에서 지우기"
+                onCancel={() => setAsking(null)}
+                onConfirm={() => {
+                  setAsking(null);
+                  rooms.remove(room.roomId);
+                  showToast('목록에서 지웠어요.');
+                  onRemove();
+                }}
+              />
+            )}
           </li>
         ))}
       </ul>
     </Card>
+  );
+}
+
+/** 로그인하지 않아도 되지만, 방을 잃지 않는 방법을 한 줄로 알린다. 닫으면 이 탭에서는 다시 안 보인다. */
+function LoginNudge({ onOpen }: { onOpen: () => void }) {
+  const [closed, setClosed] = useState(() => tabStorage.read(STORAGE_KEYS.nudgeClosed) === true);
+  if (closed) return null;
+  return (
+    <aside
+      aria-label="로그인 안내"
+      className="flex items-center rounded-2xl bg-card pl-4 text-sm font-semibold text-accent"
+    >
+      <button type="button" className="min-h-11 min-w-0 flex-1 truncate text-left" onClick={onOpen}>
+        로그인하면 다른 기기에서도 방이 이어져요
+      </button>
+      <button
+        type="button"
+        aria-label="로그인 안내 닫기"
+        className="flex size-11 shrink-0 items-center justify-center text-sub"
+        onClick={() => {
+          tabStorage.write(STORAGE_KEYS.nudgeClosed, true);
+          setClosed(true);
+        }}
+      >
+        <X aria-hidden size={18} />
+      </button>
+    </aside>
   );
 }
 
@@ -209,7 +264,10 @@ export function HomePage() {
     const form = loadCreateForm(storage);
     return form.title !== '' || form.names.length > 0 || form.input !== '';
   });
-  const signedIn = useSyncExternalStore(account.subscribe, account.getSnapshot);
+  const signedIn = useAccount();
+  // 계정에서 새 목록을 받으면 useAccount 가 다시 그린다.
+  const [, redraw] = useState(0);
+  const recent = rooms.list();
   const [accountOpen, setAccountOpen] = useState(false);
   return (
     <main className="flex flex-col gap-3">
@@ -230,8 +288,11 @@ export function HomePage() {
             <span className="truncate">{signedIn.username ?? '로그인'}</span>
           </button>
         </div>
-        <p className="mt-2 text-sm text-sub">로그인 없이 바로 쓰는 모임 정산</p>
+        <p className="mt-2 text-sm text-sub">모임·여행 정산을 가볍게</p>
       </header>
+      {signedIn.username === null && recent.length > 0 && (
+        <LoginNudge onOpen={() => setAccountOpen(true)} />
+      )}
       <Link to="/quick" className={MENU_CLASS}>
         <Zap aria-hidden className="shrink-0 text-accent" />
         <MenuLabel
@@ -261,7 +322,7 @@ export function HomePage() {
         )}
       </div>
       <PasteLink />
-      <RecentRoomList />
+      <RecentRoomList list={recent} onRemove={() => redraw((count) => count + 1)} />
       <InstallGuide />
       {accountOpen && <AccountSheet account={signedIn} onClose={() => setAccountOpen(false)} />}
     </main>

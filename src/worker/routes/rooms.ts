@@ -82,7 +82,7 @@ export async function createRoom(
     throw badRequest('member_id 가 중복되었습니다.');
   }
   if (new Set(members.map(({ name }) => name)).size !== members.length) {
-    throw new HttpError(409, 'MEMBER_NAME_TAKEN', '같은 이름의 멤버가 있습니다.');
+    throw new HttpError(409, 'MEMBER_NAME_TAKEN', '같은 이름의 참여자가 있어요.');
   }
 
   const inviteHash = await sha256Hex(inviteKey);
@@ -186,7 +186,8 @@ function toMemberView(member: MemberRow): Record<string, unknown> {
 }
 
 /** 방 전체 조회. 계좌는 끝 4자리만, 키 해시는 아예 내보내지 않는다. */
-export function getRoom(state: RoomState, env: Env): Response {
+/** author 는 요청한 기기의 지출 확인용 키 해시다. */
+export function getRoom(state: RoomState, env: Env, author: string | null): Response {
   const { room, members, expenses, shares, transfers } = state;
   const sharesByExpense = Map.groupBy(shares, (share) => share.expense_id);
   return json({
@@ -208,8 +209,9 @@ export function getRoom(state: RoomState, env: Env): Response {
       expires_at: room.expires_at,
     },
     members: members.map(toMemberView),
-    expenses: expenses.map((expense) => ({
+    expenses: expenses.map(({ author_key_hash: owner, ...expense }) => ({
       ...expense,
+      is_mine: owner !== null && owner === author,
       paid_from_pool: expense.paid_from_pool === 1,
       shares: (sharesByExpense.get(expense.expense_id) ?? []).map(
         ({ member_id, amount_krw, weight, deducted_amount }) => ({
@@ -322,7 +324,7 @@ export async function patchRoom(context: WriteContext, body: unknown): Promise<R
       sql: `EXISTS (SELECT 1 FROM members m
                     WHERE m.room_id = r.room_id AND m.member_id = ? AND m.deleted_at IS NULL)`,
       params: [newHostId],
-      error: new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 멤버입니다.'),
+      error: new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 참여자예요.'),
     });
     // 부분 UNIQUE 때문에 기존 방장을 먼저 내린다. 0명인 중간 상태는 지연 외래 키가 커밋 때 검사한다.
     statements.push(
@@ -360,7 +362,7 @@ export async function deleteRoom({ db, room, credential }: WriteContext): Promis
     .bind(room.room_id, credential.hash)
     .all();
   if (result.results.length === 0) {
-    throw new HttpError(409, 'WRITE_CONFLICT', '방이 이미 삭제되었거나 키가 바뀌었습니다.');
+    throw new HttpError(409, 'WRITE_CONFLICT', '방이 이미 삭제됐거나 총무 링크가 바뀌었어요.');
   }
   return json({ deleted: true, room_id: room.room_id });
 }

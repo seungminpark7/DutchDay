@@ -239,8 +239,8 @@ function summarySheet(view: RoomView, payInfo: PayInfo | null): Sheet {
           ]
         : []),
       [],
-      section('■ 멤버별 정산'),
-      header('멤버', '낸 돈', '분담', '보낸 송금', '받은 송금', '순잔액(+받을/-보낼)'),
+      section('■ 참여자별 정산'),
+      header('참여자', '낸 돈', '분담', '보낸 송금', '받은 송금', '순잔액(+받을/-보낼)'),
       ...zebra(
         balances.map((row) => [
           text(row.name),
@@ -348,12 +348,12 @@ function shareSheet(view: RoomView): Sheet {
     ),
   );
   return {
-    sheet: '멤버별 분담',
+    sheet: '참여자별 분담',
     columns: widths(14, 32, 18, ...columns.map(() => 18)),
     stickyRowsCount: 2,
     showGridLines: false,
     data: [
-      banner(`DutchDay 멤버별 분담 · ${room.title}`, 3 + columns.length),
+      banner(`DutchDay 참여자별 분담 · ${room.title}`, 3 + columns.length),
       header(
         '날짜',
         '내용',

@@ -6,7 +6,7 @@ import {
   splitExpense,
 } from '../../core/calc';
 import type { FxCurrency, Share, Split } from '../../core/calc';
-import { hostKeyRequired, isHostCredential } from '../auth';
+import { authorHash, hostKeyRequired, isHostCredential } from '../auth';
 import { badRequest, HttpError } from '../http';
 import {
   MAX_ACTIVE_MEMBERS,
@@ -204,7 +204,7 @@ function insertShares(
 }
 
 const poolPayerNotHost = (): HttpError =>
-  new HttpError(409, 'POOL_PAYER_NOT_HOST', '회비에서 낸 지출의 결제자는 방장(총무)이어야 합니다.');
+  new HttpError(409, 'POOL_PAYER_NOT_HOST', '회비에서 낸 지출의 결제자는 총무여야 해요.');
 
 /**
  * 결제자·분담자가 모두 이 방의 활성 멤버여야 한다.
@@ -228,17 +228,23 @@ function membersUsable(memberIds: readonly string[], expenseId?: string): Condit
       ...(expenseId === undefined ? [] : [expenseId, expenseId]),
       unique.length,
     ],
-    error: new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 멤버가 있습니다.'),
+    error: new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 참여자가 있어요.'),
   };
 }
 
-function expenseAt(expenseId: string, version: number): Condition[] {
+/** permission 은 버전보다 먼저 본다. 권한이 없으면 최신 버전을 다시 받아도 고칠 수 없다. */
+function expenseAt(
+  expenseId: string,
+  version: number,
+  permission: readonly Condition[],
+): Condition[] {
   return [
     {
       sql: 'EXISTS (SELECT 1 FROM expenses e WHERE e.expense_id = ? AND e.room_id = r.room_id)',
       params: [expenseId],
       error: new HttpError(404, 'EXPENSE_NOT_FOUND', '지출이 없습니다.'),
     },
+    ...permission,
     {
       sql: `EXISTS (SELECT 1 FROM expenses e
                     WHERE e.expense_id = ? AND e.room_id = r.room_id AND e.version = ?)`,
@@ -281,6 +287,27 @@ const approvalSql = (isHost: boolean, keep: string): string =>
     : `(SELECT CASE WHEN r.require_expense_approval = 1 THEN 'pending' ELSE ${keep} END
         FROM rooms r WHERE r.room_id = ?)`;
 
+/**
+ * 승인 방에서 참여자는 자기가 올린 승인 대기 지출만 고치거나 지울 수 있다. 승인된 지출이나 다른 사람의
+ * 지출을 정산에서 빼낼 수 없다. 방 설정과 승인 여부는 커밋 시점의 값으로 본다.
+ */
+async function editable({ credential, headers }: WriteContext, id: string): Promise<Condition[]> {
+  if (isHostCredential(credential)) return [];
+  return [
+    {
+      sql: `r.require_expense_approval = 0 OR EXISTS (
+              SELECT 1 FROM expenses e WHERE e.expense_id = ? AND e.room_id = r.room_id
+                AND e.approval_status = 'pending' AND e.author_key_hash = ?)`,
+      params: [id, await authorHash({ headers })],
+      error: new HttpError(
+        403,
+        'EXPENSE_NOT_EDITABLE',
+        '내가 올린 승인 대기 지출만 고치거나 지울 수 있어요. 총무에게 부탁해 주세요.',
+      ),
+    },
+  ];
+}
+
 export async function createExpense(context: WriteContext, body: unknown): Promise<Response> {
   const { db, now, room } = context;
   const fields = asFields(body, '본문', [
@@ -303,6 +330,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
   const texts = TEXT_FIELDS.map(([name, max]) => optionalText(fields[name], name, max));
   if (shares.length > MAX_ACTIVE_MEMBERS) throw badRequest('분담자가 너무 많습니다.');
   const isHost = isHostCredential(context.credential);
+  const author = await authorHash(context);
 
   return commitWrite(context, {
     action: 'expense.create',
@@ -326,8 +354,8 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
         .prepare(
           `INSERT INTO expenses (expense_id, room_id, payer_id, amount_krw, split_type,
              paid_from_pool, ${FX_COLUMNS.join(', ')}, expense_date, title, round_label, memo,
-             created_at, updated_at, approval_status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+             created_at, updated_at, author_key_hash, approval_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
              ${approvalSql(isHost, "'approved'")})`,
         )
         .bind(
@@ -342,6 +370,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
           ...texts,
           now,
           now,
+          author,
           ...(isHost ? [] : [room.room_id]),
         ),
       insertShares(context, expenseId, shares),
@@ -431,7 +460,7 @@ export async function patchExpense(
     entityId: expenseId,
     baseVersion,
     conditions: [
-      ...expenseAt(expenseId, baseVersion),
+      ...expenseAt(expenseId, baseVersion, await editable(context, expenseId)),
       unlocked,
       ...(memberIds.length > 0 ? [membersUsable(memberIds, expenseId)] : []),
       ...(payerId !== null || fromPool !== null
@@ -468,7 +497,10 @@ export async function deleteExpense(context: WriteContext, expenseId: string): P
     action: 'expense.delete',
     entityId: expenseId,
     baseVersion,
-    conditions: [...expenseAt(expenseId, baseVersion), unlocked],
+    conditions: [
+      ...expenseAt(expenseId, baseVersion, await editable(context, expenseId)),
+      unlocked,
+    ],
     room: { set: `share_row_count = share_row_count - ${OLD_SHARE_COUNT}`, params: [expenseId] },
     statements: [
       // 분담 행은 ON DELETE CASCADE 로 함께 지워진다.

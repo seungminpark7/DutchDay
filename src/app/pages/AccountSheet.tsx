@@ -1,58 +1,198 @@
+/**
+ * 로그인(선택), 새 계정, 복구 코드, 동기화, 로그아웃과 계정 삭제.
+ * 비밀번호와 복구 코드는 컴포넌트 상태에만 둔다.
+ */
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import {
+  isNewUsername,
+  NEW_USERNAME_PROBLEM,
+  newPasswordProblem,
+  normalizeRecoveryCode,
   normalizeUsername,
   passwordProblem,
   USERNAME_MAX,
   USERNAME_PROBLEM,
 } from '../../lib/account';
 import type { AccountSnapshot } from '../../lib/account-sync';
-import { ApiError } from '../../lib/api';
+import { syncedLabel } from '../../lib/format';
+import { ConfirmButton, ConfirmPanel } from '../components/Confirm';
+import { CopyButton } from '../components/CopyButton';
+import { PasswordInput } from '../components/PasswordInput';
 import { Sheet } from '../components/Sheet';
-import { Button, ErrorText, Segmented, TextInput } from '../components/ui';
+import { Button, Checkbox, ErrorText, Segmented, TextInput } from '../components/ui';
+import { useTask } from '../hooks';
 import { account } from '../services';
+import { showToast } from '../toasts';
 
-type Mode = 'signIn' | 'signUp';
+const MERGE_LABEL = '이 기기의 최근 방·저장 계좌·자주 쓰는 참여자를 계정에 합치기';
 
 const MODES = [
   { value: 'signIn', label: '로그인' },
-  { value: 'signUp', label: '처음이에요' },
+  { value: 'signUp', label: '새 계정' },
 ] as const;
+type Mode = (typeof MODES)[number]['value'];
 
-function useTask() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const run = async (task: () => Promise<void>, onDone: () => void): Promise<void> => {
-    setBusy(true);
-    setError(null);
-    try {
-      await task();
-      onDone();
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : '잠시 뒤에 다시 해 주세요.');
-    }
-    setBusy(false);
-  };
-  return { busy, error, setError, run };
+function UsernameInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <TextInput
+      label="아이디"
+      name="username"
+      autoComplete="username"
+      autoCapitalize="none"
+      autoCorrect="off"
+      spellCheck={false}
+      maxLength={USERNAME_MAX}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
 }
 
-function SignInForm({ onDone }: { onDone: () => void }) {
+function SignInForm({
+  recovered,
+  onForgot,
+  onCode,
+  onDone,
+}: {
+  /** 방금 비밀번호를 다시 정한 아이디. */
+  recovered: string;
+  onForgot: (username: string) => void;
+  onCode: (code: string) => void;
+  onDone: () => void;
+}) {
   const [mode, setMode] = useState<Mode>('signIn');
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(recovered);
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
+  // 함께 쓰는 기기에서 남의 방과 계좌가 내 계정에 섞이지 않도록 늘 꺼 두고 묻는다.
+  const [merge, setMerge] = useState(false);
+  const [hasLocalData] = useState(() => account.hasLocalData());
   const { busy, error, setError, run } = useTask();
   const joining = mode === 'signUp';
 
   const submit = (): void => {
     const name = normalizeUsername(username);
+    if (joining) {
+      if (name === null || !isNewUsername(name)) return setError(NEW_USERNAME_PROBLEM);
+      const problem = newPasswordProblem(password, name);
+      if (problem) return setError(problem);
+      if (password !== again) return setError('비밀번호가 서로 달라요.');
+      void run(async () => onCode(await account.signUp(name, password, merge)));
+      return;
+    }
     if (name === null) return setError(USERNAME_PROBLEM);
     const problem = passwordProblem(password);
     if (problem) return setError(problem);
-    if (joining && password !== again) return setError('비밀번호가 서로 달라요.');
-    void run(
-      () => (joining ? account.signUp(name, password) : account.signIn(name, password)),
-      onDone,
-    );
+    void run(() => account.signIn(name, password, merge)).then((ok) => {
+      if (!ok) return;
+      showToast('로그인했어요.');
+      onDone();
+    });
+  };
+
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy) submit();
+      }}
+    >
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
+        {recovered !== '' && (
+          <p role="status" className="text-sm font-semibold text-receive">
+            비밀번호를 다시 정했어요. 새 비밀번호로 로그인해 주세요.
+          </p>
+        )}
+        <p className="text-sm text-sub">
+          로그인하지 않아도 모든 기능을 쓸 수 있어요. 로그인하면 최근 정산 방, 저장한 계좌, 자주
+          쓰는 참여자가 다른 기기에서도 이어져요.
+        </p>
+        <Segmented
+          label="로그인 방법"
+          value={mode}
+          options={MODES}
+          onChange={(next) => {
+            setError(null);
+            setMode(next);
+          }}
+        />
+        <UsernameInput value={username} onChange={setUsername} />
+        {joining && (
+          <p className="text-sm text-sub">
+            영문 소문자로 시작하고 영문 소문자와 숫자로 3~20자. 실명이나 전화번호는 쓰지 마세요.
+          </p>
+        )}
+        <PasswordInput
+          key={mode}
+          label="비밀번호"
+          name="password"
+          autoComplete={joining ? 'new-password' : 'current-password'}
+          placeholder="8자 이상"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+        {joining && (
+          <>
+            <PasswordInput
+              label="비밀번호 확인"
+              autoComplete="new-password"
+              value={again}
+              onChange={(event) => setAgain(event.target.value)}
+            />
+            <p className="text-sm font-semibold text-send">
+              이메일을 받지 않아요. 비밀번호를 잊으면 다음 화면에서 드리는 복구 코드로만 다시 정할
+              수 있어요.
+            </p>
+          </>
+        )}
+        {hasLocalData && (
+          <Checkbox
+            label={MERGE_LABEL}
+            hint="나만 쓰는 기기일 때만 켜 주세요. 켜지 않으면 계정에 보내지 않고 이 기기에만 남겨요."
+            checked={merge}
+            onChange={setMerge}
+          />
+        )}
+        <ErrorText>{error}</ErrorText>
+        <Button variant="primary" type="submit">
+          {busy ? '잠시만요…' : joining ? '새 계정 만들기' : '로그인하기'}
+        </Button>
+        {!joining && (
+          <Button variant="plain" onClick={() => onForgot(username)}>
+            비밀번호를 잊으셨나요?
+          </Button>
+        )}
+      </fieldset>
+    </form>
+  );
+}
+
+function RecoverForm({
+  initial,
+  onBack,
+  onCode,
+}: {
+  initial: string;
+  onBack: () => void;
+  onCode: (code: string, username: string) => void;
+}) {
+  const [username, setUsername] = useState(initial);
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const { busy, error, setError, run } = useTask();
+
+  const submit = (): void => {
+    const name = normalizeUsername(username);
+    if (name === null) return setError(USERNAME_PROBLEM);
+    const cleaned = normalizeRecoveryCode(code);
+    if (cleaned === null) return setError('복구 코드를 다시 확인해 주세요. 26자예요.');
+    const problem = newPasswordProblem(password, name);
+    if (problem) return setError(problem);
+    if (password !== again) return setError('비밀번호가 서로 달라요.');
+    void run(async () => onCode(await account.recover(name, cleaned, password), name));
   };
 
   return (
@@ -65,128 +205,390 @@ function SignInForm({ onDone }: { onDone: () => void }) {
     >
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
         <p className="text-sm text-sub">
-          로그인하지 않아도 모든 기능을 쓸 수 있어요. 로그인하면 최근 정산 방과 저장한 내 계좌가
-          다른 기기에서도 이어져요.
+          보관해 둔 복구 코드로 비밀번호를 다시 정해요. 다시 정하면 모든 기기에서 로그아웃되고 새
+          복구 코드를 드려요.
         </p>
-        <Segmented
-          label="로그인 방법"
-          value={mode}
-          options={MODES}
-          onChange={(next) => {
-            setError(null);
-            setMode(next);
-          }}
-        />
+        <UsernameInput value={username} onChange={setUsername} />
         <TextInput
-          label="아이디"
-          name="username"
-          autoComplete="username"
-          autoCapitalize="none"
+          label="복구 코드"
+          autoCapitalize="characters"
+          autoCorrect="off"
           spellCheck={false}
-          maxLength={USERNAME_MAX}
-          value={username}
-          onChange={(event) => setUsername(event.target.value)}
+          maxLength={60}
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
         />
-        {joining && (
-          <p className="text-sm text-sub">
-            영문 소문자, 숫자, 밑줄(_)로 3~20자. 실명이나 전화번호는 쓰지 마세요.
-          </p>
-        )}
-        <TextInput
-          key={mode}
-          label="비밀번호"
-          type="password"
-          name="password"
-          autoComplete={joining ? 'new-password' : 'current-password'}
+        <PasswordInput
+          label="새 비밀번호"
+          autoComplete="new-password"
           placeholder="8자 이상"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
         />
-        {joining && (
-          <>
-            <TextInput
-              label="비밀번호 확인"
-              type="password"
-              autoComplete="new-password"
-              value={again}
-              onChange={(event) => setAgain(event.target.value)}
-            />
-            <p className="text-sm font-semibold text-send">
-              이메일을 받지 않아 비밀번호를 잊으면 복구할 수 없어요.
-            </p>
-          </>
-        )}
-        <p className="text-sm text-sub">
-          {joining ? '가입하면' : '로그인하면'} 이 기기의 최근 정산 방과 기억한 계좌를 계정에
-          합쳐요.
-        </p>
+        <PasswordInput
+          label="새 비밀번호 확인"
+          autoComplete="new-password"
+          value={again}
+          onChange={(event) => setAgain(event.target.value)}
+        />
         <ErrorText>{error}</ErrorText>
         <Button variant="primary" type="submit">
-          {busy ? '잠시만요…' : joining ? '가입하기' : '로그인하기'}
+          {busy ? '잠시만요…' : '비밀번호 다시 정하기'}
+        </Button>
+        <Button variant="plain" onClick={onBack}>
+          로그인으로 돌아가기
         </Button>
       </fieldset>
     </form>
   );
 }
 
-function SignedIn({ waiting, onDone }: { waiting: boolean; onDone: () => void }) {
-  const { busy, error, run } = useTask();
+/** 복구 코드는 한 번만 보여 준다. 보관했다고 확인하기 전에는 시트가 닫히지 않는다. */
+function RecoveryCodePanel({
+  code,
+  blocked,
+  confirmed,
+  onConfirm,
+  onDone,
+}: {
+  code: string;
+  /** 확인하지 않고 닫으려고 했다. */
+  blocked: boolean;
+  confirmed: boolean;
+  onConfirm: (confirmed: boolean) => void;
+  onDone: () => void;
+}) {
   return (
-    <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
+    <section aria-label="복구 코드" className="flex flex-col gap-3">
+      <p className="font-bold">복구 코드를 보관해 주세요</p>
       <p className="text-sm text-sub">
-        최근 정산 방(방 이름과 링크)과 저장한 내 계좌·카카오페이 링크를 이 계정에 암호화해 저장해요.
-        다른 기기에서 같은 아이디로 로그인하면 그대로 이어져요.
+        비밀번호를 잊으면 이 코드로만 다시 정할 수 있어요. 지금 한 번만 보여 드려요. 비밀번호 관리
+        앱이나 메모에 적어 두고 다른 사람에게는 보여 주지 마세요.
       </p>
-      <p role="status" className="text-sm font-semibold">
-        {waiting ? '아직 보내지 못한 변경이 있어요. 연결되면 다시 보내요.' : '모두 맞춰져 있어요.'}
-      </p>
-      <ErrorText>{error}</ErrorText>
-      <Button onClick={() => void run(() => account.signOut({ forget: false }), onDone)}>
-        로그아웃
+      <p className="rounded-xl bg-page p-3 font-mono text-lg font-bold select-all">{code}</p>
+      <CopyButton label="복구 코드 복사" text={code} />
+      <Checkbox label="보관했어요" checked={confirmed} onChange={onConfirm} />
+      <ErrorText>
+        {blocked && !confirmed && "먼저 복구 코드를 보관하고 '보관했어요'를 눌러 주세요."}
+      </ErrorText>
+      <Button variant="primary" disabled={!confirmed} onClick={onDone}>
+        완료
       </Button>
-      <Button
-        onClick={() => {
-          const question =
-            '로그아웃하고 이 기기의 최근 방 목록과 기억한 계좌를 지울까요? 계정과 방에는 그대로 남아요.';
-          if (window.confirm(question)) void run(() => account.signOut({ forget: true }), onDone);
-        }}
-      >
-        로그아웃하고 이 기기 목록 지우기
-      </Button>
-      <p className="text-sm text-sub">함께 쓰는 기기라면 목록까지 지워 주세요.</p>
-      <Button
-        variant="danger"
-        onClick={() => {
-          const question = [
-            '계정을 없앨까요? 되돌릴 수 없어요.',
-            '계정에 저장한 방 목록과 계좌가 지워지고 모든 기기에서 로그아웃돼요.',
-            '만든 방과 이 기기의 목록은 그대로 남아요.',
-          ].join('\n');
-          if (window.confirm(question)) void run(() => account.deleteAccount(), onDone);
-        }}
-      >
-        회원 탈퇴
-      </Button>
-    </fieldset>
+    </section>
   );
 }
 
+/** 되돌릴 수 없는 일 앞에서 비밀번호를 다시 받는다. */
+function PasswordGate({
+  question,
+  description,
+  confirmLabel,
+  danger = false,
+  onConfirm,
+  onCancel,
+}: {
+  question: string;
+  description: ReactNode;
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: (password: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [password, setPassword] = useState('');
+  const { busy, error, setError, run } = useTask();
+  return (
+    <form
+      noValidate
+      role="alertdialog"
+      aria-label={question}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy) return;
+        if (password === '') return setError('비밀번호를 입력해 주세요.');
+        void run(() => onConfirm(password));
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        event.stopPropagation();
+        onCancel();
+      }}
+    >
+      <fieldset
+        disabled={busy}
+        className="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-page p-3"
+      >
+        <p className="font-bold">{question}</p>
+        <p className="text-sm text-sub">{description}</p>
+        <PasswordInput
+          autoFocus
+          label="비밀번호 다시 입력"
+          autoComplete="current-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+        <ErrorText>{error}</ErrorText>
+        <div className="flex gap-2">
+          <Button className="flex-1" onClick={onCancel}>
+            취소
+          </Button>
+          <Button
+            type="submit"
+            variant={danger ? 'danger' : 'secondary'}
+            className="flex-1 border border-line bg-card"
+          >
+            {confirmLabel}
+          </Button>
+        </div>
+      </fieldset>
+    </form>
+  );
+}
+
+function syncLabel({ busy, waiting, syncedAt }: AccountSnapshot): string {
+  if (busy) return '동기화 중…';
+  if (waiting) return '아직 보내지 못한 변경이 있어요. 연결되면 다시 보내요.';
+  return syncedAt === null ? '아직 동기화하지 못했어요.' : syncedLabel(syncedAt, new Date());
+}
+
+function SignedIn({
+  state,
+  onCode,
+  onDone,
+}: {
+  state: AccountSnapshot;
+  onCode: (code: string) => void;
+  onDone: () => void;
+}) {
+  const { busy, error, run } = useTask();
+  const [gate, setGate] = useState<'recovery' | 'delete' | null>(null);
+  /** 로그아웃하고 지우기가 실패했다. 연결 없이 이 기기만 지울지 묻는다. */
+  const [force, setForce] = useState(false);
+  const left = [
+    state.heldRooms > 0 && `최근 방 ${state.heldRooms}개`,
+    state.localPresets && '저장 계좌·자주 쓰는 참여자',
+  ].filter((item) => item !== false);
+
+  const finish = (message: string): void => {
+    showToast(message);
+    onDone();
+  };
+  const forgetDevice = (): void => {
+    account.forgetDevice();
+    finish('이 기기의 데이터를 지웠어요.');
+  };
+  const keepLinks =
+    state.heldRooms > 0
+      ? ` 계정에 합치지 않은 방 ${state.heldRooms}개는 링크를 따로 보관하지 않았다면 다시 들어갈 수 없어요.`
+      : '';
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <p className="text-sm text-sub">
+        최근 정산 방(방 이름과 링크), 저장한 계좌, 자주 쓰는 참여자를 이 계정에 암호화해 저장해요.
+        다른 기기에서 같은 아이디로 로그인하면 그대로 이어져요.
+      </p>
+      <div className="flex items-center justify-between gap-3">
+        <p role="status" className="min-w-0 flex-1 text-sm font-semibold">
+          {syncLabel(state)}
+        </p>
+        <Button
+          className="shrink-0 whitespace-nowrap"
+          disabled={busy || state.busy}
+          onClick={() => void run(() => account.sync())}
+        >
+          동기화
+        </Button>
+      </div>
+      {left.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+          <p className="text-sm">
+            계정에 합치지 않은 {left.join(', ')} 항목이 이 기기에 있어요. 내 것일 때만 합쳐 주세요.
+          </p>
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void run(() => account.mergeLocal()).then((ok) => {
+                if (ok) showToast('계정에 합쳤어요.');
+              })
+            }
+          >
+            계정에 합치기
+          </Button>
+        </div>
+      )}
+      <ErrorText>{error}</ErrorText>
+      {gate === 'recovery' ? (
+        <PasswordGate
+          question="새 복구 코드를 만들까요?"
+          description="만들면 지금까지 쓰던 복구 코드는 더 쓸 수 없어요."
+          confirmLabel="새로 만들기"
+          onCancel={() => setGate(null)}
+          onConfirm={async (password) => onCode(await account.renewRecoveryCode(password))}
+        />
+      ) : (
+        <>
+          {state.hasRecoveryCode === false && (
+            <p role="alert" className="text-sm font-semibold text-send">
+              복구 코드가 아직 없어요. 비밀번호를 잊으면 계정을 되찾을 수 없으니 지금 만들어 주세요.
+            </p>
+          )}
+          <Button disabled={busy} onClick={() => setGate('recovery')}>
+            {state.hasRecoveryCode === false ? '복구 코드 만들기' : '복구 코드 다시 만들기'}
+          </Button>
+        </>
+      )}
+      <ConfirmButton
+        disabled={busy}
+        question="이 기기만 남기고 다른 모든 기기에서 로그아웃할까요?"
+        confirmLabel="모두 로그아웃"
+        onConfirm={() =>
+          void run(() => account.signOutOthers()).then((ok) => {
+            if (ok) showToast('다른 기기에서 모두 로그아웃했어요.');
+          })
+        }
+      >
+        다른 기기 모두 로그아웃
+      </ConfirmButton>
+      <Button
+        disabled={busy}
+        onClick={() =>
+          void run(() => account.signOut({ forget: false })).then((ok) => {
+            if (ok) finish('로그아웃했어요.');
+          })
+        }
+      >
+        로그아웃
+      </Button>
+      {force ? (
+        <ConfirmPanel
+          question={`연결하지 못했어요. 이 기기의 데이터만 지금 지울까요? 계정에 보내지 못한 변경은 사라지고, 로그아웃은 다시 연결되면 끝내요.${keepLinks}`}
+          confirmLabel="이 기기 데이터 지금 지우기"
+          onCancel={() => setForce(false)}
+          onConfirm={forgetDevice}
+        />
+      ) : (
+        <ConfirmButton
+          disabled={busy}
+          question={`로그아웃하고 이 기기의 최근 방 목록과 저장한 내용을 지울까요? 계정과 방에는 그대로 남아요.${keepLinks}`}
+          confirmLabel="로그아웃하고 지우기"
+          onConfirm={() =>
+            void run(() => account.signOut({ forget: true })).then((ok) => {
+              if (ok) finish('로그아웃하고 이 기기의 데이터를 지웠어요.');
+              else setForce(true);
+            })
+          }
+        >
+          로그아웃하고 이 기기 데이터 지우기
+        </ConfirmButton>
+      )}
+      <p className="text-sm text-sub">함께 쓰는 기기라면 이 기기 데이터까지 지워 주세요.</p>
+      {gate === 'delete' ? (
+        <PasswordGate
+          danger
+          question="계정을 삭제할까요?"
+          description="되돌릴 수 없어요. 계정에 저장한 방 목록, 계좌, 자주 쓰는 참여자가 바로 지워지고 모든 기기에서 로그아웃돼요. 만든 방과 이 기기의 목록은 그대로 남아요."
+          confirmLabel="계정 삭제"
+          onCancel={() => setGate(null)}
+          onConfirm={async (password) => {
+            await account.deleteAccount(password);
+            finish('계정을 삭제했어요.');
+          }}
+        />
+      ) : (
+        <Button variant="danger" disabled={busy} onClick={() => setGate('delete')}>
+          계정 삭제
+        </Button>
+      )}
+    </div>
+  );
+}
+
+type View = 'home' | 'recover' | 'code';
+
 export function AccountSheet({
-  account: { username: current, waiting },
+  account: state,
   onClose,
 }: {
   account: AccountSnapshot;
   onClose: () => void;
 }) {
   // 로그인·로그아웃이 끝나고 닫히기 전에 반대쪽 화면이 비치지 않게, 열 때의 상태를 유지한다.
-  const [username] = useState(current);
+  const [username] = useState(state.username);
+  const [view, setView] = useState<View>('home');
+  const [code, setCode] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  /** 비밀번호를 잊은 아이디. 코드를 다시 정하면 로그인 폼에 채운다. */
+  const [forgotten, setForgotten] = useState('');
+  const [recovered, setRecovered] = useState('');
+
+  const showCode = (value: string): void => {
+    setCode(value);
+    setConfirmed(false);
+    setBlocked(false);
+    setView('code');
+  };
+  const close = (): void => {
+    if (view === 'code' && !confirmed) setBlocked(true);
+    else onClose();
+  };
+  const finishCode = (): void => {
+    setCode('');
+    if (username === null && recovered === '') {
+      showToast('새 계정을 만들었어요.');
+      onClose();
+    } else {
+      setView('home');
+    }
+  };
+
+  const content = (): ReactNode => {
+    if (view === 'code') {
+      return (
+        <RecoveryCodePanel
+          code={code}
+          blocked={blocked}
+          confirmed={confirmed}
+          onConfirm={setConfirmed}
+          onDone={finishCode}
+        />
+      );
+    }
+    if (username !== null) return <SignedIn state={state} onCode={showCode} onDone={onClose} />;
+    if (view === 'recover') {
+      return (
+        <RecoverForm
+          initial={forgotten}
+          onBack={() => setView('home')}
+          onCode={(value, name) => {
+            setRecovered(name);
+            showCode(value);
+          }}
+        />
+      );
+    }
+    return (
+      <SignInForm
+        recovered={recovered}
+        onForgot={(name) => {
+          setForgotten(name);
+          setView('recover');
+        }}
+        onCode={(value) => {
+          setRecovered('');
+          showCode(value);
+        }}
+        onDone={onClose}
+      />
+    );
+  };
+
   return (
-    <Sheet title={username ?? '로그인 (선택)'} onClose={onClose}>
-      {username === null ? (
-        <SignInForm onDone={onClose} />
-      ) : (
-        <SignedIn waiting={waiting} onDone={onClose} />
-      )}
+    <Sheet
+      title={username ?? (view === 'recover' ? '비밀번호 다시 정하기' : '로그인 (선택)')}
+      onClose={close}
+    >
+      {content()}
     </Sheet>
   );
 }

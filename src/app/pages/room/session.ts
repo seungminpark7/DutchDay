@@ -41,8 +41,10 @@ export function useWrite({ refresh, reload }: RoomSession) {
     } catch (caught) {
       setError(writeMessage(caught));
       if (caught instanceof ApiError) {
-        if (caught.status === 409) await refresh();
-        if (caught.status === 401 || caught.status === 403) reload();
+        // 고칠 수 없는 지출은 링크가 틀린 것이 아니라 그사이에 승인된 것이다.
+        const changed = caught.status === 409 || caught.code === 'EXPENSE_NOT_EDITABLE';
+        if (changed) await refresh();
+        else if (caught.status === 401 || caught.status === 403) reload();
       }
       return false;
     } finally {

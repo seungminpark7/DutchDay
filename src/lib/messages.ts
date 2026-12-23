@@ -7,6 +7,7 @@ import { foreignLabel } from './currency';
 import { ONE_PORTION, portionLabel } from './expense-form';
 import { formatWon, localDate } from './format';
 import { isKakaoPayLink } from './kakaopay';
+import { withHonorific } from './names';
 import {
   activeMembers,
   approvedOf,
@@ -174,7 +175,7 @@ export function buildPersonalMessage(
   const adjusted = balance ? balance.net_krw - balance.raw_net_krw : 0;
 
   return join([
-    [...header(view), `${name(memberId)} 님 정산 내역`],
+    [...header(view), `${withHonorific(name(memberId))} 정산 내역`],
     [
       '■ 함께한 지출',
       ...(items.length > 0
@@ -197,7 +198,7 @@ export function buildPersonalMessage(
       ? [
           total('보낼 돈', outgoing),
           ...outgoing.flatMap((line) => [
-            `- ${name(line.to_member_id)} 님: ${lineAmount(line)}`,
+            `- ${withHonorific(name(line.to_member_id))}: ${lineAmount(line)}`,
             ...(payInfo && line.remaining_krw > 0
               ? payLines(payInfo, line.to_member_id).map((text) => `  ${text}`)
               : []),
@@ -207,7 +208,9 @@ export function buildPersonalMessage(
     incoming.length > 0
       ? [
           total('받을 돈', incoming),
-          ...incoming.map((line) => `- ${name(line.from_member_id)} 님: ${lineAmount(line)}`),
+          ...incoming.map(
+            (line) => `- ${withHonorific(name(line.from_member_id))}: ${lineAmount(line)}`,
+          ),
         ]
       : [],
     outgoing.length === 0 && incoming.length === 0 ? ['■ 정산 결과', '- 주고받을 돈이 없어요'] : [],

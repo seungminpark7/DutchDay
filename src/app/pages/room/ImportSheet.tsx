@@ -23,6 +23,7 @@ import type { ImportJob } from '../../../lib/import-send';
 import { MAX_EXPENSES } from '../../../lib/quick';
 import { activeMembers, hostId } from '../../../lib/room-view';
 import { downloadBlob } from '../../download';
+import { ConfirmPanel } from '../../components/Confirm';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, SelectInput, Won } from '../../components/ui';
 import { api } from '../../services';
@@ -56,6 +57,8 @@ export function ImportSheet({
   const [toggled, setToggled] = useState<ReadonlySet<number>>(new Set());
   const [job, setJob] = useState<ImportJob | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 넣다가 만 채로 닫으려고 해 한 번 더 묻는 중이다. */
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** 넣은 지출이 총무의 승인을 기다리는 방인지. */
   const needsApproval = !isHost && view.room.require_expense_approval;
@@ -164,14 +167,7 @@ export function ImportSheet({
   };
 
   const close = (): void => {
-    if (
-      job &&
-      !window.confirm(
-        `${job.items.length}건 중 ${job.done}건만 넣었어요. 그만할까요? 같은 파일을 다시 열면 이미 넣은 줄은 빼고 보여 드려요.`,
-      )
-    ) {
-      return;
-    }
+    if (job && !leaving) return setLeaving(true);
     if (job) void refresh();
     onClose();
   };
@@ -201,6 +197,15 @@ export function ImportSheet({
         loaded && (
           <>
             <ErrorText>{error}</ErrorText>
+            {leaving && job && (
+              <ConfirmPanel
+                question={`${job.items.length}건 중 ${job.done}건만 넣었어요. 그만할까요? 같은 파일을 다시 열면 이미 넣은 줄은 빼고 보여 드려요.`}
+                confirmLabel="그만하기"
+                cancelLabel="계속 넣기"
+                onCancel={() => setLeaving(false)}
+                onConfirm={close}
+              />
+            )}
             <Button
               variant="primary"
               disabled={busy || view.room.is_locked || (job === null && selected.length === 0)}

@@ -1,6 +1,8 @@
 import { deleteExpense, editExpense } from '../../../lib/quick';
+import { ConfirmButton } from '../../components/Confirm';
 import { Button, Card, Won } from '../../components/ui';
 import { useQuickStore } from '../../stores/useQuickStore';
+import { showToast } from '../../toasts';
 
 export function ExpenseListCard() {
   const { expenses, members } = useQuickStore(({ draft }) => draft);
@@ -24,30 +26,33 @@ export function ExpenseListCard() {
                   <Won amount={expense.amountKrw} />
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 text-sm text-sub">
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <span className="min-w-0 flex-1 text-sm text-sub">
                   {name(expense.payerId)} 결제 · {count}명 ·{' '}
                   {expense.split.type === 'equal' ? '균등' : '직접 지정'}
                 </span>
-                <span className="flex shrink-0">
+                <span className="contents">
                   <Button
                     variant="plain"
+                    className="shrink-0 whitespace-nowrap"
                     aria-label={`${label} 수정`}
                     onClick={() => update((draft) => editExpense(draft, expense.id))}
                   >
                     수정
                   </Button>
-                  <Button
+                  <ConfirmButton
                     variant="danger"
+                    className="shrink-0 whitespace-nowrap"
                     aria-label={`${label} 삭제`}
-                    onClick={() => {
-                      if (window.confirm(`${label} 지출을 지울까요?`)) {
-                        update((draft) => deleteExpense(draft, expense.id));
-                      }
+                    question={`${label} 지출을 지울까요?`}
+                    confirmLabel="지우기"
+                    onConfirm={() => {
+                      update((draft) => deleteExpense(draft, expense.id));
+                      showToast('지출을 지웠어요.');
                     }}
                   >
                     삭제
-                  </Button>
+                  </ConfirmButton>
                 </span>
               </div>
             </li>

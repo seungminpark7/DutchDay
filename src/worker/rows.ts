@@ -66,6 +66,8 @@ export interface ExpenseRow {
   round_label: string | null;
   title: string | null;
   approval_status: ApprovalStatus;
+  /** 지출을 올린 기기의 키 해시. 밖으로 내보내지 않는다. */
+  author_key_hash: string | null;
   version: number;
   created_at: number;
   updated_at: number;

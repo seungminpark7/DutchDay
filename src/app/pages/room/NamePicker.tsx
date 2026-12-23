@@ -41,7 +41,11 @@ export function NamePicker({
           고를 수 있는 이름이 없어요. 총무에게 이름을 추가해 달라고 해 주세요.
         </p>
       )}
-      {!isHost && <p className="text-sm text-sub">총무라면 보관해 둔 총무 링크로 들어와 주세요.</p>}
+      {!isHost && (
+        <p className="text-sm text-sub">
+          총무라면 로그인하거나 보관해 둔 총무 링크로 들어와 주세요.
+        </p>
+      )}
       <Button variant="plain" onClick={onSkip}>
         건너뛰기
       </Button>

@@ -9,11 +9,9 @@ import {
   newPhone,
   openSettings,
   openTab,
+  confirmIn,
+  lockRoom,
 } from './helpers';
-
-test.beforeEach(({ page }) => {
-  page.on('dialog', (dialog) => void dialog.accept());
-});
 
 /** 두 줄에 걸쳐 그려진 금액. */
 const brokenAmounts = (page: Page): Promise<string[]> =>
@@ -92,9 +90,11 @@ test('설정에서 한 일은 설정 시트 안에서 결과를 알려 준다', 
   await expect(settings.getByText('저장했어요.')).toBeVisible();
 
   await settings.getByRole('button', { name: '초대 링크 새로 만들기' }).click();
+  await confirmIn(settings, '새로 만들기');
   const done = settings.getByText('초대 링크를 다시 복사해 보내 주세요', { exact: false });
   await expect(done).toBeInViewport();
   await settings.getByRole('button', { name: '총무 링크 새로 만들기' }).click();
+  await confirmIn(settings, '새로 만들기');
   await expect(
     settings.getByText('다른 사람에게는 보내지 마세요', { exact: false }),
   ).toBeInViewport();
@@ -119,8 +119,7 @@ test('확정한 방의 지출 줄은 흐려지지 않는다', async ({ page }) =
   await createRoom(page);
   await addExpense(page, '30000', '저녁');
   const settings = await openSettings(page);
-  await settings.getByRole('button', { name: '정산 확정하기' }).click();
-  await expect(settings.getByRole('button', { name: '확정 해제' })).toBeVisible();
+  await lockRoom(settings);
   await page.reload();
   await expect(expenseRow(page, '저녁')).toBeDisabled();
   await expect(expenseRow(page, '저녁')).toHaveCSS('opacity', '1');

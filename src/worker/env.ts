@@ -3,11 +3,18 @@ export interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
+/** 이번 요청을 받아도 되면 true. 바인딩이 없으면(로컬·테스트) 제한하지 않는다. */
+export async function limit(limiter: RateLimiter | undefined, key: string): Promise<boolean> {
+  return !limiter || (await limiter.limit({ key })).success;
+}
+
 export interface Env {
   readonly DB: D1Database;
   /** 로컬 개발·테스트에는 없을 수 있다. 없으면 제한하지 않는다. */
   readonly API_RATE_LIMITER?: RateLimiter;
   readonly CREATE_RATE_LIMITER?: RateLimiter;
+  /** 영수증 사용 코드를 짐작해 보는 것을 막는다. */
+  readonly OCR_VERIFY_RATE_LIMITER?: RateLimiter;
   /** 영수증 OCR 용 Worker 시크릿. 없으면 OCR 만 꺼지고 나머지는 그대로 동작한다. */
   readonly GEMINI_API_KEY?: string;
   /** 있으면 이 사용 코드를 아는 사람만 영수증 인식을 쓴다. Worker 시크릿. 없으면 누구나 쓴다. */

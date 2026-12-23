@@ -49,6 +49,11 @@ name = "CREATE_RATE_LIMITER"
 namespace_id = "8102"
 simple = { limit = 10, period = 60 }
 
+[[env.preview.ratelimits]]
+name = "OCR_VERIFY_RATE_LIMITER"
+namespace_id = "8103"
+simple = { limit = 5, period = 60 }
+
 # ─── Production ─────────────────────────────────────────────
 [env.production]
 name = "dutchday"
@@ -73,3 +78,8 @@ simple = { limit = 120, period = 60 }
 name = "CREATE_RATE_LIMITER"
 namespace_id = "8202"
 simple = { limit = 10, period = 60 }
+
+[[env.production.ratelimits]]
+name = "OCR_VERIFY_RATE_LIMITER"
+namespace_id = "8203"
+simple = { limit = 5, period = 60 }

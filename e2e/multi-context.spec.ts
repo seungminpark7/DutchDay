@@ -25,6 +25,8 @@ import {
   storageDump,
   storedRoom,
   VERSION_HEADER,
+  confirmIn,
+  lockRoom,
 } from './helpers';
 import type { Room } from './helpers';
 
@@ -38,8 +40,10 @@ async function phone(
   await allowClipboard(context, browserName);
   const errors: string[] = [];
   context.on('page', (page) => {
-    page.on('dialog', (dialog) => void dialog.accept());
     page.on('pageerror', (error) => errors.push(error.message));
+    page.on('console', (message) => {
+      if (message.text().includes('Content Security Policy')) errors.push(message.text());
+    });
   });
   await use(context);
   await context.close();
@@ -478,8 +482,7 @@ test('6) 회비·외화·선차감·영수증 → 확정 스냅샷 → 전달 �
   await registerHostAccount(host, room);
   await host.reload();
   const settings = await openSettings(host);
-  await settings.getByRole('button', { name: '정산 확정하기' }).click();
-  await expect(settings.getByRole('button', { name: '확정 해제' })).toBeVisible();
+  await lockRoom(settings);
 
   const view = await roomView(host, room);
   expect(view.settlement.basis).toBe('snapshot');
@@ -528,7 +531,7 @@ test('6) 회비·외화·선차감·영수증 → 확정 스냅샷 → 전달 �
   const file = await waiting;
   expect(file.suggestedFilename()).toMatch(/^DutchDay_제주_여행_\d{8}\.xlsx$/);
   const sheets = await readXlsxFile(await readFile(await file.path()));
-  expect(sheets.map((sheet) => sheet.sheet)).toEqual(['정산 요약', '지출 상세', '멤버별 분담']);
+  expect(sheets.map((sheet) => sheet.sheet)).toEqual(['정산 요약', '지출 상세', '참여자별 분담']);
   const text = JSON.stringify(sheets);
   for (const word of ['라멘', '고깃집', '흑돼지 식당']) expect(text).toContain(word);
   expect(text).not.toContain(FAKE_ACCOUNT);
@@ -542,6 +545,7 @@ test('7) 총무가 방을 지우면 참여자는 다시 볼 수 없다', async (
 
   const settings = await openSettings(host);
   await settings.getByRole('button', { name: '방 즉시 삭제' }).click();
+  await confirmIn(settings, '삭제하기');
   await expect(host.getByRole('heading', { name: '초대 링크로 들어가기' })).toBeVisible();
 
   // A 는 보던 화면으로 돌아오고, B 는 새로고침한다.

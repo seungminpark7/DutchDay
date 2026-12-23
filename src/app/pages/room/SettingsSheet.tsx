@@ -1,4 +1,4 @@
-/** 방 설정. 총무 키가 없으면 읽기·복사 항목만 보인다. 앱 안에 관리자 기능은 없다. */
+/** 방 설정. 총무 권한이 없으면 읽기·복사 항목만 보인다. 앱 안에 관리자 기능은 없다. */
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -16,10 +16,13 @@ import { reissueKeys } from '../../../lib/reissue';
 import type { ReissueTarget } from '../../../lib/reissue';
 import { dateLabel, isPending } from '../../../lib/room-view';
 import { textProblem, textProblemMessage, TITLE_MAX } from '../../../lib/text';
+import { ConfirmButton } from '../../components/Confirm';
 import { CopyButton } from '../../components/CopyButton';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, Segmented, Switch, TextInput } from '../../components/ui';
+import { useAccount, useRoomSave } from '../../hooks';
 import { api, appUrl, reissues, rooms, storage } from '../../services';
+import { showToast } from '../../toasts';
 import { MemberSettings } from './MemberSettings';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
@@ -153,19 +156,20 @@ function LockSection({ session }: { session: RoomSession }) {
           확정된 방이에요. {dateLabel(localDate(new Date(room.expires_at)))}까지 보관한 뒤 삭제돼요.
         </p>
         <ErrorText>{error}</ErrorText>
-        <Button
+        <ConfirmButton
           disabled={busy}
-          onClick={() => {
-            const warning =
-              '확정을 해제하면 고정해 둔 송금 계획(스냅샷)이 무효가 돼요. 기록한 송금은 남아요. 해제할까요?';
-            if (!window.confirm(warning)) return;
+          question="확정을 해제하면 고정해 둔 송금 계획(스냅샷)이 무효가 돼요. 기록한 송금은 남아요. 해제할까요?"
+          confirmLabel="해제하기"
+          onConfirm={() =>
             void run(() =>
               api.unlockRoom(roomId, keys, { opId: createToken(), version: room.version }),
-            );
-          }}
+            ).then((ok) => {
+              if (ok) showToast('정산 확정을 해제했어요.');
+            })
+          }
         >
           확정 해제
-        </Button>
+        </ConfirmButton>
       </>
     );
   }
@@ -185,21 +189,25 @@ function LockSection({ session }: { session: RoomSession }) {
         </p>
       )}
       <ErrorText>{error}</ErrorText>
-      <Button
+      <ConfirmButton
         disabled={busy || pending > 0 || waiting > 0}
-        onClick={() => {
-          if (!window.confirm('지금 내용으로 정산을 확정할까요? 30일 뒤 방이 삭제돼요.')) return;
+        danger={false}
+        question="지금 내용으로 정산을 확정할까요? 30일 뒤 방이 삭제돼요."
+        confirmLabel="확정하기"
+        onConfirm={() =>
           void run(() =>
             api.lockRoom(roomId, keys, {
               opId: createToken(),
               version: room.version,
               revision: room.revision,
             }),
-          );
-        }}
+          ).then((ok) => {
+            if (ok) showToast('정산을 확정했어요.');
+          })
+        }
       >
         정산 확정하기
-      </Button>
+      </ConfirmButton>
     </>
   );
 }
@@ -210,6 +218,12 @@ const REISSUED: Record<ReissueTarget, string> = {
   host: '새 링크를 만들었어요. 총무 링크를 다시 보관해 주세요. 다른 사람에게는 보내지 마세요.',
   both: '새 링크를 만들었어요. 초대 링크와 총무 링크를 모두 다시 보관해 주세요.',
 };
+/** 총무 링크가 계정에 저장되는 방에서는 따로 보관하라고 하지 않는다. */
+const REISSUED_IN_ACCOUNT: Record<ReissueTarget, string> = {
+  invite: REISSUED.invite,
+  host: '새 총무 링크가 내 계정에 자동 저장돼요.',
+  both: '새 링크를 만들었어요. 초대 링크를 다시 보내 주세요. 새 총무 링크가 내 계정에 자동 저장돼요.',
+};
 
 function LinkSection({ session }: { session: RoomSession }) {
   const { roomId, view, keys, isHost, reload } = session;
@@ -219,9 +233,11 @@ function LinkSection({ session }: { session: RoomSession }) {
   const running = useRef(false);
   const { inviteKey, hostKey } = keys;
   const unfinished = reissues.get(roomId) !== undefined;
+  const save = useRoomSave(roomId);
+  const inAccount = save === 'saved' || save === 'saving';
 
-  const reissue = async (target: ReissueTarget, warning: string): Promise<void> => {
-    if (running.current || !window.confirm(warning)) return;
+  const reissue = async (target: ReissueTarget): Promise<void> => {
+    if (running.current) return;
     running.current = true;
     setBusy(true);
     setError(null);
@@ -253,11 +269,13 @@ function LinkSection({ session }: { session: RoomSession }) {
       {isHost && hostKey && (
         <>
           <CopyButton
-            label="총무 링크 다시 보관"
+            label={inAccount ? '총무 링크 복사 (백업용)' : '총무 링크 다시 보관'}
             text={buildRoomLink(appUrl(), { roomId, hostKey, ...(inviteKey && { inviteKey }) })}
           />
           <p className="text-sm text-sub">
-            총무 링크는 카톡 &lsquo;나와의 채팅&rsquo;에만 보관하세요.
+            {inAccount
+              ? '총무 링크는 내 계정에 저장돼요. 다른 사람에게는 보내지 마세요.'
+              : "총무 링크는 카톡 '나와의 채팅'에만 보관하세요."}
           </p>
           {unfinished && (
             <p role="status" className="text-sm font-semibold text-send">
@@ -267,31 +285,29 @@ function LinkSection({ session }: { session: RoomSession }) {
           {/* 누른 버튼이 화면 아래쪽이어도 보이게 버튼 위에 둔다. */}
           {done && (
             <p role="status" className="text-sm font-semibold text-receive">
-              {REISSUED[done]}
+              {(inAccount ? REISSUED_IN_ACCOUNT : REISSUED)[done]}
             </p>
           )}
-          <Button
+          <ConfirmButton
             disabled={busy}
-            onClick={() =>
-              void reissue(
-                'invite',
-                '초대 링크를 새로 만들면 지금 링크로는 들어올 수 없어요. 만들까요?',
-              )
-            }
+            question="초대 링크를 새로 만들면 지금 링크로는 들어올 수 없어요. 만들까요?"
+            confirmLabel="새로 만들기"
+            onConfirm={() => void reissue('invite')}
           >
             초대 링크 새로 만들기
-          </Button>
-          <Button
+          </ConfirmButton>
+          <ConfirmButton
             disabled={busy}
-            onClick={() =>
-              void reissue(
-                'host',
-                '총무 링크를 새로 만들면 지금 총무 링크는 쓸 수 없어요. 만든 뒤 꼭 다시 보관해 주세요.',
-              )
-            }
+            question={`총무 링크를 새로 만들면 지금 총무 링크는 쓸 수 없어요. ${
+              inAccount
+                ? '새 총무 링크가 내 계정에 자동 저장돼요.'
+                : '만든 뒤 꼭 다시 보관해 주세요.'
+            }`}
+            confirmLabel="새로 만들기"
+            onConfirm={() => void reissue('host')}
           >
             총무 링크 새로 만들기
-          </Button>
+          </ConfirmButton>
           <ErrorText>{error}</ErrorText>
         </>
       )}
@@ -332,7 +348,7 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
   return (
     <>
       <p className="text-sm text-sub">
-        같은 멤버와 설정으로 새 방을 만들어요. 계좌, 카카오페이 링크, 회비와 송금 기록, 승인 대기
+        같은 참여자와 설정으로 새 방을 만들어요. 계좌, 카카오페이 링크, 회비와 송금 기록, 승인 대기
         지출은 옮기지 않아요.
       </p>
       {plan === null ? (
@@ -345,7 +361,7 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
           />
           <Switch
             label="지출 내역도 함께 복사"
-            description="끄면 멤버와 설정만 옮겨요."
+            description="끄면 참여자와 설정만 옮겨요."
             checked={includeExpenses}
             onChange={setIncludeExpenses}
           />
@@ -369,7 +385,6 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
   const [error, setError] = useState<string | null>(null);
 
   const remove = async (): Promise<void> => {
-    if (!window.confirm('방을 지금 삭제할까요? 모든 참여자가 더는 볼 수 없어요.')) return;
     setBusy(true);
     setError(null);
     try {
@@ -385,15 +400,22 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
     rooms.remove(roomId);
     reissues.remove(roomId);
     createExpenseDrafts(storage, roomId).clearAll();
+    showToast('방을 삭제했어요.');
     await navigate('/', { replace: true });
   };
 
   return (
     <>
       <ErrorText>{error}</ErrorText>
-      <Button variant="danger" disabled={busy} onClick={() => void remove()}>
+      <ConfirmButton
+        variant="danger"
+        disabled={busy}
+        question="방을 지금 삭제할까요? 모든 참여자가 더는 볼 수 없어요."
+        confirmLabel="삭제하기"
+        onConfirm={() => void remove()}
+      >
         방 즉시 삭제
-      </Button>
+      </ConfirmButton>
     </>
   );
 }
@@ -414,12 +436,13 @@ export function SettingsSheet({
   const roomWrite = useWrite(session);
   // RoomForm 은 저장하면 새 버전으로 다시 만들어지므로 결과는 여기서 들고 있는다.
   const [roomSaved, setRoomSaved] = useState(false);
+  const signedIn = useAccount().username !== null;
   return (
     <Sheet title="설정" onClose={onClose}>
       <Button onClick={onPickName}>내 이름 바꾸기</Button>
       {!isHost && (
         <p className="text-sm text-sub">
-          방 설정, 멤버와 계좌, 정산 확정, 삭제는 총무 링크를 가진 사람만 할 수 있어요.
+          방 설정, 참여자와 계좌, 정산 확정, 삭제는 총무 링크를 가진 사람만 할 수 있어요.
         </p>
       )}
       {isHost && (
@@ -433,7 +456,7 @@ export function SettingsSheet({
           />
         </Section>
       )}
-      <Section title="멤버와 계좌">
+      <Section title="참여자와 계좌">
         <MemberSettings session={session} />
       </Section>
       <Section title="지출 한꺼번에 넣기">
@@ -467,14 +490,25 @@ export function SettingsSheet({
             초대 링크를 가진 사람은 송금 화면에서 받는 사람의 전체 계좌번호와 카카오페이 링크를 볼
             수 있어요.
           </li>
-          <li>
-            &lsquo;이 기기에 내 계좌 기억하기&rsquo;를 켜고 저장하면 그 계좌와 카카오페이 링크를 이
-            기기의 브라우저에도 저장해요. 계좌 등록 화면에서 언제든 지울 수 있어요.
-          </li>
-          <li>
-            로그인(선택)하면 최근 방 목록과 기억한 계좌를 계정에도 암호화해 저장해요. 탈퇴하면
-            지워져요.
-          </li>
+          {signedIn ? (
+            <li>
+              로그인한 동안 저장한 계좌(최대 5개)와 자주 쓰는 참여자는 이 브라우저에 남기지 않고 내
+              계정에만 암호화해 저장해요. 최근 방 목록은 계정에도 암호화해 저장해요. 계정을 삭제하면
+              계정에 저장한 것은 바로 지워져요.
+            </li>
+          ) : (
+            <>
+              <li>
+                &lsquo;이 기기에 계좌 저장하기&rsquo;를 켜고 저장한 계좌(최대 5개)와 자주 쓰는
+                참여자는 이 기기의 브라우저에 저장해요. 언제든 지울 수 있어요.
+              </li>
+              <li>
+                로그인(선택)하면 최근 방 목록을 계정에도 암호화해 저장하고, 계좌와 자주 쓰는
+                참여자는 브라우저 대신 계정에만 저장해요. 계정을 삭제하면 계정에 저장한 것은 바로
+                지워져요.
+              </li>
+            </>
+          )}
           <li>
             문제를 확인할 수 있게 변경 시각과 종류만 남겨요. 이름, 금액, 계좌는 남기지 않아요.
           </li>

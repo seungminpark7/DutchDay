@@ -17,8 +17,7 @@ import {
 } from './helpers';
 import type { Room } from './helpers';
 
-test.beforeEach(async ({ page, context, browserName }) => {
-  page.on('dialog', (dialog) => void dialog.accept());
+test.beforeEach(async ({ context, browserName }) => {
   await allowClipboard(context, browserName);
 });
 
@@ -102,7 +101,7 @@ test('엑셀 내려받기: 파일 이름, 3개 시트, 계좌는 고른 때에�
   expect(plain.sheets.map((sheet) => sheet.sheet)).toEqual([
     '정산 요약',
     '지출 상세',
-    '멤버별 분담',
+    '참여자별 분담',
   ]);
   expect(plain.text).toContain('저녁');
   for (const secret of [FAKE_ACCOUNT, LINK, '김지영']) expect(plain.text).not.toContain(secret);

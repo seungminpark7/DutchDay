@@ -92,6 +92,7 @@ async function tryKey(api: ApiClient, roomId: string, keys: RoomKeys): Promise<R
 export async function openRoom(deps: AccessDependencies, roomId: string): Promise<Access> {
   const { api, rooms, pending, reissues } = deps;
   const stored = rooms.get(roomId);
+  const author = stored?.authorKey === undefined ? {} : { authorKey: stored.authorKey };
   const link = pending.get(roomId);
   const reissue = reissues.get(roomId);
   const incoming: Record<KeyName, (string | undefined)[]> = {
@@ -109,7 +110,7 @@ export async function openRoom(deps: AccessDependencies, roomId: string): Promis
     for (const key of incoming[name]) {
       if (key === undefined || key === stored?.[name]) continue;
       tried = true;
-      const view = await tryKey(api, roomId, { [name]: key });
+      const view = await tryKey(api, roomId, { [name]: key, ...author });
       if (view) {
         verified[name] = key;
         views[name] = view;
@@ -124,14 +125,14 @@ export async function openRoom(deps: AccessDependencies, roomId: string): Promis
   const inviteKey = verified.inviteKey ?? stored?.inviteKey;
   if (hostKey !== undefined && !views.hostKey) {
     tried = true;
-    const view = await tryKey(api, roomId, { hostKey });
+    const view = await tryKey(api, roomId, { hostKey, ...author });
     if (view) views.hostKey = view;
   }
   const isHost = views.hostKey !== undefined;
   let view = views.hostKey ?? views.inviteKey;
   if (!view && inviteKey !== undefined) {
     tried = true;
-    view = (await tryKey(api, roomId, { inviteKey })) ?? undefined;
+    view = (await tryKey(api, roomId, { inviteKey, ...author })) ?? undefined;
   }
 
   // 여기까지 왔으면 모든 답이 확정이다. 확인 전 키는 더 들고 있지 않는다.
@@ -140,6 +141,7 @@ export async function openRoom(deps: AccessDependencies, roomId: string): Promis
   if (!view) return { status: 'denied' };
 
   rooms.remember({ roomId, title: view.room.title, ...verified });
+  const authorKey = rooms.get(roomId)?.authorKey;
   // 재발급한 새 키가 저장됐거나, 옛 키가 아직 살아 있으면(적용되지 않음) 기록을 지운다.
   reissues.remove(roomId);
   return {
@@ -148,6 +150,7 @@ export async function openRoom(deps: AccessDependencies, roomId: string): Promis
     keys: {
       ...(inviteKey !== undefined && { inviteKey }),
       ...(isHost && { hostKey }),
+      ...(authorKey !== undefined && { authorKey }),
     },
     isHost,
     rejectedLink,

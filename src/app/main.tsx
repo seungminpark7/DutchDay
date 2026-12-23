@@ -20,6 +20,8 @@ document.addEventListener('visibilitychange', () => {
   refreshedAt = Date.now();
   account.refresh();
 });
+// 끊긴 동안 밀린 변경과 로그아웃을 연결되는 대로 끝낸다.
+window.addEventListener('online', () => account.refresh());
 
 const root = document.getElementById('root');
 if (root) {

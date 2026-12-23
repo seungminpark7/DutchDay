@@ -3,6 +3,7 @@ import type { RoomExpense } from '../../../lib/api-types';
 import { createToken } from '../../../lib/ids';
 import {
   activeMembers,
+  canEditExpense,
   dateLabel,
   expenseTags,
   groupExpenses,
@@ -10,8 +11,10 @@ import {
   memberName,
   totalOf,
 } from '../../../lib/room-view';
+import { ConfirmButton } from '../../components/Confirm';
 import { Button, Card, ErrorText, Won } from '../../components/ui';
 import { api } from '../../services';
+import { showToast } from '../../toasts';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
 
@@ -23,9 +26,9 @@ function ApprovalButtons({ session, expense }: { session: RoomSession; expense: 
   const options = () => ({ opId: createToken(), version: expense.version });
   return (
     <div className="flex flex-col gap-1 pb-2">
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button
-          className="flex-1"
+          className="flex-1 whitespace-nowrap"
           aria-label={`승인: ${title}`}
           disabled={busy}
           onClick={() =>
@@ -34,18 +37,23 @@ function ApprovalButtons({ session, expense }: { session: RoomSession; expense: 
         >
           승인
         </Button>
-        <Button
+        <ConfirmButton
           variant="danger"
-          className="flex-1 border border-line"
+          className="flex-1 border border-line whitespace-nowrap"
           aria-label={`반려: ${title}`}
           disabled={busy}
-          onClick={() => {
-            if (!window.confirm('이 지출을 반려할까요? 목록에서 지워져요.')) return;
-            void run(() => api.deleteExpense(roomId, expense.expense_id, keys, options()));
-          }}
+          question="이 지출을 반려할까요? 목록에서 지워져요."
+          confirmLabel="반려하기"
+          onConfirm={() =>
+            void run(() => api.deleteExpense(roomId, expense.expense_id, keys, options())).then(
+              (ok) => {
+                if (ok) showToast('지출을 반려했어요.');
+              },
+            )
+          }
         >
           반려
-        </Button>
+        </ConfirmButton>
       </div>
       <ErrorText>{error}</ErrorText>
     </div>
@@ -88,6 +96,11 @@ export function ExpensesTab({
           {isHost ? '설정에서 확정을 해제해 주세요.' : '총무에게 확정 해제를 부탁해 주세요.'}
         </p>
       )}
+      {!isHost && !locked && room.require_expense_approval && expenses.length > 0 && (
+        <p className="px-4 text-sm text-sub">
+          총무가 승인하기 전까지, 이 기기에서 올린 지출만 고치거나 지울 수 있어요.
+        </p>
+      )}
       {expenses.length === 0 && (
         <Card>
           <p>아직 지출이 없어요. 아래 버튼으로 첫 지출을 적어 주세요.</p>
@@ -110,8 +123,8 @@ export function ExpensesTab({
                   <li key={expense.expense_id}>
                     <button
                       type="button"
-                      disabled={locked}
-                      // 확정돼 잠긴 지출도 읽는 내용이라 흐리게 하지 않는다.
+                      disabled={!canEditExpense(room, isHost, expense)}
+                      // 확정됐거나 고칠 수 없는 지출도 읽는 내용이라 흐리게 하지 않는다.
                       className="flex min-h-14 w-full items-center justify-between gap-3 py-1 text-left disabled:opacity-100"
                       onClick={() => onEdit(expense.expense_id)}
                     >

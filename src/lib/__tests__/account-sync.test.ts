@@ -2,88 +2,138 @@ import { describe, expect, it, vi } from 'vitest';
 import { createAccountSync } from '../account-sync';
 import { ApiError } from '../api';
 import type { ApiClient } from '../api';
-import type { SyncedAccount, SyncedRoom } from '../api-types';
+import type { AccountView, SyncedAccount, SyncedPeople, SyncedRoom } from '../api-types';
+import { createPeople, saveGroup } from '../people';
+import { MAX_SAVED_ACCOUNTS } from '../preset-limits';
 import { MAX_RECENT_ROOMS, createRecentRooms } from '../recent-rooms';
-import { createSavedAccount } from '../saved-account';
+import { createSavedAccounts, putAccount, removeAccount } from '../saved-account';
 import { createJsonStorage, STORAGE_KEYS } from '../storage';
 import { memoryStore, token } from './memory';
 import { FAKE_ACCOUNT, KAKAO } from './view-fixture';
 
 const ACCOUNT = { bank: '국민', accountNo: FAKE_ACCOUNT, holder: '김지영', kakaopayLink: KAKAO };
+const PASSWORD = 'password';
 
 /** 계정 하나를 가진 서버. 합치기 규칙은 src/worker/__tests__/account.test.ts 가 확인한다. */
 class Server {
   rooms = new Map<string, SyncedRoom>();
-  account: SyncedAccount | null = null;
+  accounts: { version: number; accounts: readonly SyncedAccount[]; unreadable: boolean } = {
+    version: 0,
+    accounts: [],
+    unreadable: false,
+  };
+  people: SyncedPeople & { version: number; unreadable: boolean } = {
+    version: 0,
+    names: [],
+    groups: [],
+    unreadable: false,
+  };
+  unreadableRooms: string[] = [];
+  /** 이 방들은 저장하지 않는다(맞는 키가 없는 방). */
+  refused = new Set<string>();
   /** 다음 요청부터 이 오류로 답한다. */
   failure: ApiError | null = null;
   calls: string[] = [];
+
+  view(): AccountView {
+    return {
+      username: 'jiyoung',
+      has_recovery_code: true,
+      rooms: [...this.rooms.values()],
+      unreadable_room_ids: this.unreadableRooms,
+      saved_accounts: this.accounts,
+      people: this.people,
+    };
+  }
 }
 
 function device(server: Server, clock = { now: 1000 }) {
   const backend = memoryStore();
   const storage = createJsonStorage(backend);
   const rooms = createRecentRooms(storage, () => clock.now);
-  const savedAccount = createSavedAccount(storage, () => clock.now);
   let signedIn = false;
   const call = <T>(name: string, run: () => T): Promise<T> => {
     server.calls.push(name);
     if (server.failure) return Promise.reject(server.failure);
-    return Promise.resolve(run());
-  };
-  const enter = (username: string) =>
-    call('enter', () => {
-      signedIn = true;
-      return { username };
+    return new Promise((resolve, reject) => {
+      try {
+        resolve(run());
+      } catch (error) {
+        reject(error as Error);
+      }
     });
+  };
   const leave = (name: string) =>
     call(name, () => {
       signedIn = false;
       return { ok: true };
     });
-  const api: Partial<ApiClient> = {
+  const versioned = (now: { version: number }, base: number): number => {
+    if (now.version !== base) throw new ApiError(409, 'VERSION_CONFLICT', '');
+    return base + 1;
+  };
+  const enter = (username: string) =>
+    call('enter', () => {
+      signedIn = true;
+      return { username, recovery_code: 'CODE-1' };
+    });
+  const partial: Partial<ApiClient> = {
     signIn: enter,
     signUp: enter,
+    recoverAccount: (username) => call('recover', () => ({ username, recovery_code: 'CODE-2' })),
+    renewRecoveryCode: () => call('renew', () => ({ recovery_code: 'CODE-3' })),
     signOut: () => leave('signOut'),
     deleteAccount: () => leave('deleteAccount'),
-    getAccount: () =>
-      call('get', () => ({
-        username: 'jiyoung',
-        rooms: [...server.rooms.values()],
-        saved_account: server.account,
-      })),
+    getAccount: () => call('get', () => server.view()),
     putSyncedRooms: (list) =>
       call('putRooms', () => {
-        for (const room of list) server.rooms.set(room.room_id, room);
-        return { ok: true };
+        const stored = list.filter((room) => !server.refused.has(room.room_id));
+        for (const room of stored) {
+          server.rooms.set(room.room_id, room);
+          server.unreadableRooms = server.unreadableRooms.filter((id) => id !== room.room_id);
+        }
+        return { savedRoomIds: stored.map((room) => room.room_id) };
       }),
     deleteSyncedRoom: (id) => call('deleteRoom', () => ({ ok: server.rooms.delete(id) })),
-    putSavedAccount: (account) =>
-      call('putAccount', () => {
-        server.account = account;
-        return { ok: true };
+    putSavedAccounts: (base, accounts) =>
+      call('putAccounts', () => {
+        const version = versioned(server.accounts, base);
+        server.accounts = { version, accounts, unreadable: false };
+        return { version };
       }),
-    deleteSavedAccount: () =>
-      call('deleteAccount', () => {
-        server.account = null;
-        return { ok: true };
+    putPeople: (base, people) =>
+      call('putPeople', () => {
+        const version = versioned(server.people, base);
+        server.people = { version, ...people, unreadable: false };
+        return { version };
       }),
   };
+  const api = partial as ApiClient;
+  const hasSession = (): boolean => signedIn;
+  const savedAccounts = createSavedAccounts(storage, api, hasSession);
+  const people = createPeople(storage, api, hasSession);
   const sync = createAccountSync({
-    api: api as ApiClient,
+    api,
     storage,
     rooms,
-    savedAccount,
-    hasSession: () => signedIn,
+    savedAccounts,
+    people,
+    hasSession,
+    forgetSession: () => (signedIn = false),
+    wipe: () => storage.clear(),
+    now: () => clock.now,
   });
   return {
     backend,
+    storage,
     rooms,
-    savedAccount,
+    savedAccounts,
+    people,
     sync,
     clock,
-    endSession: () => (signedIn = false),
-    resume: () => (signedIn = true),
+    accounts: () => savedAccounts.getSnapshot().value.map(({ holder }) => holder),
+    save: (over: Partial<typeof ACCOUNT> = {}) =>
+      savedAccounts.change((now) => putAccount(now, { ...ACCOUNT, ...over })),
   };
 }
 
@@ -92,33 +142,55 @@ const ids = (list: readonly { roomId: string }[]): string[] => list.map((room) =
 const [A, B, C] = [token('room-a'), token('room-b'), token('room-c')];
 const KEY = token('invite');
 const OFFLINE = new ApiError(0, 'NETWORK', '');
+const SECOND = { accountNo: '0000000000', holder: '둘째' };
 
 describe('계정 동기화', () => {
   it('로그인하지 않으면 요청도 표시도 남기지 않는다', async () => {
     const server = new Server();
     const phone = device(server);
+    expect(phone.sync.hasLocalData()).toBe(false);
     phone.rooms.remember({ roomId: A, inviteKey: KEY });
     phone.rooms.remove(A);
-    phone.savedAccount.save(ACCOUNT);
+    await phone.save();
+    await phone.people.change((now) => saveGroup(now, '등산', ['하나', '두리']));
     phone.sync.refresh();
     await settled();
     expect(server.calls).toEqual([]);
     expect(phone.backend.getItem(STORAGE_KEYS.accountSync)).toBeNull();
-    expect(phone.sync.getSnapshot()).toEqual({ username: null, waiting: false });
+    expect(phone.sync.getSnapshot()).toMatchObject({ username: null, waiting: false });
+    expect(phone.sync.hasLocalData()).toBe(true);
+    expect(phone.sync.roomState(A)).toBeNull();
+    // 로그인하지 않으면 이 기기에 남는다.
+    expect(phone.backend.getItem(STORAGE_KEYS.savedAccount)).toContain(FAKE_ACCOUNT);
+    expect(phone.backend.getItem(STORAGE_KEYS.people)).toContain('두리');
   });
 
-  it('로그인하면 이 기기의 방과 계좌를 합치고, 다른 기기로 이어진다', async () => {
+  it('합치기를 고르면 방·계좌·참여자가 계정으로 옮겨지고 다른 기기로 이어진다', async () => {
     const server = new Server();
     const phone = device(server);
     phone.rooms.remember({ roomId: A, inviteKey: KEY, title: '제주', showKeyGuide: true });
-    phone.savedAccount.save(ACCOUNT);
-    await phone.sync.signUp('jiyoung', 'password');
-    expect(phone.sync.getSnapshot()).toEqual({ username: 'jiyoung', waiting: false });
+    await phone.save();
+    await phone.people.change((now) => saveGroup(now, '등산', ['하나', '두리']));
+    expect(await phone.sync.signUp('jiyoung', PASSWORD, true)).toBe('CODE-1');
+    await settled();
+    expect(phone.sync.getSnapshot()).toMatchObject({
+      username: 'jiyoung',
+      waiting: false,
+      syncedAt: 1000,
+      hasRecoveryCode: true,
+      heldRooms: 0,
+      localPresets: false,
+    });
     expect(phone.rooms.get(A)?.showKeyGuide).toBe(true);
+    expect(phone.sync.roomState(A)).toBe('saved');
+    // 계정으로 옮긴 계좌와 참여자는 이 기기에서 지운다.
+    expect(phone.accounts()).toEqual(['김지영']);
+    expect(phone.backend.dump()).not.toContain(FAKE_ACCOUNT);
+    expect(phone.backend.dump()).not.toContain('두리');
 
     const laptop = device(server, { now: 2000 });
     laptop.rooms.remember({ roomId: B, inviteKey: KEY, title: '회식' });
-    await laptop.sync.signIn('jiyoung', 'password');
+    await laptop.sync.signIn('jiyoung', PASSWORD, true);
     expect(ids(laptop.rooms.list())).toEqual([B, A]);
     expect(laptop.rooms.get(A)).toEqual({
       roomId: A,
@@ -126,8 +198,13 @@ describe('계정 동기화', () => {
       title: '제주',
       visitedAt: 1000,
     });
-    // 기억하기를 켜지 않은 기기에는 계좌번호를 적지 않는다.
-    expect(laptop.savedAccount.get()).toEqual(ACCOUNT);
+    expect(laptop.savedAccounts.getSnapshot().value).toMatchObject([
+      { ...ACCOUNT, isDefault: true },
+    ]);
+    expect(laptop.people.getSnapshot().value).toEqual({
+      names: ['하나', '두리'],
+      groups: [{ name: '등산', members: ['하나', '두리'] }],
+    });
     expect(laptop.backend.dump()).not.toContain(FAKE_ACCOUNT);
 
     phone.sync.refresh();
@@ -135,31 +212,192 @@ describe('계정 동기화', () => {
     expect(ids(phone.rooms.list())).toEqual([B, A]);
   });
 
-  it('로그인한 뒤의 추가·제거·계좌 변경을 다른 기기에 반영한다', async () => {
+  it('합치기를 고르지 않으면 이 기기의 것을 보내지 않고, 나중에 합칠 수 있다', async () => {
+    const server = new Server();
+    server.rooms.set(B, { room_id: B, title: '회식', invite_key: KEY, visited_at: 1 });
+    const shared = device(server);
+    shared.rooms.remember({ roomId: A, inviteKey: KEY, title: '남의 방' });
+    await shared.save();
+    await shared.sync.signIn('jiyoung', PASSWORD, false);
+    expect([...server.rooms.keys()]).toEqual([B]);
+    expect(server.accounts.accounts).toEqual([]);
+    // 이 기기의 계좌는 그대로 두되, 로그인한 사람에게 보여 주지 않는다.
+    expect(shared.accounts()).toEqual([]);
+    expect(shared.backend.dump()).toContain(FAKE_ACCOUNT);
+    expect(ids(shared.rooms.list())).toEqual([A, B]);
+    expect(shared.sync.getSnapshot()).toMatchObject({ heldRooms: 1, localPresets: true });
+    expect([shared.sync.roomState(A), shared.sync.roomState(B)]).toEqual(['local', 'saved']);
+
+    // 합치지 않은 방은 다시 열거나 이름이 바뀌어도 보내지 않는다. 새로 들어간 방은 보낸다.
+    shared.clock.now += 2 * 60 * 60_000;
+    shared.rooms.remember({ roomId: A, title: '새 이름' });
+    shared.rooms.remember({ roomId: C, inviteKey: KEY });
+    shared.sync.refresh();
+    await settled();
+    expect([...server.rooms.keys()]).toEqual([B, C]);
+
+    await shared.sync.mergeLocal();
+    expect([...server.rooms.keys()].sort()).toEqual([A, B, C].sort());
+    expect(shared.accounts()).toEqual(['김지영']);
+    expect(shared.backend.dump()).not.toContain(FAKE_ACCOUNT);
+    expect(shared.sync.getSnapshot()).toMatchObject({ heldRooms: 0, localPresets: false });
+  });
+
+  it('합치지 않은 방을 목록에서 지워도 계정에 알리지 않는다. 총무 권한이 이 기기에만 있으면 남겨 둔다', async () => {
+    const server = new Server();
+    server.rooms.set(B, { room_id: B, title: '회식', invite_key: KEY, visited_at: 1 });
+    const shared = device(server);
+    shared.rooms.remember({ roomId: A, inviteKey: KEY });
+    shared.rooms.remember({ roomId: B, inviteKey: KEY, hostKey: token('host') });
+    await shared.sync.signIn('jiyoung', PASSWORD, false);
+    expect(shared.sync.getSnapshot().heldRooms).toBe(2);
+    expect(shared.rooms.get(B)?.hostKey).toBe(token('host'));
+    expect(server.rooms.get(B)?.host_key).toBeUndefined();
+    shared.rooms.remove(A);
+    await settled();
+    expect(server.calls).not.toContain('deleteRoom');
+  });
+
+  it('로그인한 동안 계좌와 참여자를 localStorage 에 쓰지 않는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    const write = vi.spyOn(phone.storage, 'write');
+    await phone.save();
+    await phone.people.change((now) => saveGroup(now, '등산', ['하나']));
+    expect(server.accounts.accounts).toHaveLength(1);
+    expect(server.people.names).toEqual(['하나']);
+    expect(write).not.toHaveBeenCalled();
+    // 연결이 없으면 실패를 알리고 어디에도 남기지 않는다.
+    server.failure = OFFLINE;
+    await expect(phone.save(SECOND)).rejects.toThrow();
+    expect(phone.accounts()).toEqual(['김지영']);
+    expect(phone.backend.dump()).not.toContain(SECOND.accountNo);
+  });
+
+  it('다른 기기가 먼저 바꾼 계좌 목록에 다시 적용한다', async () => {
+    const server = new Server();
+    const [phone, laptop] = [device(server), device(server)];
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    await laptop.sync.signIn('jiyoung', PASSWORD, false);
+    await phone.save();
+    await laptop.save(SECOND);
+    expect(laptop.accounts()).toEqual(['김지영', '둘째']);
+    phone.sync.refresh();
+    await settled();
+    expect(phone.accounts()).toEqual(['김지영', '둘째']);
+    const id = phone.savedAccounts.getSnapshot().value[0]?.id ?? '';
+    await phone.savedAccounts.change((now) => removeAccount(now, id));
+    expect(server.accounts.accounts).toMatchObject([{ account_holder: '둘째', is_default: true }]);
+  });
+
+  it('계정이 가득 차면 넘친 계좌는 이 기기에 남긴다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    for (let index = 1; index < MAX_SAVED_ACCOUNTS; index += 1) {
+      await phone.save({ accountNo: '0'.repeat(13 + index) });
+    }
+    const laptop = device(server);
+    await laptop.save({ holder: '하나' });
+    await laptop.save(SECOND);
+    await laptop.sync.signIn('jiyoung', PASSWORD, true);
+    expect(server.accounts.accounts).toHaveLength(MAX_SAVED_ACCOUNTS);
+    expect(laptop.sync.getSnapshot()).toMatchObject({ localPresets: true, waiting: false });
+    await laptop.sync.signOut({ forget: false });
+    expect(laptop.accounts()).toHaveLength(1);
+  });
+
+  it('예전 화면이 로그인한 기기에 적어 둔 계좌는 계정으로 옮기고 지운다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    phone.storage.write(STORAGE_KEYS.savedAccount, { ...ACCOUNT, savedAt: 5 });
+    phone.storage.write(STORAGE_KEYS.accountSync, {
+      username: 'jiyoung',
+      saved: [],
+      removed: [],
+      known: [],
+      account: false,
+    });
+    phone.sync.refresh();
+    await settled();
+    expect(server.accounts.accounts).toMatchObject([
+      { account_no: FAKE_ACCOUNT, is_default: true },
+    ]);
+    expect(phone.backend.dump()).not.toContain(FAKE_ACCOUNT);
+  });
+
+  it('서버가 저장했다고 답한 방만 계정에 저장된 것으로 본다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    server.refused.add(B);
+    phone.rooms.remember({ roomId: A, hostKey: KEY });
+    phone.rooms.remember({ roomId: B, hostKey: KEY });
+    expect(phone.sync.roomState(A)).toBe('saving');
+    await settled();
+    expect([phone.sync.roomState(A), phone.sync.roomState(B)]).toEqual(['saved', 'local']);
+
+    // 저장된 방이라도 새 키를 보내지 못했으면 저장된 것이 아니다.
+    server.failure = OFFLINE;
+    phone.rooms.remember({ roomId: A, hostKey: token('new-host') });
+    await settled();
+    expect(phone.sync.roomState(A)).toBe('local');
+    server.failure = null;
+    await phone.sync.sync();
+    expect(phone.sync.roomState(A)).toBe('saved');
+  });
+
+  it('계정에서 깨진 방을 지운 것으로 보지 않고 다시 보내 고친다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    phone.rooms.remember({ roomId: A, hostKey: KEY });
+    await settled();
+    server.rooms.delete(A);
+    server.unreadableRooms = [A];
+    await phone.sync.sync();
+    expect(phone.rooms.get(A)?.hostKey).toBe(KEY);
+    expect(server.rooms.get(A)?.host_key).toBe(KEY);
+    expect(phone.sync.roomState(A)).toBe('saved');
+  });
+
+  it('계정의 방이 많아도 이 기기에만 있는 총무 방을 밀어내지 않는다', async () => {
+    const server = new Server();
+    for (let index = 0; index < MAX_RECENT_ROOMS + 5; index += 1) {
+      const id = token(`room-${index}`);
+      server.rooms.set(id, { room_id: id, title: '', host_key: KEY, visited_at: 5000 + index });
+    }
+    const phone = device(server);
+    phone.rooms.remember({ roomId: A, inviteKey: KEY });
+    phone.rooms.remember({ roomId: B, hostKey: KEY });
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    expect(ids(phone.rooms.list())).toEqual(expect.arrayContaining([A, B]));
+    expect(phone.rooms.list()).toHaveLength(MAX_RECENT_ROOMS);
+  });
+
+  it('로그인한 뒤의 추가·제거를 다른 기기에 반영한다', async () => {
     const server = new Server();
     const [phone, laptop] = [device(server), device(server)];
     phone.rooms.remember({ roomId: A, inviteKey: KEY });
-    phone.savedAccount.save(ACCOUNT);
-    await phone.sync.signIn('jiyoung', 'password');
-    await laptop.sync.signIn('jiyoung', 'password');
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    await laptop.sync.signIn('jiyoung', PASSWORD, false);
 
     laptop.rooms.remember({ roomId: C, hostKey: KEY });
     laptop.rooms.remove(A);
-    laptop.savedAccount.clear();
     await settled();
     expect([...server.rooms.keys()]).toEqual([C]);
     phone.sync.refresh();
     await settled();
     expect(ids(phone.rooms.list())).toEqual([C]);
-    expect(phone.savedAccount.get()).toBeNull();
-    expect(phone.backend.dump()).not.toContain(FAKE_ACCOUNT);
   });
 
   it('연결이 끊긴 동안의 변경은 표시해 두었다가 다시 보낸다', async () => {
     const server = new Server();
     const phone = device(server);
     phone.rooms.remember({ roomId: A, inviteKey: KEY });
-    await phone.sync.signIn('jiyoung', 'password');
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
     server.failure = OFFLINE;
     phone.rooms.remember({ roomId: B, inviteKey: KEY });
     phone.rooms.remove(A);
@@ -178,7 +416,7 @@ describe('계정 동기화', () => {
   it('서버가 거절한 방은 이 기기에 남고 계속 다시 보내지 않는다', async () => {
     const server = new Server();
     const phone = device(server);
-    await phone.sync.signIn('jiyoung', 'password');
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
     server.failure = new ApiError(400, 'INVALID_INPUT', '');
     phone.rooms.remember({ roomId: A, inviteKey: KEY });
     await settled();
@@ -192,7 +430,7 @@ describe('계정 동기화', () => {
   it('같은 방을 곧바로 다시 여는 것은 보내지 않는다', async () => {
     const server = new Server();
     const phone = device(server);
-    await phone.sync.signIn('jiyoung', 'password');
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
     phone.rooms.remember({ roomId: A, inviteKey: KEY, title: '제주' });
     phone.clock.now += 60_000;
     phone.rooms.remember({ roomId: A, title: '제주' });
@@ -207,7 +445,7 @@ describe('계정 동기화', () => {
   it('보내는 사이에 바뀐 방은 다시 보낸다', async () => {
     const server = new Server();
     const phone = device(server);
-    await phone.sync.signIn('jiyoung', 'password');
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
     phone.rooms.remember({ roomId: A, inviteKey: KEY, title: '옛 이름' });
     await Promise.resolve();
     phone.rooms.remember({ roomId: A, title: '새 이름' });
@@ -215,48 +453,106 @@ describe('계정 동기화', () => {
     expect(server.rooms.get(A)?.title).toBe('새 이름');
   });
 
-  it('로그아웃은 목록을 남기고, 지우기를 고르면 이 기기만 비운다', async () => {
+  it('로그아웃은 방 목록을 남기고, 지우기를 고르면 이 기기를 모두 비운다', async () => {
     const server = new Server();
     const phone = device(server);
     phone.rooms.remember({ roomId: A, inviteKey: KEY });
-    phone.savedAccount.save(ACCOUNT);
-    await phone.sync.signIn('jiyoung', 'password');
+    await phone.save();
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
     await phone.sync.signOut({ forget: false });
     expect(phone.sync.getSnapshot().username).toBeNull();
     expect(ids(phone.rooms.list())).toEqual([A]);
-    expect(phone.savedAccount.get()).toEqual(ACCOUNT);
+    // 계정의 계좌는 로그아웃한 기기에 남지 않는다.
+    expect(phone.accounts()).toEqual([]);
 
-    await phone.sync.signIn('jiyoung', 'password');
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    phone.storage.write(STORAGE_KEYS.ocrCode, 'code');
+    phone.backend.setItem('other-app', '1');
     server.failure = OFFLINE;
     phone.rooms.remember({ roomId: B, inviteKey: KEY });
     await expect(phone.sync.signOut({ forget: true })).rejects.toThrow();
     expect(phone.rooms.list()).toHaveLength(2);
     server.failure = null;
+    const { wipes } = phone.sync.getSnapshot();
     await phone.sync.signOut({ forget: true });
-    expect(phone.rooms.list()).toEqual([]);
-    expect(phone.savedAccount.get()).toBeNull();
+    expect([...phone.backend.data.keys()]).toEqual(['other-app']);
+    expect(phone.sync.getSnapshot().wipes).toBe(wipes + 1);
     expect([...server.rooms.keys()].sort()).toEqual([A, B].sort());
-    expect(server.account).not.toBeNull();
+    expect(server.accounts.accounts).toHaveLength(1);
   });
 
-  it('탈퇴해도 이 기기의 목록은 남고, 계정에서 받은 계좌는 잊는다', async () => {
+  it('연결이 없어도 이 기기의 데이터를 바로 지우고, 연결되면 서버의 세션을 끝낸다', async () => {
     const server = new Server();
-    const [phone, laptop] = [device(server), device(server)];
+    const phone = device(server);
     phone.rooms.remember({ roomId: A, inviteKey: KEY });
-    phone.savedAccount.save(ACCOUNT);
-    await phone.sync.signIn('jiyoung', 'password');
-    await laptop.sync.signIn('jiyoung', 'password');
-    await laptop.sync.deleteAccount();
-    expect(laptop.sync.getSnapshot().username).toBeNull();
-    expect(ids(laptop.rooms.list())).toEqual([A]);
-    expect(laptop.savedAccount.get()).toBeNull();
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    server.failure = OFFLINE;
+    phone.sync.refresh();
+    phone.sync.forgetDevice();
+    expect(phone.rooms.list()).toEqual([]);
+    expect(phone.sync.getSnapshot().username).toBeNull();
+    await settled();
+    // 기다리던 동기화가 지운 목록을 되살리지 않는다.
+    expect([...phone.backend.data.keys()]).toEqual([STORAGE_KEYS.pendingSignOut]);
+    server.failure = null;
+    server.calls = [];
+    phone.sync.refresh();
+    await settled();
+    expect(server.calls).toEqual(['signOut']);
+    expect(phone.backend.data.size).toBe(0);
+  });
+
+  it('밀린 로그아웃은 다음 로그인보다 먼저 끝낸다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    server.failure = OFFLINE;
+    phone.sync.forgetDevice();
+    await settled();
+    server.failure = null;
+    server.calls = [];
+    await phone.sync.signIn('minsu', PASSWORD, false);
+    expect(server.calls.slice(0, 2)).toEqual(['signOut', 'enter']);
+    expect(phone.sync.getSnapshot().username).not.toBeNull();
+  });
+
+  it('복구 코드로 재설정해도 로그인되지 않고, 재발급하면 코드가 있는 계정이 된다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    expect(await phone.sync.recover('jiyoung', 'CODE-1', PASSWORD)).toBe('CODE-2');
+    expect(phone.sync.getSnapshot().username).toBeNull();
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    expect(await phone.sync.renewRecoveryCode(PASSWORD)).toBe('CODE-3');
+    expect(phone.sync.getSnapshot().hasRecoveryCode).toBe(true);
+  });
+
+  it('계정을 지워도 이 기기의 목록은 남고, 계정에서 받은 계좌는 잊는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    phone.rooms.remember({ roomId: A, inviteKey: KEY });
+    await phone.save();
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    await phone.sync.deleteAccount(PASSWORD);
+    expect(phone.sync.getSnapshot().username).toBeNull();
+    expect(ids(phone.rooms.list())).toEqual([A]);
+    expect(phone.accounts()).toEqual([]);
+  });
+
+  it('계좌를 저장하다 세션이 끝난 것을 알면 로그아웃 상태가 된다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    server.failure = new ApiError(401, 'LOGIN_REQUIRED', '');
+    await expect(phone.save()).rejects.toThrow();
+    expect(phone.sync.getSnapshot().username).toBeNull();
+    expect(phone.backend.dump()).not.toContain(FAKE_ACCOUNT);
   });
 
   it('세션이 끝나면 로그아웃 상태가 되고 목록은 남는다', async () => {
     const server = new Server();
     const phone = device(server);
     phone.rooms.remember({ roomId: A, inviteKey: KEY });
-    await phone.sync.signIn('jiyoung', 'password');
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
     const listener = vi.fn();
     phone.sync.subscribe(listener);
     server.failure = new ApiError(401, 'LOGIN_REQUIRED', '');
@@ -267,16 +563,18 @@ describe('계정 동기화', () => {
     expect(ids(phone.rooms.list())).toEqual([A]);
   });
 
-  it('브라우저 저장소가 지워졌어도 쿠키가 남았으면 이어서 쓴다', async () => {
+  it('브라우저 저장소가 지워졌어도 쿠키가 남았으면 이어서 쓰되, 그사이의 것을 합치지 않는다', async () => {
     const server = new Server();
     const phone = device(server);
     phone.rooms.remember({ roomId: A, inviteKey: KEY });
-    await phone.sync.signIn('jiyoung', 'password');
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
     phone.backend.data.clear();
+    phone.rooms.remember({ roomId: B, inviteKey: KEY });
     phone.sync.refresh();
     await settled();
     expect(phone.sync.getSnapshot().username).toBe('jiyoung');
-    expect(ids(phone.rooms.list())).toEqual([A]);
+    expect(ids(phone.rooms.list()).sort()).toEqual([A, B].sort());
+    expect([...server.rooms.keys()]).toEqual([A]);
   });
 
   it('목록 상한 때문에 이 기기에서 빠진 방을 계정에서 지우지 않는다', async () => {
@@ -286,7 +584,7 @@ describe('계정 동기화', () => {
       server.rooms.set(id, { room_id: id, title: '', invite_key: KEY, visited_at: index });
     }
     const phone = device(server);
-    await phone.sync.signIn('jiyoung', 'password');
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
     phone.sync.refresh();
     await settled();
     expect(phone.rooms.list()).toHaveLength(MAX_RECENT_ROOMS);
@@ -298,7 +596,7 @@ describe('계정 동기화', () => {
     const phone = device(server);
     phone.rooms.remember({ roomId: A, inviteKey: KEY });
     server.failure = new ApiError(401, 'LOGIN_FAILED', '');
-    await expect(phone.sync.signIn('jiyoung', 'wrong')).rejects.toThrow();
+    await expect(phone.sync.signIn('jiyoung', 'wrong', true)).rejects.toThrow();
     expect(phone.backend.getItem(STORAGE_KEYS.accountSync)).toBeNull();
   });
 });

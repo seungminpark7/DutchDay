@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import type { Browser, BrowserContext, Page } from '@playwright/test';
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 
 import { CLIENT_VERSION } from '../src/lib/api';
 import { createToken } from '../src/lib/ids';
@@ -94,7 +94,6 @@ export async function createRoom(page: Page, names = ['지영', '민수', '수�
 export async function newPhone(browser: Browser): Promise<[BrowserContext, Page]> {
   const context = await browser.newContext();
   const page = await context.newPage();
-  page.on('dialog', (dialog) => void dialog.accept());
   return [context, page];
 }
 
@@ -136,6 +135,32 @@ export async function registerHostAccount(page: Page, room: Room): Promise<void>
     },
   });
   expect(reply.status()).toBe(200);
+}
+
+/**
+ * 앱 안의 확인 물음에 답한다. 브라우저 확인 창(window.confirm)은 쓰지 않으며, 처리기를 두지 않아
+ * 다시 생기면 Playwright 가 취소로 닫아 테스트가 실패한다.
+ */
+export const confirmIn = (scope: Page | Locator, label: string): Promise<void> =>
+  scope
+    .getByRole('alertdialog', { name: '확인' })
+    .getByRole('button', { name: label, exact: true })
+    .click();
+
+export async function lockRoom(settings: Locator): Promise<void> {
+  await settings.getByRole('button', { name: '정산 확정하기' }).click();
+  await confirmIn(settings, '확정하기');
+  await expect(settings.getByRole('button', { name: '확정 해제' })).toBeVisible();
+}
+
+/** CSP 가 막은 것과 잡히지 않은 오류를 모은다. */
+export function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) errors.push(message.text());
+  });
+  return errors;
 }
 
 export async function openSettings(page: Page) {

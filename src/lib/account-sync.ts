@@ -1,15 +1,21 @@
 /**
- * 로그인한 계정과 이 기기의 최근 방 목록·저장한 계좌를 맞춘다(BACKEND_0C.md §12).
+ * 로그인한 계정과 이 기기의 최근 방 목록·저장한 계좌·자주 쓰는 참여자를 맞춘다(BACKEND_0C.md §12).
  *
- * - 로그인하지 않았으면 아무 요청도 하지 않는다. 화면은 늘 이 기기의 목록만 읽는다.
- * - 바뀐 항목의 표시를 localStorage 에 남기고 보낸다. 연결이 끊겨도 다음에 다시 보낸다.
+ * - 로그인하지 않았으면 아무 요청도 하지 않는다. 방 화면은 늘 이 기기의 목록만 읽는다.
+ * - 이 기기에 있던 것은 사용자가 합치기를 고른 때에만 계정에 보낸다. 함께 쓰는 기기에서 남의 방 링크와
+ *   계좌가 내 계정에 섞이지 않는다. 합치지 않은 방은 held 에 적어 두고 다시 열어도 보내지 않는다.
+ * - 바뀐 방의 표시를 localStorage 에 남기고 보낸다. 연결이 끊겨도 다음에 다시 보낸다.
  * - 밀린 변경을 모두 보낸 뒤에 받는다. 그래서 받은 것이 곧 최신이다.
  */
 import { ApiError } from './api';
 import type { ApiClient } from './api';
 import type { AccountView, SyncedRoom } from './api-types';
 import { isToken } from './ids';
+import { mergePeople, remotePeople } from './people';
+import type { PeopleStore } from './people';
+import { MAX_RECENT_ROOMS, roomPriority } from './recent-rooms';
 import type { RecentRoom, RecentRooms } from './recent-rooms';
+import { mergeAccounts, remoteAccounts } from './saved-account';
 import type { SavedAccountStore } from './saved-account';
 import { isRecord, safeText, STORAGE_KEYS } from './storage';
 import type { JsonStorage } from './storage';
@@ -22,24 +28,47 @@ interface SyncState {
   readonly removed: readonly string[];
   /** 계정에 있다고 확인한 방. 여기 있다가 계정에서 사라졌으면 다른 기기에서 지운 것이다. */
   readonly known: readonly string[];
-  /** 저장한 계좌가 바뀌었다. */
-  readonly account: boolean;
+  /** 로그인하기 전부터 이 기기에 있었고 합치기를 고르지 않은 방. */
+  readonly held: readonly string[];
+  /** 이 기기의 계좌와 자주 쓰는 참여자를 계정으로 옮겨야 한다. */
+  readonly presets: boolean;
+  /** 마지막으로 모두 맞춘 시각. */
+  readonly syncedAt: number | null;
 }
+
+/** saved: 계정에 있다, saving: 보내는 중이다, local: 이 기기에만 있다. */
+export type RoomSaveState = 'saved' | 'saving' | 'local';
 
 export interface AccountSnapshot {
   /** 로그인하지 않았으면 null. */
   readonly username: string | null;
   /** 보내지 못한 변경이 있다. */
   readonly waiting: boolean;
+  readonly busy: boolean;
+  readonly syncedAt: number | null;
+  /** 아직 모르면 null. */
+  readonly hasRecoveryCode: boolean | null;
+  /** 계정에 합치지 않은 방의 수. */
+  readonly heldRooms: number;
+  /** 이 기기에만 있는 계좌나 자주 쓰는 참여자가 있다. */
+  readonly localPresets: boolean;
+  /** 이 기기의 데이터를 지운 횟수. 바뀌면 화면을 새로 그린다. */
+  readonly wipes: number;
 }
 
 export interface AccountSyncOptions {
   readonly api: ApiClient;
   readonly storage: JsonStorage;
   readonly rooms: RecentRooms;
-  readonly savedAccount: SavedAccountStore;
+  readonly savedAccounts: SavedAccountStore;
+  readonly people: PeopleStore;
   /** 서버가 준 표시용 쿠키가 있는지. */
   readonly hasSession: () => boolean;
+  /** 표시용 쿠키를 지운다. 세션 쿠키는 HttpOnly 라 서버만 지울 수 있다. */
+  readonly forgetSession: () => void;
+  /** 이 기기에 저장한 것을 모두 지운다. */
+  readonly wipe: () => void;
+  readonly now?: () => number;
 }
 
 const tokens = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isToken) : []);
@@ -75,10 +104,18 @@ export function createAccountSync({
   api,
   storage,
   rooms,
-  savedAccount,
+  savedAccounts,
+  people,
   hasSession,
+  forgetSession,
+  wipe,
+  now = Date.now,
 }: AccountSyncOptions) {
   const listeners = new Set<() => void>();
+  /** 시작했거나 기다리는 동기화의 수. */
+  let running = 0;
+  let wipes = 0;
+  let hasRecoveryCode: boolean | null = null;
 
   const read = (): SyncState | null => {
     if (!hasSession()) return null;
@@ -89,16 +126,26 @@ export function createAccountSync({
       saved: tokens(value.saved),
       removed: tokens(value.removed),
       known: tokens(value.known),
-      account: value.account === true,
+      held: tokens(value.held),
+      // 예전 화면은 로그인한 기기에도 계좌를 적어 두었다(account 표시). 계정으로 옮기고 기기에서 지운다.
+      presets: value.presets === true || typeof value.account === 'boolean',
+      syncedAt: typeof value.syncedAt === 'number' ? value.syncedAt : null,
     };
   };
 
   const takeSnapshot = (): AccountSnapshot => {
     const state = read();
+    const held = state?.held ?? [];
     return {
       username: state?.username ?? null,
       waiting:
-        state !== null && (state.saved.length > 0 || state.removed.length > 0 || state.account),
+        state !== null && (state.saved.length > 0 || state.removed.length > 0 || state.presets),
+      busy: running > 0,
+      syncedAt: state?.syncedAt ?? null,
+      hasRecoveryCode: state ? hasRecoveryCode : null,
+      heldRooms: held.length > 0 ? rooms.list().filter((r) => held.includes(r.roomId)).length : 0,
+      localPresets: savedAccounts.hasLocal() || people.hasLocal(),
+      wipes,
     };
   };
   let snapshot = takeSnapshot();
@@ -114,81 +161,78 @@ export function createAccountSync({
     storage.write(STORAGE_KEYS.accountSync, { ...state, ...change(state) });
   };
 
-  /** 로그인한 직후: 이 기기에 있던 것을 모두 보낼 것으로 표시한다. */
-  const begin = (username: string): void => {
+  const hasLocalData = (): boolean =>
+    rooms.list().length > 0 || savedAccounts.hasLocal() || people.hasLocal();
+
+  /** 로그인한 직후. merge 면 이 기기에 있던 것을 모두 보낼 것으로, 아니면 이 기기에만 둘 것으로 적는다. */
+  const begin = (username: string, merge: boolean): void => {
+    const here = rooms.list().map((room) => room.roomId);
     const state: SyncState = {
       username,
-      saved: rooms.list().map((room) => room.roomId),
+      saved: merge ? here : [],
       removed: [],
       known: [],
-      account: savedAccount.local() !== null,
+      held: merge ? [] : here,
+      presets: merge,
+      syncedAt: null,
     };
     storage.write(STORAGE_KEYS.accountSync, state);
+    hasRecoveryCode = null;
+    savedAccounts.reset();
+    people.reset();
     notify();
   };
 
   /** 이 기기의 목록은 그대로 둔다. */
   const end = (): void => {
     storage.remove(STORAGE_KEYS.accountSync);
-    savedAccount.forgetRemote();
+    hasRecoveryCode = null;
+    savedAccounts.reset();
+    people.reset();
     notify();
   };
 
   /** 서버가 확실히 거절한 변경은 버린다(기기에는 남는다). 나머지 실패는 그대로 던진다. */
-  const settle = async (request: Promise<unknown>): Promise<void> => {
+  const settle = async <T>(request: Promise<T>): Promise<T | null> => {
     try {
-      await request;
+      return await request;
     } catch (error) {
       if (!isRejected(error)) throw error;
+      return null;
     }
   };
 
-  const push = async (): Promise<void> => {
+  const pushRooms = async (): Promise<void> => {
     for (let state = read(); state; state = read()) {
       const removed = state.removed[0];
       if (removed !== undefined) {
         await settle(api.deleteSyncedRoom(removed));
-        update((now) => ({
-          removed: without(now.removed, removed),
-          known: without(now.known, removed),
+        update((latest) => ({
+          removed: without(latest.removed, removed),
+          known: without(latest.known, removed),
         }));
         continue;
       }
-      if (state.saved.length > 0) {
-        const { saved } = state;
-        const sending = () =>
-          rooms
-            .list()
-            .filter((room) => saved.includes(room.roomId))
-            .map(toSynced);
-        const before = sending();
-        if (before.length > 0) await settle(api.putSyncedRooms(before));
-        // 보내는 사이에 또 바뀐 방은 표시를 남겨 다시 보낸다.
-        const same = new Set(before.map((room) => JSON.stringify(room)));
-        const changed = sending()
-          .filter((room) => !same.has(JSON.stringify(room)))
-          .map((room) => room.room_id);
-        update((now) => ({
-          saved: now.saved.filter((id) => !saved.includes(id) || changed.includes(id)),
-        }));
-        continue;
-      }
-      if (!state.account) return;
-      const before = savedAccount.local();
-      await settle(
-        before
-          ? api.putSavedAccount({
-              bank_name: before.bank,
-              account_no: before.accountNo,
-              account_holder: before.holder,
-              kakaopay_link: before.kakaopayLink || null,
-              saved_at: before.savedAt,
-            })
-          : api.deleteSavedAccount(),
-      );
-      if (JSON.stringify(savedAccount.local()) === JSON.stringify(before)) {
-        update(() => ({ account: false }));
-      }
+      if (state.saved.length === 0) return;
+      const { saved } = state;
+      const sending = () =>
+        rooms
+          .list()
+          .filter((room) => saved.includes(room.roomId))
+          .map(toSynced);
+      const before = sending();
+      const reply = before.length > 0 ? await settle(api.putSyncedRooms(before)) : null;
+      const stored = reply?.savedRoomIds ?? [];
+      // 보내는 사이에 또 바뀐 방은 표시를 남겨 다시 보낸다.
+      const same = new Set(before.map((room) => JSON.stringify(room)));
+      const changed = sending()
+        .filter((room) => !same.has(JSON.stringify(room)))
+        .map((room) => room.room_id);
+      update((latest) => ({
+        saved: latest.saved.filter((id) => !saved.includes(id) || changed.includes(id)),
+        // 서버가 저장했다고 답한 방만 계정에 있는 것으로 본다.
+        known: [...latest.known.filter((id) => !saved.includes(id)), ...stored],
+      }));
     }
   };
 
@@ -198,50 +242,91 @@ export function createAccountSync({
     const local = new Map(rooms.list().map((room) => [room.roomId, room]));
     // 받는 사이에 이 기기에서 바꾼 방은 이 기기의 것이 최신이다.
     const mine = new Set([...state.saved, ...state.removed]);
+    // 계정의 값이 깨져 읽지 못한 방은 지운 것이 아니다. 이 기기의 키를 다시 보내 고친다.
+    const broken = view.unreadable_room_ids.filter(
+      (id) => local.has(id) && !mine.has(id) && !state.held.includes(id),
+    );
     const remote = view.rooms.filter((room) => !mine.has(room.room_id));
     const ids = new Set(remote.map((room) => room.room_id));
-    rooms.replace([
-      ...remote.map((room) => ({ ...local.get(room.room_id), ...fromSynced(room) })),
-      ...[...local.values()].filter(
-        ({ roomId }) => !ids.has(roomId) && (mine.has(roomId) || !state.known.includes(roomId)),
-      ),
-    ]);
-    if (!state.account) {
-      const account = view.saved_account;
-      savedAccount.applyRemote(
-        account && {
-          bank: account.bank_name,
-          accountNo: account.account_no,
-          holder: account.account_holder,
-          kakaopayLink: account.kakaopay_link ?? '',
-          savedAt: account.saved_at,
-        },
-      );
-    }
-    update(() => ({ username: view.username, known: view.rooms.map((room) => room.room_id) }));
+    const localOnly = [...local.values()].filter(
+      ({ roomId }) =>
+        !ids.has(roomId) &&
+        (mine.has(roomId) ||
+          state.held.includes(roomId) ||
+          broken.includes(roomId) ||
+          !state.known.includes(roomId)),
+    );
+    // 계정의 방이 많아도 이 기기에만 있는 방(총무 권한)을 밀어내지 않는다.
+    const merged = remote
+      .map((room) => ({ ...local.get(room.room_id), ...fromSynced(room) }))
+      .sort(roomPriority)
+      .slice(0, Math.max(0, MAX_RECENT_ROOMS - localOnly.length));
+    rooms.replace([...merged, ...localOnly]);
+
+    hasRecoveryCode = view.has_recovery_code;
+    savedAccounts.setRemote(remoteAccounts(view));
+    people.setRemote(remotePeople(view));
+    const hostKeys = new Map(view.rooms.map((room) => [room.room_id, room.host_key]));
+    update((latest) => ({
+      username: view.username,
+      known: view.rooms.map((room) => room.room_id),
+      saved: [...latest.saved, ...broken],
+      // 계정에도 있는 방은 더 구별하지 않는다. 이 기기에만 총무 권한이 있으면 합치기를 고를 때까지 남긴다.
+      held: latest.held.filter((id) => {
+        const hostKey = local.get(id)?.hostKey;
+        return !hostKeys.has(id) || (hostKey !== undefined && hostKey !== hostKeys.get(id));
+      }),
+    }));
+  };
+
+  const movePresets = async (): Promise<void> => {
+    if (read()?.presets !== true) return;
+    // 읽지 못한 계정의 값을 이 기기의 값으로 덮지 않는다.
+    if (!savedAccounts.getSnapshot().unreadable) await savedAccounts.moveToAccount(mergeAccounts);
+    if (!people.getSnapshot().unreadable) await people.moveToAccount(mergePeople);
+    update(() => ({ presets: false }));
   };
 
   /** 요청은 한 번에 하나씩. 앞선 것이 실패해도 다음 것은 한다. */
   let queue: Promise<unknown> = Promise.resolve();
   const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
-    const result = queue.then(task, task);
+    const tracked = async (): Promise<T> => {
+      try {
+        return await task();
+      } finally {
+        running -= 1;
+        notify();
+      }
+    };
+    running += 1;
+    const result = queue.then(tracked, tracked);
     queue = result.catch(() => {});
+    notify();
     return result;
   };
 
   const run = async (pull: boolean): Promise<void> => {
     if (!hasSession()) return;
+    const started = wipes;
     try {
       if (!read()) {
-        // 쿠키만 남고 이 기기의 기록은 지워졌다. 처음 로그인한 것처럼 합친다.
-        begin((await api.getAccount()).username);
+        // 쿠키만 남고 이 기기의 기록은 지워졌다. 묻지 않고 합치지는 않는다.
+        const { username } = await api.getAccount();
+        if (wipes !== started || !hasSession()) return;
+        begin(username, false);
       }
-      await push();
-      if (pull) apply(await api.getAccount());
-      notify();
+      await pushRooms();
+      if (pull || read()?.presets === true) {
+        const view = await api.getAccount();
+        if (wipes !== started) return;
+        apply(view);
+        await movePresets();
+        // 받아 보니 다시 보내야 하는 방(계정의 값이 깨진 방)이 있을 수 있다.
+        await pushRooms();
+      }
+      update(() => ({ syncedAt: now() }));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) end();
-      else notify();
       throw error;
     }
   };
@@ -251,30 +336,49 @@ export function createAccountSync({
     if (hasSession()) void enqueue(() => run(pull)).catch(() => {});
   };
 
-  rooms.onChange((roomId, change) => {
-    update((state) =>
-      change === 'saved'
-        ? {
-            saved: [...without(state.saved, roomId), roomId],
-            removed: without(state.removed, roomId),
-          }
-        : {
-            saved: without(state.saved, roomId),
-            removed: [...without(state.removed, roomId), roomId],
-          },
-    );
-    background(false);
-  });
-  savedAccount.onChange(() => {
-    update(() => ({ account: true }));
-    background(false);
-  });
+  /** 오프라인에서 지우기를 고른 기기의 세션을 연결된 뒤에 끝낸다. */
+  const finishSignOut = async (): Promise<void> => {
+    if (storage.read(STORAGE_KEYS.pendingSignOut) !== true) return;
+    await api.signOut();
+    storage.remove(STORAGE_KEYS.pendingSignOut);
+  };
 
-  const enter = (request: () => Promise<{ username: string }>): Promise<void> =>
+  rooms.onChange((roomId, change) => {
+    update((state) => {
+      const held = state.held.includes(roomId);
+      if (change === 'saved') {
+        if (held) return {};
+        return {
+          saved: [...without(state.saved, roomId), roomId],
+          removed: without(state.removed, roomId),
+        };
+      }
+      return {
+        saved: without(state.saved, roomId),
+        held: without(state.held, roomId),
+        ...((!held || state.known.includes(roomId)) && {
+          removed: [...without(state.removed, roomId), roomId],
+        }),
+      };
+    });
+    background(false);
+  });
+  savedAccounts.onExpired(end);
+  people.onExpired(end);
+  // 로그인하지 않은 동안 저장한 것도 합칠 수 있는 데이터다.
+  savedAccounts.subscribe(notify);
+  people.subscribe(notify);
+
+  const enter = <T extends { username: string }>(
+    request: () => Promise<T>,
+    merge: boolean,
+  ): Promise<T> =>
     enqueue(async () => {
-      begin((await request()).username);
-      // 합치기가 실패해도 로그인은 됐다. 표시가 남아 다시 보낸다.
-      await run(true).catch(() => {});
+      // 남은 로그아웃이 새 세션의 쿠키를 지우지 않게 먼저 끝낸다.
+      await finishSignOut();
+      const reply = await request();
+      begin(reply.username, merge);
+      return reply;
     });
 
   return {
@@ -283,26 +387,87 @@ export function createAccountSync({
       return () => void listeners.delete(listener);
     },
     getSnapshot: (): AccountSnapshot => snapshot,
+    /** 로그인 폼에서 합치기를 물어볼 것이 있는지. */
+    hasLocalData,
+    /** 로그인하지 않았으면 null. */
+    roomState(roomId: string): RoomSaveState | null {
+      const state = read();
+      if (!state) return null;
+      const pending = state.saved.includes(roomId);
+      if (pending) return running > 0 ? 'saving' : 'local';
+      return state.known.includes(roomId) && !state.held.includes(roomId) ? 'saved' : 'local';
+    },
     /** 앱을 열거나 다시 볼 때 부른다. */
-    refresh: (): void => background(true),
-    signUp: (username: string, password: string) => enter(() => api.signUp(username, password)),
-    signIn: (username: string, password: string) => enter(() => api.signIn(username, password)),
-    /** forget 이면 이 기기의 목록과 계좌도 지운다. 계정에 모두 보낸 뒤에만 지운다. */
+    refresh(): void {
+      if (storage.read(STORAGE_KEYS.pendingSignOut) === true) {
+        void enqueue(finishSignOut).catch(() => {});
+      }
+      background(true);
+    },
+    /** 사용자가 누른 동기화. 실패를 알려 준다. */
+    sync: (): Promise<void> => enqueue(() => run(true)),
+    /** 복구 코드를 돌려준다. 다시 볼 수 없으므로 합치기를 기다리지 않고 바로 보여 준다. */
+    async signUp(username: string, password: string, merge: boolean): Promise<string> {
+      const { recovery_code: code } = await enter(() => api.signUp(username, password), merge);
+      background(true);
+      return code;
+    },
+    async signIn(username: string, password: string, merge: boolean): Promise<void> {
+      await enter(() => api.signIn(username, password), merge);
+      // 합치기가 실패해도 로그인은 됐다. 표시가 남아 다시 보낸다.
+      await enqueue(() => run(true)).catch(() => {});
+    },
+    /** 새 복구 코드를 돌려준다. 이 기기도 로그아웃 상태로 남는다. */
+    recover: (username: string, code: string, password: string): Promise<string> =>
+      enqueue(async () => (await api.recoverAccount(username, code, password)).recovery_code),
+    renewRecoveryCode: (password: string): Promise<string> =>
+      enqueue(async () => {
+        const { recovery_code: code } = await api.renewRecoveryCode(password);
+        hasRecoveryCode = true;
+        return code;
+      }),
+    signOutOthers: (): Promise<void> =>
+      enqueue(async () => {
+        await api.signOutOthers();
+      }),
+    /** 합치지 않고 남겨 둔 방·계좌·참여자를 계정에 합친다. */
+    mergeLocal: (): Promise<void> =>
+      enqueue(async () => {
+        update((state) => ({
+          saved: [...new Set([...state.saved, ...state.held])],
+          held: [],
+          presets: true,
+        }));
+        await run(true);
+      }),
+    /** forget 이면 이 기기의 데이터도 지운다. 계정에 모두 보낸 뒤에만 지운다. */
     signOut: ({ forget }: { forget: boolean }): Promise<void> =>
       enqueue(async () => {
-        if (forget) await push();
-        else await push().catch(() => {});
+        if (forget) await pushRooms();
+        else await pushRooms().catch(() => {});
         await api.signOut();
+        if (forget) {
+          wipes += 1;
+          wipe();
+        }
         end();
-        if (!forget) return;
-        rooms.replace([]);
-        savedAccount.clear();
-        notify();
       }),
-    /** 탈퇴해도 방과 이 기기의 목록은 남는다. */
-    deleteAccount: (): Promise<void> =>
+    /**
+     * 연결이 없어도 이 기기의 데이터를 바로 지운다. 보내지 못한 변경은 사라진다.
+     * 세션 쿠키는 서버만 지울 수 있으므로, 표시를 남겨 연결되면 로그아웃한다.
+     */
+    forgetDevice(): void {
+      wipes += 1;
+      wipe();
+      storage.write(STORAGE_KEYS.pendingSignOut, true);
+      forgetSession();
+      end();
+      void enqueue(finishSignOut).catch(() => {});
+    },
+    /** 계정을 지워도 방과 이 기기의 목록은 남는다. */
+    deleteAccount: (password: string): Promise<void> =>
       enqueue(async () => {
-        await api.deleteAccount();
+        await api.deleteAccount(password);
         end();
       }),
   };
