@@ -86,7 +86,8 @@ test('정산표 이미지: 미리보기를 만들고 PNG 로 저장한다. 계�
   const saving = page.waitForEvent('download');
   await sheet.getByRole('button', { name: '표 저장하기' }).click();
   const download = await saving;
-  expect(download.suggestedFilename()).toBe('DutchDay_제주 여행.png');
+  // WebKit 은 내려받는 이름의 공백을 '_' 로 바꿔 제안한다.
+  expect(download.suggestedFilename()).toMatch(/^DutchDay_제주[ _]여행\.png$/);
   const file = await readFile(await download.path());
   expect(file.subarray(1, 4).toString()).toBe('PNG');
   await sheet.getByRole('button', { name: '닫기' }).click();
