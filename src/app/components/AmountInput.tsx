@@ -44,7 +44,8 @@ export function AmountInput({
             enterKeyHint="done"
             placeholder="0"
             value={value}
-            className={`${INPUT_CLASS} text-right text-ink ${large ? 'min-h-14 pr-11! text-2xl font-bold' : 'pr-9! font-normal'}`}
+            // 오른쪽 정렬에서는 커서가 플레이스홀더의 끝 위에 그려진다. 큰 칸은 '0' 뒤에 커서 자리를 남긴다.
+            className={`${INPUT_CLASS} text-right text-ink ${large ? 'min-h-14 pr-11! text-2xl font-bold placeholder:tracking-[0.15em]' : 'pr-9! font-normal'}`}
             onChange={(event) => {
               const input = event.currentTarget;
               const { inputType } = event.nativeEvent as InputEvent;

@@ -1,5 +1,6 @@
 import { CalendarDays, ChevronRight, CircleUserRound, Trash2, X, Zap } from 'lucide-react';
 import { useState } from 'react';
+import type { MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import {
@@ -11,10 +12,11 @@ import {
 } from '../../lib/create-form';
 import type { CreateForm } from '../../lib/create-form';
 import { publishRoom } from '../../lib/flows';
+import { formatWon } from '../../lib/format';
 import { isSubmitEnter } from '../../lib/ime';
 import { parseRoomLink } from '../../lib/links';
 import { addPeople } from '../../lib/people';
-import { MAX_MEMBERS } from '../../lib/quick';
+import { DEFAULT_MY_NAME, MAX_MEMBERS } from '../../lib/quick';
 import { visitLabels } from '../../lib/recent-rooms';
 import type { RecentRoom } from '../../lib/recent-rooms';
 import { STORAGE_KEYS } from '../../lib/storage';
@@ -22,6 +24,7 @@ import { TITLE_MAX } from '../../lib/text';
 import { ConfirmPanel } from '../components/Confirm';
 import { NameAdder } from '../components/NameAdder';
 import { PeoplePicker } from '../components/PeoplePicker';
+import { Sheet } from '../components/Sheet';
 import { Button, Card, ErrorText, INPUT_CLASS, TextInput } from '../components/ui';
 import { useAccount } from '../hooks';
 import { account, api, pendingLinks, rooms, storage, tabStorage } from '../services';
@@ -29,6 +32,10 @@ import { useQuickStore } from '../stores/useQuickStore';
 import { showToast } from '../toasts';
 import { AccountSheet } from './AccountSheet';
 import { InstallGuide } from './InstallGuide';
+
+/** 닉네임이 '나' 그대로면 '나' 를 두 번 적지 않는다. */
+const hostLabel = (name: string): string =>
+  name === DEFAULT_MY_NAME ? `${name} (총무)` : `${name} (나 · 총무)`;
 
 function CreateRoomForm() {
   const navigate = useNavigate();
@@ -91,7 +98,7 @@ function CreateRoomForm() {
                   change({ ...form, names: form.names.filter((item) => item !== name) })
                 }
               >
-                {index === 0 ? `${name} (나 · 총무)` : name} ✕
+                {index === 0 ? hostLabel(name) : name} ✕
               </Button>
             </li>
           ))}
@@ -263,10 +270,54 @@ function MenuLabel({ title, description }: { title: string; description: string 
   );
 }
 
+/** 홈에서 다시 들어올 때만 묻는다. 주소로 바로 들어오거나 새로고침하면 그대로 이어서 한다. */
+function ResumeQuickSheet({ onClose }: { onClose: () => void }) {
+  const navigate = useNavigate();
+  const { draft, reset } = useQuickStore();
+  const total = draft.expenses.reduce((sum, expense) => sum + expense.amountKrw, 0);
+  return (
+    <Sheet
+      title="하던 정산이 있어요"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="primary" onClick={() => void navigate('/quick')}>
+            이어서 하기
+          </Button>
+          <Button
+            onClick={() => {
+              reset();
+              void navigate('/quick');
+            }}
+          >
+            지우고 새로 시작
+          </Button>
+        </>
+      }
+    >
+      <p className="font-semibold">
+        {draft.members.length}명 · 지출 {draft.expenses.length}건 · 총 {formatWon(total)}
+      </p>
+      <p className="text-sm text-sub">이어서 계산할까요, 새로 시작할까요?</p>
+    </Sheet>
+  );
+}
+
 export function HomePage() {
   const hasDraft = useQuickStore(
     ({ draft }) => draft.expenses.length > 0 || draft.pending !== null,
   );
+  // 방으로 옮기던 중(pending)에는 지울 수 없으므로 묻지 않고 그 화면으로 보낸다.
+  const askResume = useQuickStore(
+    ({ draft }) => draft.expenses.length > 0 && draft.pending === null,
+  );
+  const [resuming, setResuming] = useState(false);
+  const openQuick = (event: MouseEvent): void => {
+    // 새 탭으로 여는 클릭은 브라우저에 맡긴다.
+    if (!askResume || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    setResuming(true);
+  };
   const [creating, setCreating] = useState(() => {
     const form = loadCreateForm(storage);
     return form.title !== '' || form.names.length > 0 || form.input !== '';
@@ -306,7 +357,7 @@ export function HomePage() {
       {signedIn.username === null && recent.length > 0 && (
         <LoginNudge onOpen={() => setAccountOpen(true)} />
       )}
-      <Link to="/quick" className={MENU_CLASS}>
+      <Link to="/quick" className={MENU_CLASS} onClick={openQuick}>
         <Zap aria-hidden className="shrink-0 text-accent" />
         <MenuLabel
           title="빠른 정산"
@@ -337,6 +388,7 @@ export function HomePage() {
       <PasteLink />
       <RecentRoomList list={recent} onRemove={() => redraw((count) => count + 1)} />
       <InstallGuide />
+      {resuming && <ResumeQuickSheet onClose={() => setResuming(false)} />}
       {accountOpen && <AccountSheet account={signedIn} onClose={() => setAccountOpen(false)} />}
     </main>
   );
