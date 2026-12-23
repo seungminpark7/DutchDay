@@ -10,6 +10,10 @@ export interface Env {
   readonly CREATE_RATE_LIMITER?: RateLimiter;
   /** 영수증 OCR 용 Worker 시크릿. 없으면 OCR 만 꺼지고 나머지는 그대로 동작한다. */
   readonly GEMINI_API_KEY?: string;
-  /** 비우면 src/worker/routes/receipt.ts 의 기본 모델. */
+  /** 있으면 이 사용 코드를 아는 사람만 영수증 인식을 쓴다. Worker 시크릿. 없으면 누구나 쓴다. */
+  readonly OCR_ACCESS_CODE?: string;
+  /** 쉼표로 구분한 모델 이름. 앞에서부터 시도한다. GEMINI_MODEL 보다 먼저 본다. */
+  readonly GEMINI_MODELS?: string;
+  /** 둘 다 비우면 src/worker/gemini.ts 의 기본 체인. */
   readonly GEMINI_MODEL?: string;
 }

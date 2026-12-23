@@ -5,16 +5,14 @@
 import type { ReceiptDraft, ReceiptItem } from '../../lib/api-types';
 import { redactAccountNumbers, TITLE_MAX } from '../../lib/text';
 import { authenticate } from '../auth';
-import { hmacSha256Hex } from '../crypto';
+import { constantTimeEqual, hmacSha256Hex, sha256Hex } from '../crypto';
 import type { Env } from '../env';
+import { generate, logFailure, ocrFailed } from '../gemini';
 import { HttpError, json, readBytes } from '../http';
 import { MAX_RECEIPT_BYTES } from '../limits';
 import type { RoomRow } from '../rows';
 import { reserveOcrCall, roomNotFound } from '../write';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
-const TIMEOUT_MS = 30_000;
 const MAX_ITEMS = 30;
 const ITEM_NAME_MAX = 40;
 
@@ -63,8 +61,8 @@ const rateLimited = (): HttpError =>
     'RATE_LIMITED',
     '영수증 인식을 너무 자주 했어요. 잠시 뒤 다시 하거나 직접 적어 주세요.',
   );
-const failed = (): HttpError =>
-  new HttpError(502, 'OCR_FAILED', '영수증을 인식하지 못했어요. 다시 시도하거나 직접 적어 주세요.');
+const codeInvalid = (): HttpError =>
+  new HttpError(403, 'OCR_CODE_INVALID', '코드가 맞지 않아요. 다시 확인해 주세요.');
 const notReceipt = (): HttpError =>
   new HttpError(
     422,
@@ -158,39 +156,8 @@ export function toDraft(answer: unknown): ReceiptDraft | null {
   return draft.total || draft.merchant || items.length > 0 ? draft : null;
 }
 
-function logFailure(code: string): void {
-  console.error(JSON.stringify({ event: 'ocr_error', code }));
-}
-
 async function askGemini(env: Env, mime: Mime, image: Uint8Array): Promise<unknown> {
-  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const secret = env.GEMINI_API_KEY ?? '';
-  let response: Response;
-  let body: unknown;
-  try {
-    response = await fetch(`${ENDPOINT}/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      // 키는 URL 이 아니라 헤더로 보낸다.
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': secret },
-      body: requestBody(mime, image),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    body = response.ok ? await response.json() : null;
-  } catch (error) {
-    logFailure(error instanceof Error ? error.name : 'UNKNOWN');
-    throw failed();
-  }
-  if (!response.ok) {
-    logFailure(`HTTP_${response.status}`);
-    if (response.status === 429) {
-      throw new HttpError(
-        429,
-        'OCR_QUOTA',
-        '오늘 쓸 수 있는 영수증 인식을 다 썼어요. 직접 적어 주세요.',
-      );
-    }
-    throw failed();
-  }
+  const body = await generate(env, requestBody(mime, image));
   const parts = (body as { candidates?: { content?: { parts?: unknown } }[] } | null)
     ?.candidates?.[0]?.content?.parts;
   const text = (Array.isArray(parts) ? parts : [])
@@ -202,8 +169,37 @@ async function askGemini(env: Env, mime: Mime, image: Uint8Array): Promise<unkno
     return JSON.parse(text);
   } catch {
     logFailure(text ? 'BAD_JSON' : 'EMPTY');
-    throw failed();
+    throw ocrFailed();
   }
+}
+
+export const OCR_PASSCODE_HEADER = 'X-OCR-Passcode';
+
+/** 공백뿐인 값은 설정하지 않은 것으로 본다. */
+const accessCode = ({ OCR_ACCESS_CODE }: Env): string => (OCR_ACCESS_CODE ?? '').trim();
+
+/** 화면이 촬영 전에 사용 코드를 물어야 하는지. 인식이 꺼진 서버에서는 묻지 않는다. */
+export const ocrRequiresCode = (env: Env): boolean =>
+  Boolean(env.GEMINI_API_KEY) && accessCode(env) !== '';
+
+/** 헤더에는 ASCII 만 실을 수 있어 화면이 퍼센트 인코딩해 보낸다. curl 로 그대로 보낸 값도 받는다. */
+function sentCode(request: Request): string {
+  const raw = (request.headers.get(OCR_PASSCODE_HEADER) ?? '').trim();
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** 코드의 길이가 비교 시간에 드러나지 않게 해시끼리 비교한다. */
+async function requireAccessCode(request: Request, env: Env): Promise<void> {
+  if (!ocrRequiresCode(env)) return;
+  const [sent, expected] = await Promise.all([
+    sha256Hex(sentCode(request)),
+    sha256Hex(accessCode(env)),
+  ]);
+  if (!constantTimeEqual(sent, expected)) throw codeInvalid();
 }
 
 /** POST /api/rooms/:roomId/receipt-ocr. 본문은 압축한 사진 바이트 그대로다. */
@@ -228,6 +224,8 @@ export async function scanReceipt(
   if (room.is_locked === 1) {
     throw new HttpError(409, 'ROOM_LOCKED', '정산이 확정돼 바꿀 수 없어요.');
   }
+  // 본문을 읽고 호출 횟수를 적기 전에 막아, 틀린 코드가 D1 과 Gemini 한도를 쓰지 않게 한다.
+  await requireAccessCode(request, env);
 
   const mime = (request.headers.get('Content-Type') ?? '').trim().toLowerCase();
   if (!Object.hasOwn(MIME_SIGNATURES, mime)) throw unsupported();

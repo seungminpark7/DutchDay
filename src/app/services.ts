@@ -1,4 +1,5 @@
 import { createApiClient } from '../lib/api';
+import { createOcrCode } from '../lib/ocr-code';
 import { createRecentRooms } from '../lib/recent-rooms';
 import { createReissueStore } from '../lib/reissue';
 import { createPendingLinks } from '../lib/room-access';
@@ -17,6 +18,7 @@ function browserStore(pick: () => KeyValueStore): KeyValueStore | null {
 
 export const storage = createJsonStorage(browserStore(() => window.localStorage));
 export const rooms = createRecentRooms(storage);
+export const ocrCode = createOcrCode(storage);
 export const reissues = createReissueStore(storage);
 /** 확인 전의 링크 키는 이 탭에만 둔다. */
 export const pendingLinks = createPendingLinks(

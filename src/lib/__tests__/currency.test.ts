@@ -11,6 +11,7 @@ import {
   parseForeign,
   parseRate,
   quoteLabel,
+  rateHint,
 } from '../currency';
 
 describe('외화 입력', () => {
@@ -74,5 +75,25 @@ describe('외화 입력', () => {
     expect(lastRate(list, 'JPY')).toBe('910');
     expect(lastRate(list, 'EUR')).toBe('');
     expect(foreignLabel(at(1, 'USD', 1))).toBe('12.34 USD');
+  });
+});
+
+describe('환율 오입력 안내', () => {
+  it('100엔 칸에 1엔 환율을 적으면 알려 준다', () => {
+    expect(rateHint('9.25', 'JPY')).toBe('100엔 기준 환율이에요. 예: 925');
+    expect(rateHint('99.99', 'JPY')).not.toBeNull();
+    for (const text of ['100', '925', '1,012.5', '', 'abc']) {
+      expect(rateHint(text, 'JPY')).toBeNull();
+    }
+  });
+
+  it('100동은 5원대가 정상이므로 엔과 다른 기준을 쓴다', () => {
+    expect(rateHint('5.5', 'VND')).toBeNull();
+    expect(rateHint('0.055', 'VND')).toBe('100동 기준 환율이에요. 예: 5.5');
+  });
+
+  it('1 단위 통화에는 안내하지 않는다', () => {
+    expect(rateHint('45', 'THB')).toBeNull();
+    expect(rateHint('1', 'USD')).toBeNull();
   });
 });

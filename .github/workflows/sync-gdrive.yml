@@ -18,7 +18,7 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 업로드 전 게이트: 시크릿·실계좌 패턴 탐지 시 실패
       - name: Secret and account pattern scan

@@ -1,14 +1,17 @@
 # D1 생성·연결·배포 절차 (Phase 0-C)
 
-지금 `wrangler.toml`의 `database_id`는 형식만 맞는 플레이스홀더다. 실제 D1은 만들지 않았고 배포도 하지 않았다.
+2026-12-23 기준 상태:
+
+- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`, `0002_phase2.sql`을 적용했다. Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. 시크릿은 아직 등록하지 않아 영수증 인식은 꺼져 있다.
+- **Production**: D1을 만들지 않았고 배포도 하지 않았다. `database_id`는 형식만 맞는 플레이스홀더다.
 
 | 환경 | Worker | D1 | database_id | Cron |
 | --- | --- | --- | --- | --- |
 | 최상위(로컬 전용) | `dutchday-local` | `dutchday-local` | `…000000000000` (바꾸지 않음) | 없음 |
-| `preview` | `dutchday-preview` | `dutchday-preview` | `…000000000001` → 교체 | 없음 |
+| `preview` | `dutchday-preview` | `dutchday-preview` | `950aa836-…` (실제 값) | 없음 |
 | `production` | `dutchday` | `dutchday-production` | `…000000000002` → 교체 | 매일 19:10 UTC |
 
-`python3 scripts/check_infra.py --deploy`는 플레이스홀더가 남아 있으면 실패한다. 배포 직전에 반드시 실행한다.
+`python3 scripts/check_infra.py --deploy`는 어느 환경이든 플레이스홀더가 남아 있으면 실패한다. Production D1을 만들기 전에는 항상 실패하므로 Production 배포 직전에 실행한다.
 
 ## 1. 로컬 확인
 
@@ -22,20 +25,23 @@ npm run deploy:dry-run
 
 ## 2. D1 만들기 (최초 1회, 사용자 승인 후)
 
+Preview는 끝났다. Production만 남았다.
+
 ```
 npx wrangler login
-npx wrangler d1 create dutchday-preview
 npx wrangler d1 create dutchday-production
 ```
 
-명령이 출력한 `database_id`를 `wrangler.toml`의 `[[env.preview.d1_databases]]`와 `[[env.production.d1_databases]]`에 각각 넣는다. 두 값은 달라야 하며 같으면 CI가 실패한다. `database_id`는 시크릿이 아니므로 커밋해도 된다.
+명령이 출력한 `database_id`를 `wrangler.toml`의 `[[env.production.d1_databases]]`에 넣는다. Preview와 달라야 하며 같으면 CI가 실패한다. `database_id`는 시크릿이 아니므로 커밋해도 된다.
 
 `ratelimits`의 `namespace_id`(8101, 8102, 8201, 8202)는 계정 안에서 겹치지 않는 임의의 정수다. 계정에서 이미 쓰는 번호라면 바꾼다.
 
 ## 3. Preview 배포와 확인
 
+GitHub Actions의 `Deploy Preview (manual)`(`deploy-preview.yml`)을 `main`에서 실행한다. 마이그레이션 적용 → Worker 배포 순서이며 새 마이그레이션이 없으면 그냥 지나간다. 직접 할 때는 다음과 같다.
+
 ```
-python3 scripts/check_infra.py --deploy
+python3 scripts/check_infra.py
 npm ci && npm run build
 npx wrangler d1 migrations apply DB --env preview --remote
 npx wrangler deploy --env preview
@@ -46,6 +52,7 @@ npx wrangler deploy --env preview
 - `/api/admin/stats`와 `/없는-경로`가 JSON 404
 - `X-Client-Version` 헤더 없이 `/api/rooms/...`를 부르면 426
 - 방 생성 → 조회 → 잠금 → 해제 → 삭제
+- 확정 → 송금 신고 → 받음 확인 → 새로고침 뒤 전체 잔액이 0원
 - 같은 요청을 분당 한도보다 많이 보내면 429
 - Dashboard에서 Preview Worker에 Cron이 없음
 
@@ -59,13 +66,21 @@ npx wrangler deploy --env production
 
 - 순서는 항상 마이그레이션 → Worker다.
 - 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
-- Phase 2 Worker를 올리면 옛 화면은 426을 받고 스스로 새로고침한다.
+- `MIN_CLIENT_VERSION`을 올린 Worker를 배포하면 옛 화면은 426을 받고 스스로 새로고침한다. 지금 값은 3이다(확정한 방의 순잔액에 확인된 송금을 반영).
 - `--env` 없이 배포하지 않는다. 최상위 설정은 로컬 전용이다.
 - 정적 자산 폴더는 빌드 결과인 `dist/`다. Phase 0-A 시험 페이지(`public/spike.html`)는 저장소에만 두고 빌드에서 뺀다. 실기기 시험은 `Deploy Spike (manual)` 워크플로로 한다.
 - 화면을 고치며 볼 때는 `npx wrangler dev`를 띄운 채 `npm run dev`를 쓴다(`/api`는 8787로 넘긴다).
 - GitHub Actions로 배포하려면 저장소 Secrets에 `CLOUDFLARE_API_TOKEN`(Workers 편집 + D1 편집 권한)과 `CLOUDFLARE_ACCOUNT_ID`를 넣고 `ci-deploy.yml`의 `deploy` job 주석을 푼다.
 
-## 5. 영수증 OCR 키 (선택)
+## 5. 영수증 OCR 설정 (선택)
+
+| 이름 | 종류 | 없을 때 |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | 시크릿 | 영수증 인식이 꺼진다 |
+| `OCR_ACCESS_CODE` | 시크릿 | 방에 들어온 누구나 인식을 쓴다 |
+| `GEMINI_MODELS` | 변수 | `GEMINI_MODEL`, 그것도 없으면 코드의 기본 체인 |
+
+### 5.1 API 키
 
 `GEMINI_API_KEY`가 없어도 배포와 모든 기능이 동작한다. 영수증 촬영 버튼만 보이지 않고 `receipt-ocr` API는 503 `OCR_DISABLED`를 돌려준다.
 
@@ -79,7 +94,47 @@ npx wrangler secret put GEMINI_API_KEY --env production
 
 - 로컬에서 시험할 때는 저장소 루트의 `.dev.vars`(Git 제외)에 `GEMINI_API_KEY=...` 한 줄을 적는다.
 - 끄려면 `npx wrangler secret delete GEMINI_API_KEY --env production`.
-- 모델은 기본 `gemini-2.5-flash`다. 바꾸려면 `GEMINI_MODEL` 변수를 환경의 `[env.*.vars]`에 적는다. Google은 2026-12-01부터 `gemini-2.5-flash` 요청을 `gemini-3.5-flash-lite`로 넘긴다고 공지했다. 배포 전에 [모델 목록](https://ai.google.dev/gemini-api/docs/models)을 확인한다.
+
+### 5.2 사용 코드 (`OCR_ACCESS_CODE`)
+
+값이 있으면 코드를 아는 사람만 인식을 쓸 수 있다. 화면은 첫 촬영 전에 한 번 묻고 그 기기에 저장한다.
+
+```
+npx wrangler secret put OCR_ACCESS_CODE --env preview
+npx wrangler secret put OCR_ACCESS_CODE --env production
+```
+
+- 틀린 코드에는 횟수 제한이 없고 접속 주소당 분당 120건의 API 한도만 걸린다. 짐작하기 어려운 12자 이상으로 정한다.
+- 앞뒤 공백은 무시하고 대소문자는 구분한다.
+- 코드를 바꾸면 옛 코드를 저장한 기기는 다음 인식에서 `OCR_CODE_INVALID`를 받고 다시 묻는다. 모두에게 열려면 `npx wrangler secret delete OCR_ACCESS_CODE --env <환경>`.
+
+확인하는 방법(방 링크의 ID와 초대키를 넣는다):
+
+```
+BASE=https://dutchday-preview.aroli77.workers.dev/api/rooms/<방 ID>
+curl -s "$BASE" -H 'X-Client-Version: 3' -H 'X-Invite-Key: <초대키>' | grep -o '"ocr_[a-z_]*":[a-z]*'
+curl -s -X POST "$BASE/receipt-ocr" -H 'X-Client-Version: 3' -H 'X-Invite-Key: <초대키>' \
+  -H 'X-OCR-Passcode: wrong' -H 'Content-Type: image/jpeg' --data-binary @receipt.jpg
+```
+
+- 첫 명령은 `"ocr_enabled":true`와 `"ocr_requires_code":true`, 둘째는 403 `OCR_CODE_INVALID`다. 맞는 코드를 넣으면 `draft`가 온다. 한글이나 `%`가 든 코드는 퍼센트 인코딩해서 보낸다.
+- 화면: "영수증 촬영" → 틀린 코드 → 사진 선택 → 오류와 함께 다시 물음 → 맞는 코드 → 인식 → 새로고침 뒤에는 묻지 않음.
+
+### 5.3 모델과 폴백 (`GEMINI_MODELS`)
+
+- 기본 체인은 `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-3.6-flash`다. 2026-12-23에 [모델 목록](https://aistudio.google.com/docs/models)과 [지원 종료 일정](https://aistudio.google.com/docs/deprecations)에서 확인했다. 예전 기본값 `gemini-2.5-flash`는 지원이 끝나 2026-12-01부터 `gemini-3.5-flash-lite`로 넘어간다. 배포 전에 다시 확인한다.
+- 400·401은 바로 멈춘다. 403·404와 하루·무료 등급 한도 429는 바로 다음 모델로 간다. 503·5xx·일시적 429·연결 실패는 1.2초 뒤 한 번만 다시 부르고 다음 모델로 간다.
+- 한 모델에 12초, 모두 25초까지 쓴다. 한 모델이 12초를 다 쓰도록 답이 없으면 다시 부르지 않고 다음 모델로 간다. 그래서 체인은 2~3개가 알맞다.
+- `GEMINI_MODELS`가 `GEMINI_MODEL`보다 먼저다. 환경의 vars에 적고 다시 배포한다. 대시보드에서 넣은 변수는 다음 `wrangler deploy` 때 지워진다.
+
+```
+[env.preview.vars]
+GEMINI_MODELS = "모델1,모델2"
+```
+
+- 폴백 확인: Preview에 `GEMINI_MODELS = "no-such-model,<유효한 모델>"`을 배포하고 인식하면 성공하면서 `npx wrangler tail --env preview`에 `HTTP_404`가 한 줄 남는다.
+
+### 5.4 개인정보와 배포 뒤 확인
 
 **개인정보**: 서버는 사진을 저장하지 않지만 사진은 Google로 전송된다. [Gemini API 추가 약관](https://ai.google.dev/gemini-api/terms)에 따르면 무료 티어의 입력과 결과는 제품 개선에 쓰이고 사람이 검토할 수 있으며, 민감한 정보나 개인정보를 보내지 말라고 안내한다. 영수증에는 카드번호 일부·이름·전화번호가 있을 수 있다. 실사용자에게 열기 전에 개인정보 안내에 적거나 결제를 연결한 유료 티어를 쓴다.
 
@@ -87,7 +142,7 @@ npx wrangler secret put GEMINI_API_KEY --env production
 
 - 방 조회 응답의 `ocr_enabled`가 `true`이고 지출 추가 화면에 "영수증 촬영"이 보인다.
 - 실제 영수증을 찍어 금액이 채워지고, 촬영한 사진이 휴대폰 갤러리에 남지 않는지 iOS·Android에서 확인한다.
-- 실패하면 `npx wrangler tail --env production`의 `ocr_error` 코드를 본다. `HTTP_400`·`HTTP_403`은 키 또는 지원 지역 문제(Worker가 Gemini 미지원 지역의 데이터센터에서 실행될 수 있다), `HTTP_404`는 모델 이름, `HTTP_429`는 Google의 한도다.
+- 실패하면 `npx wrangler tail --env production`의 `ocr_error` 코드를 본다. 한 번의 인식에서 시도한 모델마다 한 줄씩 남는다. `HTTP_400`·`HTTP_403`은 키 또는 지원 지역 문제(Worker가 Gemini 미지원 지역의 데이터센터에서 실행될 수 있다), `HTTP_404`는 모델 이름, `HTTP_429`는 Google의 한도다.
 - Worker 로그의 CPU 시간 초과(`Error 1102`)가 없는지 본다. 무료 플랜의 상한은 요청당 10ms다.
 
 ## 6. 운영 조회

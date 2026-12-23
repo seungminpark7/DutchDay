@@ -27,6 +27,7 @@ import {
   unlocked,
 } from '../write';
 import type { Condition, WriteContext } from '../write';
+import { ocrRequiresCode } from './receipt';
 
 const MODES = ['quick', 'trip'] as const;
 const ROUNDING_UNITS = [1, 10, 100, 1000] as const;
@@ -217,6 +218,7 @@ export function getRoom(state: RoomState, env: Env): Response {
     settlement: buildSettlement(state),
     // 화면은 false 면 영수증 촬영 버튼을 숨긴다. 키 자체는 내보내지 않는다.
     ocr_enabled: Boolean(env.GEMINI_API_KEY),
+    ocr_requires_code: ocrRequiresCode(env),
   });
 }
 

@@ -6,9 +6,20 @@ import { RECEIPT_MAX_BYTES } from '../../lib/receipt-image';
 import type { Env } from '../env';
 import worker from '../index';
 import { MAX_RECEIPT_BYTES, OCR_LIMITS } from '../limits';
-import { DEFAULT_GEMINI_MODEL } from '../routes/receipt';
+import {
+  DEFAULT_GEMINI_MODELS,
+  modelChain,
+  MODEL_BUDGET_MS,
+  RETRY_WAIT_MS,
+  TOTAL_BUDGET_MS,
+} from '../gemini';
+import { wait } from '../wait';
 import { createHarness, newId, RoomClient } from './harness';
 import type { Harness, Reply } from './harness';
+
+// 재시도 대기는 기다리지 않고 횟수와 시간만 센다.
+vi.mock('../wait', () => ({ wait: vi.fn(() => Promise.resolve()) }));
+const waits = vi.mocked(wait);
 
 /** 진짜 키가 아니다. */
 const KEY = 'test-key';
@@ -56,6 +67,7 @@ const gemini = (text: string, status = 200): Promise<Response> =>
 
 beforeEach(() => {
   calls = [];
+  waits.mockClear();
   respond = () => gemini(JSON.stringify(ANSWER));
   const real = globalThis.fetch;
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
@@ -77,6 +89,7 @@ interface ScanOptions {
   readonly ip?: string;
   readonly env?: Env;
   readonly method?: string;
+  readonly code?: string;
 }
 
 let addresses = 0;
@@ -92,6 +105,7 @@ async function scan(
     ip = newIp(),
     env: target = env,
     method = 'POST',
+    code,
   }: ScanOptions = {},
 ): Promise<Reply> {
   const response = await worker.fetch(
@@ -103,6 +117,7 @@ async function scan(
         'Content-Type': type,
         ...(key === 'invite' && { 'X-Invite-Key': client.inviteKey }),
         ...(key === 'host' && { 'X-Host-Key': client.hostKey }),
+        ...(code !== undefined && { 'X-OCR-Passcode': code }),
       },
       body: method === 'GET' ? null : (image as BodyInit | null),
     }),
@@ -174,8 +189,7 @@ describe('정상 인식', () => {
       },
     });
     const [call] = calls;
-    expect(call?.url).toBe(`${GOOGLE}v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent`);
-    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-2.5-flash');
+    expect(call?.url).toBe(`${GOOGLE}v1beta/models/${DEFAULT_GEMINI_MODELS[0]}:generateContent`);
     expect(new Headers(call?.init.headers).get('x-goog-api-key')).toBe(KEY);
     const sent = sentBody(call);
     expect(sent.contents[0].parts[0].inlineData).toEqual({
@@ -286,10 +300,208 @@ describe('Gemini 의 잘못된 응답', () => {
     expect(reply.body.error.code).toBe(code);
   });
 
+  it('읽을 수 없는 답은 다른 모델로 다시 묻지 않는다', async () => {
+    respond = () => gemini('영수증입니다');
+    await scan(await newRoom());
+    expect(calls).toHaveLength(1);
+  });
+
   it('로그에는 코드만 남긴다', async () => {
     respond = () => gemini('비밀 상호 12,000원');
     await scan(await newRoom());
     expect(errors.mock.calls).toEqual([['{"event":"ocr_error","code":"BAD_JSON"}']]);
+  });
+});
+
+describe('사용 코드', () => {
+  const CODE = 'test-code 1';
+  const guarded = (): Env => ({ ...env, OCR_ACCESS_CODE: ` ${CODE}\n` });
+  const required = async (client: RoomClient, target: Env): Promise<unknown> => {
+    const response = await worker.fetch(
+      new Request(`https://dutchday.test/api/rooms/${client.roomId}`, {
+        headers: { 'X-Client-Version': String(CLIENT_VERSION), 'X-Invite-Key': client.inviteKey },
+      }),
+      target,
+    );
+    const text = await response.text();
+    expect(text).not.toContain(CODE);
+    return (JSON.parse(text) as { ocr_requires_code: unknown }).ocr_requires_code;
+  };
+
+  it('방 조회는 키와 코드가 모두 있을 때만 ocr_requires_code: true', async () => {
+    const client = await newRoom();
+    expect(await required(client, guarded())).toBe(true);
+    expect(await required(client, env)).toBe(false);
+    expect(await required(client, { ...env, OCR_ACCESS_CODE: '' })).toBe(false);
+    expect(await required(client, { ...h.env, OCR_ACCESS_CODE: CODE })).toBe(false);
+  });
+
+  it('맞는 코드는 통과하고, 설정하지 않은 서버는 코드를 보지 않는다', async () => {
+    const client = await newRoom();
+    expect((await scan(client, { env: guarded(), code: CODE })).status).toBe(200);
+    // 화면은 퍼센트 인코딩해 보낸다.
+    const encoded = encodeURIComponent(CODE);
+    expect((await scan(client, { env: guarded(), code: encoded })).status).toBe(200);
+    const korean = { ...env, OCR_ACCESS_CODE: '제주여행' };
+    const reply = await scan(client, { env: korean, code: encodeURIComponent('제주여행') });
+    expect(reply.status).toBe(200);
+    expect((await scan(client, { code: 'anything' })).status).toBe(200);
+  });
+
+  it('없거나 틀린 코드는 403 이며 D1 기록과 Gemini 한도를 쓰지 않는다', async () => {
+    const client = await newRoom();
+    for (const code of [undefined, '', 'wrong', `${CODE}x`, CODE.toUpperCase(), '%E0%A4%A']) {
+      const reply = await scan(client, { env: guarded(), ...(code !== undefined && { code }) });
+      expect(reply.status).toBe(403);
+      expect(reply.body.error).toEqual({
+        code: 'OCR_CODE_INVALID',
+        message: '코드가 맞지 않아요. 다시 확인해 주세요.',
+      });
+    }
+    expect(calls).toHaveLength(0);
+    expect(await ocrRows(client)).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('순서: 인증 → 방 잠금 → 코드 → 사진 형식·크기 → 호출 상한', async () => {
+    const client = await newRoom();
+    const target = guarded();
+    const bad = { env: target, code: 'wrong' };
+    const code = async (options: ScanOptions): Promise<string> =>
+      (await scan(client, options)).body.error.code as string;
+    expect(await code({ ...bad, key: 'none' })).toBe('INVITE_KEY_INVALID');
+    expect(await code({ ...bad, type: 'image/gif' })).toBe('OCR_CODE_INVALID');
+    expect(await code({ ...bad, image: new Uint8Array(MAX_RECEIPT_BYTES + 1) })).toBe(
+      'OCR_CODE_INVALID',
+    );
+    expect(await code({ env: target, code: CODE, type: 'image/gif' })).toBe(
+      'UNSUPPORTED_MEDIA_TYPE',
+    );
+    // 틀린 코드로 상한보다 많이 불러도 맞는 코드는 막히지 않는다.
+    for (let i = 0; i <= OCR_LIMITS.room.minute; i += 1) await scan(client, bad);
+    expect((await scan(client, { env: target, code: CODE })).status).toBe(200);
+    await client.lock();
+    expect(await code(bad)).toBe('ROOM_LOCKED');
+  });
+});
+
+describe('모델 폴백', () => {
+  const chain = (): Env => ({ ...env, GEMINI_MODELS: 'model-a, model-b,,model-a,model-c' });
+  const models = (): (string | undefined)[] =>
+    calls.map(({ url }) => /models\/([^:]+):/.exec(url)?.[1]);
+  const ok = (): Promise<Response> => gemini(JSON.stringify(ANSWER));
+  const fail =
+    (status: number, message = '') =>
+    (): Promise<Response> =>
+      Promise.resolve(new Response(JSON.stringify({ error: { message } }), { status }));
+  /** 앞에서부터 하나씩 답한다. 모자라면 테스트가 실패한다. */
+  const queue = (...replies: (() => Promise<Response>)[]): void => {
+    respond = () => {
+      const next = replies.shift();
+      if (!next) throw new Error('unexpected call');
+      return next();
+    };
+  };
+  const run = async (): Promise<Reply> => scan(await newRoom(), { env: chain() });
+
+  it('GEMINI_MODELS → GEMINI_MODEL → 기본 체인 순서로 고른다', () => {
+    expect(modelChain(chain())).toEqual(['model-a', 'model-b', 'model-c']);
+    expect(modelChain({ GEMINI_MODELS: 'x', GEMINI_MODEL: 'y' })).toEqual(['x']);
+    expect(modelChain({ GEMINI_MODELS: ' , ', GEMINI_MODEL: 'y' })).toEqual(['y']);
+    expect(modelChain({})).toEqual(DEFAULT_GEMINI_MODELS);
+    expect(DEFAULT_GEMINI_MODELS.length).toBeGreaterThan(1);
+  });
+
+  it.each([
+    [400, 'API key not valid'],
+    [401, 'Unauthenticated'],
+  ])('%i 은 폴백도 재시도도 하지 않는다', async (status, message) => {
+    queue(fail(status, message));
+    const reply = await run();
+    expect(reply.body.error.code).toBe('OCR_FAILED');
+    expect(models()).toEqual(['model-a']);
+    expect(waits).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['403', 403, ''],
+    ['404', 404, 'model not found'],
+    ['무료 등급 한도', 429, 'metric: generate_content_free_tier_requests'],
+    ['한도 초과', 429, 'Quota exceeded for metric'],
+    ['하루 한도', 429, 'GenerateRequestsPerDayPerProjectPerModel'],
+    ['RPD', 429, 'RPD reached'],
+    ['한도 0', 429, 'limit: 0, model: x'],
+  ])('%s 은 기다리지 않고 바로 다음 모델로 간다', async (_name, status, message) => {
+    queue(fail(status, message), ok);
+    expect((await run()).status).toBe(200);
+    expect(models()).toEqual(['model-a', 'model-b']);
+    expect(waits).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['503', fail(503, 'overloaded')],
+    ['500', fail(500)],
+    ['일시적 429', fail(429, 'Resource exhausted, limit: 05')],
+    ['시간 초과', () => Promise.reject(new DOMException('timeout', 'TimeoutError'))],
+  ])('%s 은 한 번만 다시 부르고, 또 실패하면 다음 모델로 간다', async (_name, broken) => {
+    queue(broken, ok);
+    expect((await run()).status).toBe(200);
+    expect(models()).toEqual(['model-a', 'model-a']);
+    expect(waits.mock.calls).toEqual([[RETRY_WAIT_MS]]);
+    expect(RETRY_WAIT_MS).toBeGreaterThanOrEqual(1000);
+    expect(RETRY_WAIT_MS).toBeLessThanOrEqual(1500);
+
+    calls = [];
+    queue(broken, broken, ok);
+    expect((await run()).status).toBe(200);
+    expect(models()).toEqual(['model-a', 'model-a', 'model-b']);
+  });
+
+  it('모두 한도면 OCR_QUOTA, 과부하가 섞이면 OCR_FAILED', async () => {
+    const hard = fail(429, 'Quota exceeded');
+    queue(hard, fail(404), hard);
+    expect((await run()).body.error.code).toBe('OCR_QUOTA');
+    queue(hard, fail(503), fail(503), hard);
+    expect((await run()).body.error.code).toBe('OCR_FAILED');
+  });
+
+  it('사진 본문은 한 번만 만들어 모든 시도가 같이 쓰고, 호출 상한도 한 번만 센다', async () => {
+    queue(fail(503), fail(503), fail(404), ok);
+    const client = await newRoom();
+    expect((await scan(client, { env: chain() })).status).toBe(200);
+    expect(calls).toHaveLength(4);
+    expect(new Set(calls.map(({ init }) => init.body)).size).toBe(1);
+    expect(await ocrRows(client)).toBe(1);
+  });
+
+  it('응답이 없으면 모델마다 12초, 모두 25초 안에서 멈춘다', async () => {
+    const client = await newRoom();
+    let now = Date.now();
+    const started = now;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const timeouts = vi.spyOn(AbortSignal, 'timeout');
+    respond = () => {
+      now += Number(timeouts.mock.calls.at(-1)?.[0]);
+      return Promise.reject(new DOMException('timeout', 'TimeoutError'));
+    };
+    const reply = await scan(client, { env: chain() });
+    clock.mockRestore();
+    expect(reply.body.error.code).toBe('OCR_FAILED');
+    // 첫 모델이 시간을 다 쓰면 같은 모델을 다시 부르지 않고 다음 모델에 남은 시간을 준다.
+    expect(models()).toEqual(['model-a', 'model-b']);
+    expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([MODEL_BUDGET_MS, MODEL_BUDGET_MS]);
+    expect(now - started).toBeLessThanOrEqual(TOTAL_BUDGET_MS);
+  });
+
+  it('로그에는 시도마다 오류 코드만 남고 키·사용 코드·응답 원문은 없다', async () => {
+    queue(fail(429, 'Quota exceeded for project-secret'), fail(503, 'secret'), ok);
+    const client = await newRoom();
+    const target = { ...chain(), OCR_ACCESS_CODE: 'test-code' };
+    expect((await scan(client, { env: target, code: 'test-code' })).status).toBe(200);
+    expect(errors.mock.calls).toEqual([
+      ['{"event":"ocr_error","code":"HTTP_429"}'],
+      ['{"event":"ocr_error","code":"HTTP_503"}'],
+    ]);
   });
 });
 

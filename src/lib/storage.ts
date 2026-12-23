@@ -1,5 +1,6 @@
 /**
- * localStorage 에는 최근 방 목록, 빠른 N빵 임시 저장, 작성 중 폼, 진행 중인 키 재발급만 둔다.
+ * localStorage 에는 최근 방 목록, 빠른 N빵 임시 저장, 작성 중 폼, 진행 중인 키 재발급,
+ * 영수증 인식 사용 코드만 둔다.
  * 서버 응답은 저장하지 않으며, 글자 값은 계좌번호 꼴을 가린 뒤 쓴다.
  */
 import { redactAccountNumbers } from './text';
@@ -61,6 +62,7 @@ export const STORAGE_KEYS = {
   /** 방마다 `:<roomId>` 를 붙인다. */
   expenseDraft: 'dutchday:expense-draft:v1',
   reissue: 'dutchday:reissue:v1',
+  ocrCode: 'dutchday:ocr-code:v1',
   /** sessionStorage 전용: 아직 확인하지 않은 링크의 키. */
   pendingLinks: 'dutchday:pending-links:v1',
 } as const;

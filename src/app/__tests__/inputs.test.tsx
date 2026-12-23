@@ -41,6 +41,17 @@ describe('AmountInput', () => {
     expect(input.value).toBe('5,000');
   });
 
+  it("'-' 를 적으면 값은 그대로 두고 알린다. 계좌번호 붙여넣기는 알리지 않는다", () => {
+    const onMinus = vi.fn();
+    render(<AmountInput label="금액" value="5,000" onChange={() => {}} onMinus={onMinus} />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: /금액/ });
+    type(input, '000-0000-0000-00');
+    expect(onMinus).not.toHaveBeenCalled();
+    type(input, '-5,000');
+    expect(onMinus).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe('5,000');
+  });
+
   it('조합 중 Enter 는 제출하지 않는다', () => {
     const onEnter = vi.fn();
     render(<Amount onEnter={onEnter} />);

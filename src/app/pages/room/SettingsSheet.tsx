@@ -84,7 +84,7 @@ function RoomForm({
       />
       <fieldset disabled={locked} className="flex min-w-0 flex-col gap-3">
         <Segmented
-          label="반올림 단위"
+          label="금액 맞춤 단위"
           value={unit}
           options={[
             { value: 1, label: '1원' },
@@ -95,7 +95,7 @@ function RoomForm({
           onChange={setUnit}
         />
         <Segmented
-          label="반올림 방식"
+          label="금액 맞춤 방식"
           value={mode}
           options={[
             { value: 'nearest', label: '반올림' },

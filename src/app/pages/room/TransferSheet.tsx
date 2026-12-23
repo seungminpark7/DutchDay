@@ -3,14 +3,16 @@
  * 안에서만 복사를 허용한다). 전체 계좌번호는 이 컴포넌트의 상태에만 있고 어디에도 저장하지 않는다.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { formatDigits, parseAmount } from '../../../lib/amount';
 import { ApiError } from '../../../lib/api';
 import type { TransferSheetView } from '../../../lib/api-types';
 import { changedRecently, tossUrl, transferClipboard } from '../../../lib/banks';
-import { localDate } from '../../../lib/format';
+import { formatWon, localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { dateLabel, memberName } from '../../../lib/room-view';
 import { copyNow } from '../../clipboard';
+import { AmountInput } from '../../components/AmountInput';
 import { CopyButton } from '../../components/CopyButton';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, Won } from '../../components/ui';
@@ -20,13 +22,17 @@ import { writeMessage } from './useRoom';
 
 /** 보냈는지 묻는 동안의 값. 연결이 끊겨 다시 눌러도 같은 요청이 되도록 ID 를 붙여 둔다. */
 interface Asking {
-  readonly amount: number;
+  /** 물을 때 보여 준 남은 금액. 그보다 많이는 적지 못한다. */
+  readonly offered: number;
+  /** 실제로 보낸 금액. 나눠 보냈으면 고친다. */
+  readonly text: string;
   readonly opId: string;
   readonly transferId: string;
 }
 
-const asking = (amount: number): Asking => ({
-  amount,
+const asking = (offered: number, text = formatDigits(String(offered))): Asking => ({
+  offered,
+  text,
   opId: createToken(),
   transferId: createToken(),
 });
@@ -97,10 +103,19 @@ export function TransferSheet({
   const amount = line?.remaining_krw ?? 0;
   const fromName = memberName(view.members, from);
   const toName = memberName(view.members, to);
+  const sentAmount = question ? (parseAmount(question.text) ?? 0) : 0;
+  const problem =
+    question === null
+      ? null
+      : sentAmount <= 0
+        ? '보낸 금액을 적어 주세요.'
+        : sentAmount > question.offered
+          ? `남은 금액 ${formatWon(question.offered)}까지만 적을 수 있어요.`
+          : null;
   const url = account && amount > 0 ? tossUrl(account.bank_name, account.account_no, amount) : null;
 
   const record = async (): Promise<void> => {
-    if (running.current || !sheet || !question) return;
+    if (running.current || !sheet || !question || problem !== null) return;
     running.current = true;
     setBusy(true);
     setError(null);
@@ -114,7 +129,7 @@ export function TransferSheet({
           transfer_id: question.transferId,
           from_member_id: from,
           to_member_id: to,
-          amount_krw: question.amount,
+          amount_krw: sentAmount,
           transfer_type: 'settlement',
         },
       );
@@ -124,7 +139,7 @@ export function TransferSheet({
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'REVISION_CONFLICT') {
         await Promise.all([load(), refresh()]);
-        setQuestion(asking(question.amount));
+        setQuestion(asking(question.offered, question.text));
         setError('방 내용이 바뀌었어요. 최신 상태를 확인하고 다시 눌러 주세요.');
       } else {
         setError(writeMessage(caught));
@@ -231,21 +246,44 @@ export function TransferSheet({
         <div role="alertdialog" aria-label="보냈나요?" className="flex flex-col gap-3">
           <p className="text-xl font-bold">보냈나요?</p>
           <p>
-            {toName} 님에게 <Won amount={question.amount} />
+            {toName} 님에게 보낼 남은 금액 <Won amount={question.offered} />
           </p>
+          <fieldset disabled={busy}>
+            <AmountInput
+              large
+              label="보낸 금액"
+              value={question.text}
+              onChange={(text) => {
+                if (text === question.text) return;
+                setError(null);
+                // 금액이 다르면 다른 요청이므로 ID 를 새로 만든다.
+                setQuestion(asking(question.offered, text));
+              }}
+              onEnter={() => void record()}
+            />
+          </fieldset>
+          {problem === null ? (
+            <p className="text-sm text-sub">나눠 보냈으면 보낸 만큼만 적어 주세요.</p>
+          ) : (
+            <ErrorText>{problem}</ErrorText>
+          )}
           {line && line.pending_krw > 0 && (
             <p className="font-semibold text-send">
               이미 <Won amount={line.pending_krw} />이 확인 대기 중이에요. 같은 송금이면 기록하지
               마세요.
             </p>
           )}
-          {line?.remaining_krw !== question.amount && (
+          {line?.remaining_krw !== question.offered && (
             <p className="font-semibold text-send">
               지금 남은 금액은 <Won amount={line?.remaining_krw ?? 0} />
               이에요.
             </p>
           )}
-          <Button variant="primary" disabled={busy} onClick={() => void record()}>
+          <Button
+            variant="primary"
+            disabled={busy || problem !== null}
+            onClick={() => void record()}
+          >
             {busy ? '기록 중…' : '네, 보냈어요'}
           </Button>
           <Button variant="plain" disabled={busy} onClick={() => setQuestion(null)}>

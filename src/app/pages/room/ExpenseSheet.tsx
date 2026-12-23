@@ -37,10 +37,12 @@ import { writeMessage } from './useRoom';
 function ForeignAmount({
   form,
   change,
+  onMinus,
   onKeyDown,
 }: {
   form: SheetForm;
   change: (patch: Partial<SheetForm>) => void;
+  onMinus: () => void;
   onKeyDown: (event: KeyboardEvent) => void;
 }) {
   const { currency } = form;
@@ -55,7 +57,11 @@ function ForeignAmount({
         maxLength={20}
         className="min-h-14 text-right text-2xl! font-bold!"
         value={form.foreign}
-        onChange={(event) => change({ foreign: event.target.value.replace(/[^\d.,]/g, '') })}
+        onChange={(event) => {
+          const { value } = event.target;
+          change({ foreign: value.replace(/[^\d.,]/g, '') });
+          if (value.includes('-')) onMinus();
+        }}
         onBlur={() => {
           const minor = parseForeign(form.foreign, currency);
           if (minor !== null) change({ foreign: formatForeign(minor, currency) });
@@ -85,7 +91,7 @@ export function ExpenseSheet({
   session: RoomSession;
   target: string;
   onClose: () => void;
-  onNotice: (message: string) => void;
+  onNotice: (message: string, sticky?: boolean) => void;
 }) {
   const drafts = createExpenseDrafts(storage, roomId);
   const isNew = target === NEW_EXPENSE;
@@ -121,6 +127,8 @@ export function ExpenseSheet({
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   /** 영수증에서 채웠으면 덧붙일 안내. null 이면 채운 적이 없다. */
+  /** 금액에 '-' 를 적었다. 환불은 따로 켜야 한다. */
+  const [minus, setMinus] = useState(false);
   const [scanned, setScanned] = useState<readonly string[] | null>(null);
 
   const close = (): void => {
@@ -147,9 +155,17 @@ export function ExpenseSheet({
 
   const change = (patch: Partial<SheetForm>): void => {
     setError(null);
+    setMinus(false);
     const next = { ...draft, form: { ...form, ...patch } };
     setDraft(next);
     drafts.put(target, next);
+  };
+
+  const askRefund = (): void => {
+    if (form.refund) return;
+    setMinus(true);
+    // 안내가 가리키는 스위치가 접혀 있지 않게 한다.
+    setMore(true);
   };
 
   /** 인식을 기다리는 동안 적은 값 위에 읽은 항목만 덮는다. 저장은 사용자가 누를 때 한다. */
@@ -181,7 +197,7 @@ export function ExpenseSheet({
         setError('다른 사람이 먼저 고쳤어요. 최신 내용으로 바꿨으니 확인하고 다시 저장해 주세요.');
       } else if (latest) {
         drafts.close(target, false);
-        onNotice('다른 사람이 이 지출을 지웠어요. 최신 내용을 불러왔어요.');
+        onNotice('다른 사람이 이 지출을 지웠어요. 최신 내용을 불러왔어요.', true);
         onClose();
       } else {
         setError(writeMessage(caught));
@@ -189,7 +205,7 @@ export function ExpenseSheet({
     } else if (code === 'ID_TAKEN' && isNew) {
       await refresh();
       drafts.close(target, false);
-      onNotice('이미 저장된 지출이에요. 목록에서 확인해 주세요.');
+      onNotice('이미 저장된 지출이에요. 목록에서 확인해 주세요.', true);
       onClose();
     } else {
       if (code === 'ROOM_LOCKED') await refresh();
@@ -280,6 +296,7 @@ export function ExpenseSheet({
         <ReceiptScan
           roomId={roomId}
           keys={keys}
+          requiresCode={view.ocr_requires_code === true}
           onStart={() => drafts.put(target, draft)}
           onDraft={applyReceipt}
         />
@@ -302,9 +319,15 @@ export function ExpenseSheet({
           value={form.amount}
           onChange={(amount) => change({ amount })}
           onEnter={submit}
+          onMinus={askRefund}
         />
       ) : (
-        <ForeignAmount form={form} change={change} onKeyDown={submitOnEnter} />
+        <ForeignAmount form={form} change={change} onMinus={askRefund} onKeyDown={submitOnEnter} />
+      )}
+      {minus && (
+        <p role="status" className="text-sm font-semibold text-accent">
+          환불은 아래 ‘환불받은 돈이에요’를 켜 주세요.
+        </p>
       )}
       <TextInput
         label="내용"

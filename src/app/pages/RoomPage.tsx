@@ -6,6 +6,8 @@ import { createExpenseDrafts, NEW_EXPENSE } from '../../lib/expense-form';
 import { buildRoomLink } from '../../lib/links';
 import { activeMembers, hostId } from '../../lib/room-view';
 import { CopyButton } from '../components/CopyButton';
+import { Toast } from '../components/Toast';
+import type { Notice } from '../components/Toast';
 import { Button, Card } from '../components/ui';
 import { appUrl, pendingLinks, rooms, storage } from '../services';
 import { ExpenseSheet } from './room/ExpenseSheet';
@@ -77,7 +79,8 @@ function Room({ roomId }: { roomId: string }) {
   });
   const [myId, setMyId] = useState(() => rooms.get(roomId)?.myMemberId);
   const [keyGuide, setKeyGuide] = useState(() => rooms.get(roomId)?.showKeyGuide === true);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const notify = (message: string, sticky = false): void => setNotice({ message, sticky });
 
   const ready = state.status === 'ready' ? state : null;
   const members = ready?.view.members ?? [];
@@ -160,21 +163,7 @@ function Room({ roomId }: { roomId: string }) {
                 저장해 둔 총무 링크가 더는 맞지 않아요. 새 총무 링크로 들어와 주세요.
               </p>
             )}
-            {notice && (
-              // 아래로 내려 본 상태에서 눌러도 결과가 보이게 화면 위에 붙인다.
-              <div
-                role="status"
-                className="sticky top-[calc(env(safe-area-inset-top)+0.5rem)] z-10 rounded-2xl bg-ink p-3 text-white"
-              >
-                <button
-                  type="button"
-                  className="min-h-11 w-full text-left text-sm"
-                  onClick={() => setNotice(null)}
-                >
-                  {notice} <span aria-hidden>✕</span>
-                </button>
-              </div>
-            )}
+            {notice && <Toast notice={notice} onClose={() => setNotice(null)} />}
             {keyGuide && (
               <KeyGuide
                 roomId={roomId}
@@ -249,7 +238,7 @@ function Room({ roomId }: { roomId: string }) {
           session={session}
           target={open.target}
           onClose={close}
-          onNotice={setNotice}
+          onNotice={notify}
         />
       )}
       {session && open?.type === 'transfer' && (
@@ -258,7 +247,7 @@ function Room({ roomId }: { roomId: string }) {
           from={open.from}
           to={open.to}
           onClose={close}
-          onNotice={setNotice}
+          onNotice={notify}
         />
       )}
       {session && open?.type === 'settings' && (
@@ -270,10 +259,10 @@ function Room({ roomId }: { roomId: string }) {
         />
       )}
       {session && open?.type === 'record' && (
-        <RecordSheet session={session} onClose={close} onNotice={setNotice} />
+        <RecordSheet session={session} onClose={close} onNotice={notify} />
       )}
       {session && open?.type === 'import' && (
-        <ImportSheet session={session} onClose={close} onNotice={setNotice} />
+        <ImportSheet session={session} onClose={close} onNotice={notify} />
       )}
     </>
   );

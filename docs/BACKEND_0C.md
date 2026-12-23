@@ -13,6 +13,7 @@
 | `X-Invite-Key` | 초대키. 조회와 일반 쓰기 |
 | `X-Host-Key` | 방장키. 초대키 권한을 포함한다 |
 | `X-Client-Version` | 방 API 전부에 필수. 화면의 API 세대(정수). 서버의 `MIN_CLIENT_VERSION`보다 낮거나 없으면 426 |
+| `X-OCR-Passcode` | `receipt-ocr`에서 사용 코드. 퍼센트 인코딩 |
 | `X-Op-Id` | 모든 쓰기에 필수. 클라이언트가 만든 요청 ID(멱등성) |
 | `X-Base-Version` | 수정·삭제·잠금·해제·키 재발급. 화면에서 보던 항목의 `version` |
 | `X-Base-Revision` | 이체 생성, 잠금. 화면에서 보던 방의 `revision` |
@@ -79,7 +80,7 @@
 ## 4. 정산 확정 스냅샷
 
 - **잠금**: 방장이 본 `revision`의 상태로 계산해 순잔액과 송금 계획을 `settlement_snapshots`에 저장한다. 저장한 내용은 트리거가 수정을 막는다.
-- **확정된 방**: 조회와 송금 시트는 재계산하지 않고 스냅샷을 보여 준다. 줄마다 `confirmed_krw`, `pending_krw`, `remaining_krw`를 붙인다. 이체는 계획에 있는 (보내는 사람, 받는 사람)에 대해 남은 금액까지만 기록된다. 나눠 보내도 된다.
+- **확정된 방**: 조회와 송금 시트는 재계산하지 않고 스냅샷을 보여 준다. 줄마다 `confirmed_krw`, `pending_krw`, `remaining_krw`를 붙인다. `balances`는 저장한 원문에 그 스냅샷의 `confirmed` 이체를 더해 돌려준다(원문은 바꾸지 않는다). 그래서 순잔액은 늘 `남은 금액 + 확인 대기`와 같고 다 보내면 0이다. 이체는 계획에 있는 (보내는 사람, 받는 사람)에 대해 남은 금액까지만 기록된다. 나눠 보내도 된다.
 - **확정된 방의 수정**: 지출, 멤버, 반올림, 송금 방식, 방장 위임, 확정 전 이체는 `ROOM_LOCKED`로 거부한다. 제목·멤버 계좌·키 재발급·방 삭제는 된다.
 - **수정 흐름**: 해제(스냅샷 무효화) → 수정 → 다시 확정(새 스냅샷). 확정 중에 기록한 송금은 실제로 오간 돈이므로 남아서 다음 계산에 반영된다.
 - **확인 대기 이체**가 있으면 확정할 수 없다. 계산에서 빠진 이체가 나중에 확인되면 스냅샷이 틀려지기 때문이다.
@@ -166,14 +167,16 @@
 
 ## 10. Phase 3
 
-D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enabled`(키 설정 여부)가 늘었고 옛 화면은 무시한다.
+D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enabled`(키 설정 여부)가 늘었고 옛 화면은 무시한다. 그 뒤 배포 전 보완에서 `ocr_requires_code`를 더하고, 확정한 방의 `balances` 뜻이 바뀌어(§4) `CLIENT_VERSION`을 3으로 올렸다.
 
 ### 10.1 영수증 OCR
 
-- 순서: 방 확인 → 초대키 이상 → 키 설정(없으면 503 `OCR_DISABLED`) → 확정 여부(409 `ROOM_LOCKED`) → 형식과 앞부분 바이트(415) → 크기(413) → 호출 상한(429 `RATE_LIMITED`) → Gemini.
+- 순서: 방 확인 → 초대키 이상 → 키 설정(없으면 503 `OCR_DISABLED`) → 확정 여부(409 `ROOM_LOCKED`) → 사용 코드(`OCR_ACCESS_CODE`가 있을 때만, 403 `OCR_CODE_INVALID`) → 형식과 앞부분 바이트(415) → 크기(413) → 호출 상한(429 `RATE_LIMITED`) → Gemini.
 - 사진, 인식 결과, Gemini의 응답 원문은 D1·R2·로그에 남기지 않는다. 로그는 `{"event":"ocr_error","code":...}`뿐이다. 키는 `x-goog-api-key` 헤더로만 보낸다.
 - 응답은 `{ draft: { total, currency, merchant, date, items[{name, price}] } }`다. 서버가 필드마다 다시 검사하고 9자리 이상 이어지는 숫자는 가린다. 화면은 지출 폼에 채우기만 하며 저장은 사용자가 누를 때 `POST /expenses`로 한다.
-- 오류: 422 `OCR_NO_RECEIPT`, 429 `OCR_QUOTA`(Google 한도), 502 `OCR_FAILED`.
+- 사용 코드는 해시끼리 상수 시간으로 비교한다. 틀린 코드는 본문을 읽기 전에 거부하므로 D1 기록과 Gemini 한도를 쓰지 않는다.
+- 모델 폴백은 `src/worker/gemini.ts`다. 요청 본문(base64)은 한 번만 만들어 모든 시도가 같이 쓰고, 호출 상한도 한 번만 센다. 규칙과 설정은 `docs/DEPLOY_0C.md` §5.3.
+- 오류: 403 `OCR_CODE_INVALID`, 422 `OCR_NO_RECEIPT`, 429 `OCR_QUOTA`(Google 한도), 502 `OCR_FAILED`.
 
 ### 10.2 호출 상한
 
