@@ -239,7 +239,7 @@ test('자주 쓰는 참여자와 그룹: 저장해 두고 방 만들기와 빠�
   await expect(chips(page).getByRole('status')).toContainText('47명을 넣었어요.');
 
   // 모두 지우기는 앱 안에서 묻고 결과를 알린다.
-  await page.getByRole('button', { name: '새로 계산' }).click();
+  await page.getByRole('button', { name: '초기화' }).click();
   await confirmIn(page, '모두 지우기');
   await expect(page.getByText('모두 지웠어요.')).toBeVisible();
   // 새 계산은 인원부터 다시 고른다.

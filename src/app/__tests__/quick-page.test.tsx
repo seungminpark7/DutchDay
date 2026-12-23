@@ -65,7 +65,9 @@ describe('빠른 정산 화면', () => {
     first.unmount();
     page();
     expect(screen.queryByRole('group', { name: '인원' })).toBeNull();
-    click('새로 계산');
+    expect(screen.queryByRole('button', { name: '새로 계산' })).toBeNull();
+    click('초기화');
+    expect(screen.getByRole('alertdialog').textContent).toContain('초기화할까요?');
     click('모두 지우기');
     expect(screen.getByRole('button', { name: '바로 시작' })).toBeTruthy();
   });

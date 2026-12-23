@@ -63,6 +63,40 @@ test('1) 2필드 방 생성 → 총무 키 제거 → 지출 추가·수정·삭
   await context.close();
 });
 
+test('총무 링크 안내: 확인하면 다시 열어도 없고, 지출이 생기면 확인하지 않아도 숨긴다', async ({
+  page,
+}) => {
+  const guide = page.getByRole('heading', { name: '카톡에 내 총무 링크 보관' });
+  const reopen = async (): Promise<void> => {
+    await page.reload();
+    await expect(page.getByRole('tablist')).toBeVisible();
+  };
+
+  await createRoom(page);
+  await reopen();
+  await expect(guide).toBeVisible();
+  await page.getByRole('button', { name: '보관했어요' }).click();
+  await reopen();
+  await expect(guide).toHaveCount(0);
+
+  const room = await createRoom(page);
+  await expect(guide).toBeVisible();
+  await addExpense(page, '30000', '저녁');
+  await expect(guide).toHaveCount(0);
+  await expect
+    .poll(async () => await storedRoom(page, room.roomId))
+    .not.toHaveProperty('showKeyGuide');
+  // 지출을 다시 지워도 되살아나지 않는다.
+  await expenseRow(page, '저녁').click();
+  const sheet = page.getByRole('dialog');
+  await sheet.getByRole('button', { name: '이 지출 삭제' }).click();
+  await confirmIn(sheet, '삭제하기');
+  await expect(page.getByText('아직 지출이 없어요.', { exact: false })).toBeVisible();
+  await expect(guide).toHaveCount(0);
+  await reopen();
+  await expect(guide).toHaveCount(0);
+});
+
 test('2) 초대 키만 가진 참여자: 이름 선택, 총무 전용 액션 비노출·차단', async ({
   page,
   browser,

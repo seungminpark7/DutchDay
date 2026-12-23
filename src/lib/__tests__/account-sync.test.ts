@@ -182,6 +182,10 @@ describe('계정 동기화', () => {
       localPresets: false,
     });
     expect(phone.rooms.get(A)?.showKeyGuide).toBe(true);
+    // 확인한 안내는 그 뒤에 계정 목록을 받아도 되살아나지 않는다.
+    phone.rooms.remember({ roomId: A, showKeyGuide: false });
+    await phone.sync.sync();
+    expect(phone.rooms.get(A)?.showKeyGuide).toBeUndefined();
     expect(phone.sync.roomState(A)).toBe('saved');
     // 계정으로 옮긴 계좌와 참여자는 이 기기에서 지운다.
     expect(phone.accounts()).toEqual(['김지영']);

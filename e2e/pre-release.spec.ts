@@ -244,7 +244,7 @@ test("금액의 '-' 와 100엔 환율 오입력을 그 자리에서 알려 준�
 
 test('지출 추가 버튼은 어느 스크롤 위치에서도 줄의 금액만 가리지 않는다', async ({ page }) => {
   await createRoom(page);
-  for (let i = 1; i <= 6; i += 1) await addExpense(page, '12345', `항목${i}`);
+  for (let i = 1; i <= 9; i += 1) await addExpense(page, '12345', `항목${i}`);
   /** 내용은 보이는데 금액은 다른 것에 덮인 줄. */
   const covered = (): Promise<string[]> =>
     page.evaluate(() =>
@@ -266,7 +266,7 @@ test('지출 추가 버튼은 어느 스크롤 위치에서도 줄의 금액만 
     expect(await covered(), `스크롤 ${y}`).toEqual([]);
   }
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  const last = await expenseRow(page, '항목6').boundingBox();
+  const last = await expenseRow(page, '항목9').boundingBox();
   const button = await page.getByRole('button', { name: '지출 추가' }).boundingBox();
   expect((last?.y ?? 0) + (last?.height ?? 0)).toBeLessThan(button?.y ?? 0);
 });

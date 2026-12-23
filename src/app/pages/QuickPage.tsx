@@ -33,20 +33,20 @@ export function QuickPage() {
             disabled={publishing || draft.pending !== null}
             onClick={() => setAsking(true)}
           >
-            새로 계산
+            초기화
           </Button>
         )}
       </header>
       {asking && (
         <ConfirmPanel
-          question="입력한 내용을 모두 지우고 새로 계산할까요?"
+          question="입력한 내용을 모두 지우고 초기화할까요?"
           confirmLabel="모두 지우기"
           onCancel={() => setAsking(false)}
           onConfirm={() => {
             setAsking(false);
             reset();
             setSetup(true);
-            showToast('모두 지웠어요. 새로 계산해 보세요.');
+            showToast('모두 지웠어요. 새로 시작해 보세요.');
           }}
         />
       )}

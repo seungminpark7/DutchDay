@@ -9,7 +9,7 @@ export const DEFAULT_HEADCOUNT = 4;
 export const clampHeadcount = (count: number): number =>
   Math.min(MAX_MEMBERS, Math.max(MIN_HEADCOUNT, count));
 
-/** 이어서 할 것이 없는 새 계산인지. 저장한 것이 없는 첫 진입과 '새로 계산' 뒤가 그렇다. */
+/** 이어서 할 것이 없는 새 계산인지. 저장한 것이 없는 첫 진입과 '초기화' 뒤가 그렇다. */
 export const isPristine = ({ members, expenses, pending, title, form }: QuickDraft): boolean =>
   members.length === 1 &&
   members[0]?.name === DEFAULT_MY_NAME &&
@@ -39,7 +39,7 @@ export function startDraft(
   slots: readonly string[],
 ): Result<QuickDraft> {
   const [me] = draft.members;
-  if (!me) return { ok: false, message: '새로 계산을 눌러 다시 시작해 주세요.' };
+  if (!me) return { ok: false, message: '초기화를 눌러 다시 시작해 주세요.' };
   const renamed = renameMember(draft, me.id, myName.trim() === '' ? me.name : myName);
   if (!renamed.ok) return renamed;
   const typed = new Set([myName, ...slots].map((name) => name.trim()).filter(Boolean));
