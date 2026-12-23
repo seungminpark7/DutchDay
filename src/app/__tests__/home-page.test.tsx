@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyCreateForm, saveCreateForm } from '../../lib/create-form';
-import { createDraft, submitExpense } from '../../lib/quick';
+import { addMembers, createDraft, submitExpense } from '../../lib/quick';
 import { HomePage } from '../pages/HomePage';
 import { storage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
@@ -31,15 +31,33 @@ const addExpense = () =>
       submitExpense({ ...draft, form: { ...draft.form, amount: '12,000' } }, '2026-01-01'),
     );
 
+const addFriends = () =>
+  useQuickStore.getState().update((draft) => addMembers(draft, ['지영', '민수', '수진']).draft);
+
 const openQuick = () => fireEvent.click(screen.getByRole('link', { name: /빠른 정산/ }));
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 describe('홈의 빠른 정산 카드', () => {
-  it('지출이 없으면 묻지 않고 들어간다', () => {
+  it('지출도 함께할 사람도 없으면 묻지 않고 들어간다', () => {
     open();
     openQuick();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('빠른 정산 화면')).toBeTruthy();
+  });
+
+  it('지출 없이 참여자만 2명 이상이어도 묻고, 지우고 새로 시작하면 참여자를 비운다', () => {
+    addFriends();
+    open();
+    expect(screen.getByRole('link', { name: /빠른 정산/ }).textContent).toContain(
+      '하던 계산 이어서 하기',
+    );
+    openQuick();
+    const sheet = screen.getByRole('dialog', { name: '하던 정산이 있어요' });
+    expect(sheet.textContent).toContain('4명 · 아직 지출 없음');
+    expect(sheet.textContent).not.toContain('지출 0건');
+    press('지우고 새로 시작');
+    expect(screen.getByText('빠른 정산 화면')).toBeTruthy();
+    expect(useQuickStore.getState().draft.members).toHaveLength(1);
   });
 
   it('지출이 있으면 요약을 보여 주고, 이어서 하면 초안을 남긴다', () => {
