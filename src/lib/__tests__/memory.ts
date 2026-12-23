@@ -8,6 +8,10 @@ export function memoryStore(): KeyValueStore & { dump(): string; data: Map<strin
     getItem: (key) => data.get(key) ?? null,
     setItem: (key, value) => void data.set(key, value),
     removeItem: (key) => void data.delete(key),
+    key: (index) => [...data.keys()][index] ?? null,
+    get length() {
+      return data.size;
+    },
   };
 }
 
@@ -16,6 +20,7 @@ export const token = (label: string): string => `${label}-abcdefghijklmnopqrstuv
 
 /** 원화로 낸 보통 지출의 Phase 2 필드. */
 export const PLAIN_EXPENSE = {
+  is_mine: false,
   paid_from_pool: false,
   approval_status: 'approved',
   currency: null,

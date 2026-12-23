@@ -4,6 +4,8 @@ import type { SettlementResult, Split } from '../core/calc';
 import { MAX_AMOUNT_KRW, parseAmount } from './amount';
 import type { CreateExpenseBody, TransferMode } from './api-types';
 import { createToken } from './ids';
+import { addPeople } from './people';
+import type { AddedPeople } from './people';
 import { buildPublishPlan } from './publish';
 import type { PublishPlan } from './publish';
 import { containsAccountNumber, ROUND_LABEL_MAX, textProblem, TITLE_MAX } from './text';
@@ -120,6 +122,26 @@ export function addMember(draft: QuickDraft, name: string): Result<QuickDraft> {
     ...draft,
     members: [...draft.members, { id: createToken(), name: name.trim() }],
   });
+}
+
+/** 자주 쓰는 참여자를 한 번에 넣는다. 이미 있는 이름은 건너뛰고 방의 상한에서 멈춘다. */
+export function addMembers(
+  draft: QuickDraft,
+  picked: readonly string[],
+): { draft: QuickDraft; result: AddedPeople } {
+  const result = addPeople(
+    draft.members.map((member) => member.name),
+    picked,
+    MAX_MEMBERS,
+  );
+  const added = result.names.slice(draft.members.length);
+  return {
+    result,
+    draft: {
+      ...draft,
+      members: [...draft.members, ...added.map((name) => ({ id: createToken(), name }))],
+    },
+  };
 }
 
 export function renameMember(draft: QuickDraft, id: string, name: string): Result<QuickDraft> {

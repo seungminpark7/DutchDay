@@ -1,8 +1,11 @@
 import { ChevronLeft } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { defaultQuickTitle } from '../../lib/format';
+import { ConfirmPanel } from '../components/Confirm';
 import { Button, Card, Segmented, Switch } from '../components/ui';
 import { useQuickStore } from '../stores/useQuickStore';
+import { showToast } from '../toasts';
 import { ExpenseFormCard } from './quick/ExpenseFormCard';
 import { ExpenseListCard } from './quick/ExpenseListCard';
 import { MembersCard } from './quick/MembersCard';
@@ -12,6 +15,7 @@ import { ShareCard } from './quick/ShareCard';
 export function QuickPage() {
   const { draft, publishing, update, reset } = useQuickStore();
   const fallbackTitle = defaultQuickTitle(new Date());
+  const [asking, setAsking] = useState(false);
   return (
     <main className="flex flex-col gap-3">
       <header className="flex items-center gap-1 py-2">
@@ -22,13 +26,23 @@ export function QuickPage() {
         <Button
           variant="plain"
           disabled={publishing || draft.pending !== null}
-          onClick={() => {
-            if (window.confirm('입력한 내용을 모두 지우고 새로 계산할까요?')) reset();
-          }}
+          onClick={() => setAsking(true)}
         >
           새로 계산
         </Button>
       </header>
+      {asking && (
+        <ConfirmPanel
+          question="입력한 내용을 모두 지우고 새로 계산할까요?"
+          confirmLabel="모두 지우기"
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            reset();
+            showToast('모두 지웠어요. 새로 계산해 보세요.');
+          }}
+        />
+      )}
       {/* 저장을 시작한 뒤에는 보낸 내용과 화면이 달라지지 않게 편집을 막는다. */}
       <fieldset disabled={draft.pending !== null} className="flex min-w-0 flex-col gap-3">
         <MembersCard />

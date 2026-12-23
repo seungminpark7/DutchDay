@@ -9,17 +9,14 @@ import {
   expenseRow,
   openSettings,
   openTab,
+  confirmIn,
+  lockRoom,
 } from './helpers';
 import type { Room } from './helpers';
 
-test.beforeEach(({ page }) => {
-  page.on('dialog', (dialog) => void dialog.accept());
-});
-
-async function lockRoom(page: Page): Promise<void> {
+async function lock(page: Page): Promise<void> {
   const settings = await openSettings(page);
-  await settings.getByRole('button', { name: '정산 확정하기' }).click();
-  await expect(settings.getByRole('button', { name: '확정 해제' })).toBeVisible();
+  await lockRoom(settings);
   await settings.getByRole('button', { name: '닫기' }).click();
 }
 
@@ -42,7 +39,7 @@ test('확정 → 나눠 보내기 → 받음 확인 → 새로고침: 전체 잔
   await allowClipboard(context, browserName);
   await createRoom(page, ['지영', '민수']);
   await addExpense(page, '20000', '저녁');
-  await lockRoom(page);
+  await lock(page);
   await openTab(page, '정산 현황');
   await expect(balance(page, '민수')).toContainText('보낼 돈 10,000원');
 
@@ -61,6 +58,9 @@ test('확정 → 나눠 보내기 → 받음 확인 → 새로고침: 전체 잔
   await expect(sheet).toBeHidden();
   const line = page.getByRole('listitem', { name: '민수 → 지영', exact: true });
   await expect(line).toContainText('확인 대기 4,000원 · 남은 금액 6,000원');
+  // 확인 전이라 잔액은 그대로지만, 이미 적은 송금이 있다는 것을 함께 보여 준다.
+  await expect(balance(page, '민수')).toContainText('보낼 돈 10,000원확인 대기 4,000원');
+  await expect(balance(page, '지영')).toContainText('확인 대기 4,000원');
   await page.getByRole('button', { name: '받음 확인' }).click();
   await expect(balance(page, '민수')).toContainText('보낼 돈 6,000원');
   await expect(balance(page, '지영')).toContainText('받을 돈 6,000원');
@@ -75,10 +75,11 @@ test('확정 → 나눠 보내기 → 받음 확인 → 새로고침: 전체 잔
   await page.reload();
   await openTab(page, '정산 현황');
   for (const name of ['지영', '민수']) {
-    await expect(balance(page, name)).toContainText('주고받을 돈 없음');
+    await expect(balance(page, name)).toContainText('송금 완료');
   }
   const mine = page.getByRole('heading', { name: '내 몫 · 지영' }).locator('..');
-  await expect(mine).toContainText('주고받을 돈 없음');
+  await expect(line).toContainText('송금 완료 · 총무가 10,000원을 확인했어요');
+  await expect(mine).toContainText('송금 완료');
   await expect(mine).toContainText('받은 송금10,000원');
   // 송금 뒤 내용이 바뀌었다는 잘못된 경고가 없다.
   await expect(page.getByText('송금한 뒤 내용이 바뀌었어요', { exact: false })).toHaveCount(0);
@@ -89,6 +90,7 @@ test('확정 → 나눠 보내기 → 받음 확인 → 새로고침: 전체 잔
   // 확인한 기록의 취소는 확인 대기로 돌아가는 것이 아니라 무효다.
   const first = page.getByRole('listitem', { name: '민수 → 지영 4,000원' });
   await first.getByRole('button', { name: '기록 취소' }).click();
+  await confirmIn(first, '기록 취소하기');
   await expect(first).toContainText('취소됨');
   await expect(balance(page, '민수')).toContainText('보낼 돈 4,000원');
 });
@@ -134,15 +136,7 @@ test('영수증 사용 코드: 카메라보다 먼저 서버에 확인하고, �
     checked.push(`${route.request().method()} ${code}`);
     await (code === 'right-code'
       ? route.fulfill({ json: { ok: true } })
-      : route.fulfill({
-          status: 403,
-          json: {
-            error: {
-              code: 'OCR_CODE_INVALID',
-              message: '코드가 맞지 않아요. 다시 확인해 주세요.',
-            },
-          },
-        }));
+      : route.fulfill({ json: { ok: false } }));
   });
   const photo = { name: 'r.png', mimeType: 'image/png', buffer: await page.screenshot() };
   const stored = () => page.evaluate(() => localStorage.getItem('dutchday:ocr-code:v1'));
@@ -169,7 +163,8 @@ test('영수증 사용 코드: 카메라보다 먼저 서버에 확인하고, �
   await input.fill('wrong-code');
   await ask.getByRole('button', { name: '확인' }).click();
   await expect(ask.getByRole('alert')).toHaveText('코드가 맞지 않아요. 다시 확인해 주세요.');
-  await expect(input).toHaveValue('');
+  // 한 글자만 고칠 수 있게 적은 값은 남는다.
+  await expect(input).toHaveValue('wrong-code');
   expect(await stored()).toBeNull();
   // 틀린 코드로는 카메라도, 인식 요청도 없다.
   expect(choosers).toBe(0);

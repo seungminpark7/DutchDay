@@ -9,6 +9,7 @@ import { CopyButton } from '../components/CopyButton';
 import { Toast } from '../components/Toast';
 import type { Notice } from '../components/Toast';
 import { Button, Card } from '../components/ui';
+import { useRoomSave } from '../hooks';
 import { appUrl, pendingLinks, rooms, storage } from '../services';
 import { ExpenseSheet } from './room/ExpenseSheet';
 import { ExpensesTab } from './room/ExpensesTab';
@@ -48,8 +49,28 @@ function KeyGuide({
   keys: RoomKeys;
   onDone: () => void;
 }) {
+  const save = useRoomSave(roomId);
   const { inviteKey, hostKey } = keys;
   if (hostKey === undefined) return null;
+  const hostLink = buildRoomLink(appUrl(), { roomId, hostKey, ...(inviteKey && { inviteKey }) });
+  if (save === 'saved' || save === 'saving') {
+    return (
+      <Card title={save === 'saved' ? '계정에 저장됐어요' : '계정에 저장하는 중…'}>
+        <p>이 방의 총무 권한은 내 계정에 저장돼요. 친구에게는 초대 링크만 보내세요.</p>
+        {inviteKey && (
+          <CopyButton
+            variant="primary"
+            label="초대 링크 복사"
+            text={buildRoomLink(appUrl(), { roomId, inviteKey })}
+          />
+        )}
+        <CopyButton label="총무 링크 복사 (백업용)" text={hostLink} />
+        <Button variant="plain" onClick={onDone}>
+          확인했어요
+        </Button>
+      </Card>
+    );
+  }
   return (
     <Card title="카톡에 내 총무 링크 보관">
       <p>
@@ -59,10 +80,7 @@ function KeyGuide({
       {inviteKey && (
         <CopyButton label="초대 링크 복사" text={buildRoomLink(appUrl(), { roomId, inviteKey })} />
       )}
-      <CopyButton
-        label="총무 링크 복사 (나만 보관)"
-        text={buildRoomLink(appUrl(), { roomId, hostKey, ...(inviteKey && { inviteKey }) })}
-      />
+      <CopyButton label="총무 링크 복사 (나만 보관)" text={hostLink} />
       <Button variant="plain" onClick={onDone}>
         보관했어요
       </Button>
@@ -159,7 +177,7 @@ function Room({ roomId }: { roomId: string }) {
             />
             {ready.rejectedLink && (
               <p role="alert" className="rounded-2xl bg-card p-4 font-semibold text-send">
-                받은 링크의 키가 맞지 않아 저장해 둔 키로 열었어요.
+                받은 링크가 맞지 않아 저장해 둔 링크로 열었어요.
               </p>
             )}
             {ready.staleHostKey && (

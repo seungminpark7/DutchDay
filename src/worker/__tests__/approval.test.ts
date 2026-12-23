@@ -28,10 +28,19 @@ const body = (client: RoomClient, amountKrw: number) => ({
   split: { type: 'equal', member_ids: client.members },
 });
 
-const add = async (client: RoomClient, amountKrw: number, key: 'invite' | 'host') => {
+const DEVICE_A = { 'X-Author-Key': newId('device') };
+const DEVICE_B = { 'X-Author-Key': newId('device') };
+
+const add = async (
+  client: RoomClient,
+  amountKrw: number,
+  key: 'invite' | 'host',
+  headers: Record<string, string> = {},
+) => {
   const expenseId = newId('expense');
   const reply = await client.call('POST', '/expenses', {
     key,
+    headers,
     body: { expense_id: expenseId, ...body(client, amountKrw) },
   });
   expect(reply.status).toBe(201);
@@ -146,22 +155,94 @@ describe('승인 대기 지출', () => {
     expect(await statuses(client)).toEqual([]);
   });
 
-  it('참여자가 승인된 지출을 고치면 다시 대기가 된다. 방장이 고치면 상태가 그대로다', async () => {
+  it('참여자는 승인된 지출과 다른 기기의 대기 지출을 고치거나 지울 수 없다', async () => {
     const client = await approvalRoom();
-    const expenseId = await add(client, 3000, 'host');
-    const patch = (key: 'invite' | 'host', version: number) =>
-      client.call('PATCH', `/expenses/${expenseId}`, {
-        key,
-        version,
-        body: { title: `수정 ${version}` },
-      });
-    expect((await patch('host', 1)).status).toBe(200);
-    expect(await statuses(client)).toEqual(['approved']);
-    expect((await patch('invite', 2)).status).toBe(200);
+    const approved = await add(client, 3000, 'host');
+    const mine = await add(client, 6000, 'invite', DEVICE_A);
+    const theirs = await add(client, 9000, 'invite', DEVICE_B);
+    const unknown = await add(client, 1000, 'invite');
+    const before = await client.view();
+
+    const attempts = [approved, theirs, unknown].flatMap((id) => [
+      { method: 'PATCH', id, body: { amount_krw: 1, split: body(client, 1).split } },
+      { method: 'DELETE', id, body: undefined },
+    ]);
+    for (const { method, id, body: payload } of attempts) {
+      // 기기 키가 없거나, 있어도 올린 기기가 아니면 막는다.
+      for (const headers of [{}, DEVICE_A]) {
+        const reply = await client.call(method, `/expenses/${id}`, {
+          version: 1,
+          headers,
+          body: payload,
+        });
+        expect([reply.status, reply.body.error.code]).toEqual([403, 'EXPENSE_NOT_EDITABLE']);
+      }
+    }
+    expect((await client.view()).expenses).toEqual(before.expenses);
+    expect(await nets(client)).toEqual([-1000, 2000, -1000]);
+
+    // 자기가 올린 대기 지출은 고치고 지울 수 있다. 고쳐도 대기로 남는다.
+    const call = (method: string, version: number, payload?: object) =>
+      client.call(method, `/expenses/${mine}`, { version, headers: DEVICE_A, body: payload });
+    expect((await call('PATCH', 1, { title: '고침' })).status).toBe(200);
+    expect(await statuses(client)).not.toContain(undefined);
+    expect((await approve(client, mine, { version: 2 })).status).toBe(200);
+    // 승인된 뒤에는 올린 사람도 못 고친다. 옛 버전을 보냈어도 권한 오류로 답한다.
+    expect((await call('PATCH', 2, { title: '또 고침' })).status).toBe(403);
+    expect((await call('DELETE', 3)).status).toBe(403);
+    expect(
+      (await client.call('DELETE', `/expenses/${theirs}`, { version: 1, headers: DEVICE_B }))
+        .status,
+    ).toBe(200);
+    expect((await call('DELETE', 1)).status).toBe(403);
+    const gone = await client.call('DELETE', `/expenses/${theirs}`, {
+      version: 1,
+      headers: DEVICE_B,
+    });
+    expect(gone.status).toBe(404);
+  });
+
+  it('방장은 무엇이든 고치고 지우며, 고쳐도 승인 상태가 그대로다', async () => {
+    const client = await approvalRoom();
+    const expenseId = await add(client, 9000, 'invite', DEVICE_A);
+    const reply = await client.call('PATCH', `/expenses/${expenseId}`, {
+      key: 'host',
+      version: 1,
+      body: { title: '고침' },
+    });
+    expect(reply.status).toBe(200);
     expect(await statuses(client)).toEqual(['pending']);
-    expect(await nets(client)).toEqual([0, 0, 0]);
-    expect((await patch('host', 3)).status).toBe(200);
-    expect(await statuses(client)).toEqual(['pending']);
+    const removed = await client.call('DELETE', `/expenses/${expenseId}`, {
+      key: 'host',
+      version: 2,
+    });
+    expect(removed.status).toBe(200);
+  });
+
+  it('내가 올린 지출만 표시하고, 기기 키나 그 해시는 내보내지 않는다', async () => {
+    const client = await approvalRoom();
+    await add(client, 1000, 'invite', DEVICE_A);
+    await add(client, 2000, 'invite', DEVICE_B);
+    const reply = await client.call('GET', '', { headers: DEVICE_A });
+    expect(
+      reply.body.expenses.map((item: { amount_krw: number; is_mine: boolean }) => [
+        item.amount_krw,
+        item.is_mine,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        [1000, true],
+        [2000, false],
+      ]),
+    );
+    const text = JSON.stringify(reply.body);
+    expect(text).not.toContain('author_key');
+    expect(text).not.toContain(DEVICE_B['X-Author-Key']);
+    const { results } = await h.db
+      .prepare('SELECT author_key_hash FROM expenses WHERE room_id = ?')
+      .bind(client.roomId)
+      .all<{ author_key_hash: string }>();
+    expect(results.every((row) => /^[0-9a-f]{64}$/.test(row.author_key_hash))).toBe(true);
   });
 
   it('설정을 꺼도 남은 대기는 그대로이고, 참여자가 고쳐도 승인되지 않는다', async () => {

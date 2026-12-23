@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { BalanceView, RoomExpense, RoomMember, RoomTransfer, RoomView } from '../api-types';
 import {
   breakdownOf,
+  canEditExpense,
   dateLabel,
   groupExpenses,
+  isSettled,
+  pendingOf,
   poolOf,
   progressTotals,
   totalOf,
@@ -209,4 +212,47 @@ it('승인 대기 지출은 총액·날짜 합계·회비·산출 근거에서 �
   expect(group?.rounds[0]?.expenses).toHaveLength(2);
   expect(poolOf({ transfers: [], expenses: list }).spent).toBe(0);
   expect(breakdownOf(list, amy)).toHaveLength(1);
+});
+
+describe('승인 방의 수정 권한', () => {
+  const room = (approval: boolean, locked = false) =>
+    ({ require_expense_approval: approval, is_locked: locked }) as RoomView['room'];
+  const mine = expense({ approval_status: 'pending', is_mine: true });
+
+  it('참여자는 이 기기에서 올린 대기 지출만 고친다', () => {
+    expect(canEditExpense(room(true), false, mine)).toBe(true);
+    expect(canEditExpense(room(true), false, { ...mine, is_mine: false })).toBe(false);
+    expect(canEditExpense(room(true), false, { ...mine, approval_status: 'approved' })).toBe(false);
+  });
+
+  it('총무와 승인을 쓰지 않는 방은 모두 고치고, 확정된 방은 아무도 못 고친다', () => {
+    const other = expense({});
+    expect(canEditExpense(room(true), true, other)).toBe(true);
+    expect(canEditExpense(room(false), false, other)).toBe(true);
+    expect(canEditExpense(room(false, true), true, other)).toBe(false);
+  });
+});
+
+describe('송금 줄과 잔액 맞추기', () => {
+  const line = (confirmed: number, pending: number) => ({
+    from_member_id: amy,
+    to_member_id: host,
+    amount_krw: 1000,
+    confirmed_krw: confirmed,
+    pending_krw: pending,
+    remaining_krw: 1000 - confirmed - pending,
+  });
+
+  it('확인 대기 금액은 보낸 사람과 받을 사람 모두에게 센다', () => {
+    const lines = [line(0, 400), line(0, 100)];
+    expect(pendingOf(lines, amy)).toBe(500);
+    expect(pendingOf(lines, host)).toBe(500);
+    expect(pendingOf(lines, bob)).toBe(0);
+  });
+
+  it('모두 확인된 사람만 완료이고, 주고받을 것이 없던 사람은 완료가 아니다', () => {
+    expect(isSettled([line(1000, 0)], amy)).toBe(true);
+    expect(isSettled([line(600, 400)], amy)).toBe(false);
+    expect(isSettled([line(1000, 0)], bob)).toBe(false);
+  });
 });

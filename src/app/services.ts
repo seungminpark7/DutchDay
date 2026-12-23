@@ -5,7 +5,8 @@ import { createOcrCode } from '../lib/ocr-code';
 import { createRecentRooms } from '../lib/recent-rooms';
 import { createReissueStore } from '../lib/reissue';
 import { createPendingLinks } from '../lib/room-access';
-import { createSavedAccount } from '../lib/saved-account';
+import { createPeople } from '../lib/people';
+import { createSavedAccounts } from '../lib/saved-account';
 import { createJsonStorage } from '../lib/storage';
 import type { KeyValueStore } from '../lib/storage';
 import { createInstallFlow } from './install';
@@ -23,22 +24,33 @@ function browserStore(pick: () => KeyValueStore): KeyValueStore | null {
 export const storage = createJsonStorage(browserStore(() => window.localStorage));
 export const rooms = createRecentRooms(storage);
 export const ocrCode = createOcrCode(storage);
-export const savedAccount = createSavedAccount(storage);
 export const reissues = createReissueStore(storage);
 /** 확인 전의 링크 키는 이 탭에만 둔다. */
-export const pendingLinks = createPendingLinks(
-  createJsonStorage(browserStore(() => window.sessionStorage)),
-);
+export const tabStorage = createJsonStorage(browserStore(() => window.sessionStorage));
+export const pendingLinks = createPendingLinks(tabStorage);
 
 const upgrade = browserUpgradeFlow(() => storage.isPersistent());
 export const api = createApiClient(undefined, { onUpgradeRequired: () => void upgrade() });
+
+const hasSession = (): boolean => document.cookie.split('; ').includes(`${SIGNED_IN_COOKIE}=1`);
+export const savedAccounts = createSavedAccounts(storage, api, hasSession);
+export const people = createPeople(storage, api, hasSession);
 
 export const account = createAccountSync({
   api,
   storage,
   rooms,
-  savedAccount,
-  hasSession: () => document.cookie.split('; ').includes(`${SIGNED_IN_COOKIE}=1`),
+  savedAccounts,
+  people,
+  hasSession,
+  forgetSession: () => {
+    const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${SIGNED_IN_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+  },
+  wipe: () => {
+    storage.clear();
+    tabStorage.clear();
+  },
 });
 
 export const accessDependencies = { api, rooms, pending: pendingLinks, reissues };

@@ -12,7 +12,8 @@
 - `docs/RULES.md`: 정산 규칙 명세. 구현과 1:1로 대응합니다.
 - `src/worker/`: 단일 Worker의 API(`/api/*`)와 만료 정리 Cron. 설계는 `docs/BACKEND_0C.md`.
 - `migrations/`: D1 스키마. 이미 병합된 파일은 수정하지 않고 새 번호로 추가합니다.
-- `docs/DEPLOY_0C.md`: D1 생성·연결·배포 절차.
+- `docs/DEPLOY_0C.md`: D1 생성·연결·배포 절차와 알고 있는 한계.
+- `docs/ROADMAP.md`: 아직 구현하지 않은 것.
 - `docs/SPIKE_0A.md`, `public/spike.html`: Phase 0-A 실기기 시험.
 
 ## 2. 코드 규칙
@@ -25,7 +26,7 @@
 - DB 쓰기는 `src/worker/write.ts`의 `commitWrite`만 거칩니다(방 생성·삭제 제외). `write_ops` guard 없이 테이블을 바꾸지 않습니다.
 - 위 규칙의 예외는 방 내용을 바꾸지 않는 두 가지뿐입니다.
   - receipt-ocr 호출 횟수(분당·일일 상한): `write.ts`의 `reserveOcrCall`이 `write_ops`에 한 행을 적습니다.
-  - 로그인 계정 테이블(`users`, `user_sessions`, `user_rooms`, `user_saved_accounts`, `login_attempts`): `src/worker/routes/account.ts`만 씁니다(끝난 세션과 지난 시도 기록의 정리는 `purge.ts`).
+  - 로그인 계정 테이블(`users`, `user_sessions`, `user_rooms`, `user_saved_accounts`, `user_people`, `login_attempts`): `src/worker/routes/account.ts`와 `account-data.ts`만 씁니다(끝난 세션과 지난 시도 기록의 정리는 `purge.ts`).
 - 로그인은 선택 사항입니다. 로그인하지 않은 사용자의 기능을 줄이거나 계정 API를 부르게 만들지 않습니다.
 - 옛 화면과 섞이면 안 되는 API 변경은 `src/lib/api.ts`의 `CLIENT_VERSION`과 `src/worker/limits.ts`의 `MIN_CLIENT_VERSION`을 함께 올립니다.
 - 정산 엔진에는 `confirmed` 이체와 `approved` 지출만 넘깁니다. 확정(잠금)된 방은 재계산하지 않고 스냅샷을 씁니다.
@@ -35,10 +36,14 @@
 - 시크릿과 실계좌번호를 코드·문서·테스트에 넣지 않습니다. 테스트용 계좌번호는 숫자를 모두 0으로 씁니다.
 - `python3 scripts/scan_secrets.py`는 Git이 추적하는 파일만 검사합니다. 새 파일은 스테이징한 뒤 검사합니다.
 - 계좌번호와 서버 응답은 localStorage 에 저장하지 않습니다. 저장은 `src/lib/storage.ts` 를 거칩니다. PWA 는 `prompt` 방식이며 `/api/*` 를 캐시하지 않습니다.
-  - 예외는 사용자가 '이 기기에 내 계좌 기억하기'를 켜고 저장한 계좌(`src/lib/saved-account.ts`의 전용 키)와 로그인한 계정의 최근 방 목록뿐입니다. 계정에서 받은 계좌는 기억하기를 켠 적 없는 기기에서 메모리에만 둡니다.
+  - 예외는 로그인하지 않은 사용자가 직접 저장한 계좌와 자주 쓰는 참여자(`src/lib/preset-store.ts`의 전용 키), 로그인한 계정의 최근 방 목록뿐입니다. 로그인한 동안 계좌와 참여자는 메모리와 계정에만 두고 localStorage 에 쓰지 않습니다.
 - 방 키는 헤더로만 받고 DB에는 SHA-256 해시만 저장합니다. 방의 전체 계좌번호와 카카오페이 링크는 `transfer-sheet` API만 반환합니다.
-  - 예외는 로그인한 사용자가 자기 계정에 동기화한 방 키와 내 계좌뿐입니다. `src/worker/vault.ts`로 암호화한 값만 DB에 넣고 본인 세션의 `GET /api/account`만 반환합니다.
-- 비밀번호는 `vault.ts`의 PBKDF2로만 확인합니다. 세션은 HttpOnly 쿠키이며 DB에는 토큰의 해시만 둡니다. 이메일·전화번호·실명은 받지 않습니다.
+  - 예외는 로그인한 사용자가 자기 계정에 동기화한 방 키, 내 계좌, 자주 쓰는 참여자뿐입니다. `src/worker/vault.ts`로 암호화한 값만 DB에 넣고 본인 세션의 `GET /api/account`만 반환합니다.
+- 비밀번호는 `vault.ts`의 PBKDF2로만 확인합니다. 세션은 HttpOnly 쿠키이며 DB에는 토큰의 해시만 둡니다. 이메일·전화번호·실명은 받지 않습니다. 복구 코드는 응답으로 한 번만 내보내고 해시와 감싼 데이터 키만 둡니다. 계정 삭제와 복구 코드 재발급은 비밀번호를 다시 확인합니다.
+- 승인 방의 참여자는 자기 기기에서 올린 대기 지출만 고치고 지웁니다(`X-Author-Key`, DB에는 해시만). 화면과 서버가 같은 규칙을 씁니다.
+- 이 기기의 데이터를 계정에 합치는 것은 사용자가 고른 때에만 합니다(기본값 꺼짐).
+- 화면의 확인은 `src/app/components/Confirm.tsx`로 받습니다. `window.confirm`·`alert`·`prompt`를 쓰지 않습니다(ESLint가 차단).
+- 정적 자산의 보안 헤더는 `public/_headers`에 둡니다. `script-src`에 인라인이나 외부 주소를 허용하지 않습니다.
 - 카카오페이 링크는 `src/lib/kakaopay.ts`의 검사를 거친 `https://qr.kakaopay.com/` 주소만 저장하고 엽니다.
 - 가져온 표의 글자는 `src/lib/import-rows.ts`의 `neutralizeFormula`를 거칩니다. 파일은 서버로 보내지 않습니다.
 - `audit_logs`에는 정해진 코드와 무작위 ID만 남기고 이름·금액·계좌·메모를 남기지 않습니다.

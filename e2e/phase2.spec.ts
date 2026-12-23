@@ -16,10 +16,6 @@ import {
 
 const LINK = 'https://qr.kakaopay.com/TestLink0000';
 
-test.beforeEach(({ page }) => {
-  page.on('dialog', (dialog) => void dialog.accept());
-});
-
 /** 지출 추가 시트를 열고 금액·내용을 적은 뒤 '더 보기'를 편다. */
 async function openMore(page: Page, amount: string, title: string): Promise<Locator> {
   await page.getByRole('button', { name: '지출 추가' }).click();
@@ -317,7 +313,7 @@ test('참여자: 멤버 추가는 화면에 없고 서버도 막으며, 버전 �
   const [context, guest] = await newPhone(browser);
   await joinRoom(guest, room, '민수');
   const settings = await openSettings(guest);
-  await expect(settings.getByLabel('멤버 추가')).toHaveCount(0);
+  await expect(settings.getByLabel('참여자 추가')).toHaveCount(0);
   await expect(settings.getByRole('button', { name: '카카오페이 · 인분' })).toHaveCount(0);
 
   const add = async (headers: Record<string, string>): Promise<number> =>

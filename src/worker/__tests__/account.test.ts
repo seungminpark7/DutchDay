@@ -3,7 +3,8 @@ import { CLIENT_VERSION } from '../../lib/api';
 import worker from '../index';
 import { LOGIN_LIMITS, MAX_SESSIONS, MAX_USER_ROOMS, SESSION_TTL_MS } from '../limits';
 import { purgeExpired } from '../purge';
-import { PASSWORD_ITERATIONS } from '../vault';
+import { readAll } from '../routes/account-data';
+import { createRawKey, deriveMaster, PASSWORD_ITERATIONS, seal } from '../vault';
 import { createHarness, FAKE_ACCOUNT, newId, RoomClient, send } from './harness';
 import type { Harness, Reply } from './harness';
 
@@ -17,14 +18,25 @@ beforeEach(() => h.db.exec('DELETE FROM login_attempts'));
 const PASSWORD = 'correct horse';
 const PAY_LINK = 'https://qr.kakaopay.com/TestLink0000';
 const ACCOUNT = {
+  id: newId('account'),
+  alias: '모임통장',
   bank_name: '국민은행',
   account_no: FAKE_ACCOUNT,
   account_holder: '예금주0',
   kakaopay_link: PAY_LINK,
+  is_default: true,
+};
+const PEOPLE = {
+  names: ['김하나', '이두리', '박세찬'],
+  groups: [{ name: '등산', members: [2, 0] }],
 };
 
+/** 헷갈리는 글자를 뺀 26자 = 130비트. */
+const CODE = /^(?:[0-9A-HJKMNP-TV-Z]{5}-){4}[0-9A-HJKMNP-TV-Z]{6}$/;
+const REMOVE = { password: PASSWORD };
+
 let users = 0;
-const newName = (): string => `user_${(users += 1)}`;
+const newName = (): string => `user${(users += 1)}`;
 
 /** 쿠키를 기억하는 브라우저 하나. */
 class Browser {
@@ -85,7 +97,7 @@ describe('가입', () => {
     const username = newName();
     const reply = await browser.signUp(username);
     expect(reply.status).toBe(201);
-    expect(reply.body).toEqual({ username });
+    expect(reply.body).toEqual({ username, recovery_code: expect.stringMatching(CODE) });
     const [session, marker] = reply.headers.getSetCookie();
     for (const attribute of ['HttpOnly', 'Secure', 'SameSite=Lax', 'Path=/']) {
       expect(session).toContain(attribute);
@@ -106,6 +118,8 @@ describe('가입', () => {
     const { results } = await h.db.prepare('SELECT * FROM user_sessions').all();
     const dump = JSON.stringify([row, results]);
     expect(dump).not.toContain(PASSWORD);
+    expect(dump).not.toContain(reply.body.recovery_code);
+    expect(dump).not.toContain(reply.body.recovery_code.replaceAll('-', ''));
     expect(dump).not.toContain(browser.token);
   });
 
@@ -141,12 +155,30 @@ describe('가입', () => {
   });
 
   it('규칙에 맞지 않는 아이디와 비밀번호를 거부한다', async () => {
-    for (const username of ['ab', 'a'.repeat(21), '한글아이디', 'a-b-c', 'a b c', '', 1]) {
+    for (const username of [
+      'ab',
+      'a'.repeat(21),
+      '한글아이디',
+      'a-b-c',
+      'a b c',
+      'user_1',
+      '1user',
+      '',
+      1,
+    ]) {
       const reply = await new Browser().signUp(username as string);
       expect(reply.body.error.code).toBe('USERNAME_INVALID');
     }
-    for (const password of ['1234567', 'a'.repeat(129)]) {
-      const reply = await new Browser().signUp(newName(), password);
+    const name = `${newName()}abcde`;
+    for (const password of [
+      '1234567',
+      'a'.repeat(129),
+      'zzzzzzzzzz',
+      'Password1',
+      'qwer1234',
+      name.toUpperCase(),
+    ]) {
+      const reply = await new Browser().signUp(name, password);
       expect(reply.body.error.code).toBe('PASSWORD_INVALID');
     }
   });
@@ -231,32 +263,57 @@ describe('로그인과 로그아웃', () => {
 });
 
 describe('로그인 실패 제한', () => {
-  it('한 아이디를 여러 곳에서 틀려도 막고, 시간이 지나면 풀린다', async () => {
-    const { username } = await member();
-    const tries = await Promise.all(
-      Array.from({ length: LOGIN_LIMITS.username + 5 }, () =>
-        new Browser().signIn(username, 'wrong password'),
-      ),
+  const failFrom = async (ip: string, username: string, times: number): Promise<number[]> => {
+    const replies = await Promise.all(
+      Array.from({ length: times }, () => new Browser(ip).signIn(username, 'wrong password')),
     );
-    const statuses = tries.map((reply) => reply.status);
-    expect(statuses.filter((status) => status === 401)).toHaveLength(LOGIN_LIMITS.username);
+    return replies.map((reply) => reply.status);
+  };
+
+  it('같은 아이디와 주소로 틀리면 막고, 다른 곳의 주인은 로그인할 수 있다', async () => {
+    const { username } = await member();
+    const statuses = await failFrom('192.0.2.1', username, LOGIN_LIMITS.pair + 5);
+    expect(statuses.filter((status) => status === 401)).toHaveLength(LOGIN_LIMITS.pair);
     expect(statuses.filter((status) => status === 429)).toHaveLength(5);
 
     // 막힌 동안에는 맞는 비밀번호도 받지 않는다.
-    const blocked = await new Browser().signIn(username);
-    expect(blocked.status).toBe(429);
-    expect(blocked.body.error.code).toBe('LOGIN_BLOCKED');
+    const blocked = await new Browser('192.0.2.1').signIn(username);
+    expect([blocked.status, blocked.body.error.code]).toEqual([429, 'LOGIN_BLOCKED']);
     expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(0);
+    // 남이 일부러 틀려 주인의 계정을 잠글 수 없다.
+    expect((await new Browser('192.0.2.2').signIn(username)).status).toBe(200);
 
     await h.db.exec('UPDATE login_attempts SET reset_at = 1');
-    expect((await new Browser().signIn(username)).status).toBe(200);
+    expect((await new Browser('192.0.2.1').signIn(username)).status).toBe(200);
   });
 
-  it('성공하면 아이디의 기록이 지워진다', async () => {
+  it('IPv6 는 /64 대역을 한 주소로 센다', async () => {
+    const { username } = await member();
+    for (let index = 0; index < LOGIN_LIMITS.pair; index += 1) {
+      await new Browser(`2001:db8:1:2::${index}`).signIn(username, 'wrong password');
+    }
+    expect((await new Browser('2001:db8:1:2:ffff::1').signIn(username)).status).toBe(429);
+    expect((await new Browser('2001:db8:1:3::1').signIn(username)).status).toBe(200);
+  });
+
+  it('여러 주소로 나눠 틀려도 아이디 전체 상한에서 막는다', async () => {
+    const { username } = await member();
+    const seed = async (attempts: number): Promise<number> => {
+      await h.db.exec('DELETE FROM login_attempts');
+      await new Browser().signIn(username, 'wrong password');
+      await h.db.exec(`UPDATE login_attempts SET attempts = ${attempts} WHERE attempts = 1`);
+      // 새 주소라 주소와 조합의 기록은 없고 아이디의 기록만 이어진다.
+      return (await new Browser().signIn(username)).status;
+    };
+    expect(await seed(LOGIN_LIMITS.username - 1)).toBe(200);
+    expect(await seed(LOGIN_LIMITS.username)).toBe(429);
+  });
+
+  it('성공하면 조합의 기록이 지워진다', async () => {
     const { username } = await member();
     const browser = new Browser();
     for (let round = 0; round < 2; round += 1) {
-      for (let index = 0; index < LOGIN_LIMITS.username - 1; index += 1) {
+      for (let index = 0; index < LOGIN_LIMITS.pair - 1; index += 1) {
         expect((await browser.signIn(username, 'wrong password')).status).toBe(401);
       }
       expect((await browser.signIn(username)).status).toBe(200);
@@ -277,7 +334,152 @@ describe('로그인 실패 제한', () => {
     const dump = JSON.stringify(results);
     expect(results.length).toBeGreaterThan(0);
     expect(dump).not.toContain(browser.ip);
-    expect(dump).not.toContain('user_');
+    expect(dump).not.toContain('user');
+  });
+});
+
+describe('복구 코드', () => {
+  const NEW_PASSWORD = 'battery staple';
+  const recover = (
+    browser: Browser,
+    username: string,
+    code: unknown,
+    password = NEW_PASSWORD,
+  ): Promise<Reply> =>
+    browser.call('POST', '/recover', { username, recovery_code: code, new_password: password });
+
+  const signedUp = async () => {
+    const browser = new Browser();
+    const username = newName();
+    const { body } = await browser.signUp(username);
+    return { browser, username, code: body.recovery_code as string };
+  };
+
+  it('비밀번호를 다시 정하면 데이터는 남고 모든 기기에서 로그아웃된다. 코드는 한 번만 쓴다', async () => {
+    const { browser, username, code } = await signedUp();
+    const room = await RoomClient.create(h.env);
+    await browser.call('PUT', '/rooms', { rooms: [entry(room)] });
+    await browser.call('PUT', '/people', { base_version: 0, ...PEOPLE });
+
+    const lost = new Browser();
+    // 비밀번호를 여러 번 틀려 막힌 뒤에도 복구 코드는 쓸 수 있다.
+    for (let index = 0; index <= LOGIN_LIMITS.pair; index += 1) {
+      await lost.signIn(username, 'wrong password');
+    }
+    // 소문자, 빈칸, 헷갈리는 글자로 받아 적어도 된다.
+    const typed = code.toLowerCase().replaceAll('-', ' ').replaceAll('0', 'o').replaceAll('1', 'l');
+    const reply = await recover(lost, username, typed);
+    expect(reply.status).toBe(200);
+    expect(reply.body.recovery_code).toMatch(CODE);
+    expect(reply.body.recovery_code).not.toBe(code);
+    expect(lost.token).toBeUndefined();
+
+    expect((await browser.call('GET')).status).toBe(401);
+    expect((await new Browser().signIn(username)).status).toBe(401);
+    expect((await lost.signIn(username, NEW_PASSWORD)).status).toBe(200);
+    const { body } = await lost.call('GET');
+    expect(body.rooms).toEqual([entry(room)]);
+    expect(body.people).toMatchObject(PEOPLE);
+
+    const again = await recover(new Browser(), username, code);
+    expect([again.status, again.body.error.code]).toEqual([401, 'RECOVERY_FAILED']);
+    expect((await recover(new Browser(), username, reply.body.recovery_code)).status).toBe(200);
+  });
+
+  it('같은 코드로 동시에 요청해도 하나만 성공한다', async () => {
+    const { username, code } = await signedUp();
+    const replies = await Promise.all(
+      [1, 2, 3].map((index) => recover(new Browser(), username, code, `new password ${index}`)),
+    );
+    expect(replies.map((reply) => reply.status).sort()).toEqual([200, 401, 401]);
+    const winner = replies.findIndex((reply) => reply.status === 200) + 1;
+    expect((await new Browser().signIn(username, `new password ${winner}`)).status).toBe(200);
+  });
+
+  it('틀린 코드, 없는 아이디, 코드가 없는 예전 계정의 답이 같고 시도 횟수를 센다', async () => {
+    const { username, code } = await signedUp();
+    const legacy = await signedUp();
+    await h.db
+      .prepare(
+        'UPDATE users SET recovery_code_hash = NULL, recovery_data_key = NULL WHERE username = ?',
+      )
+      .bind(legacy.username)
+      .run();
+    expect((await legacy.browser.call('GET')).body.has_recovery_code).toBe(false);
+    const replies = await Promise.all([
+      recover(new Browser(), username, legacy.code),
+      recover(new Browser(), username, 'short'),
+      recover(new Browser(), username, 1),
+      recover(new Browser(), newName(), code),
+      recover(new Browser(), legacy.username, legacy.code),
+    ]);
+    for (const reply of replies) {
+      expect([reply.status, reply.body.error.code]).toEqual([401, 'RECOVERY_FAILED']);
+    }
+    const browser = new Browser();
+    for (let index = 0; index < LOGIN_LIMITS.pair; index += 1) {
+      expect((await recover(browser, username, legacy.code)).status).toBe(401);
+    }
+    expect((await recover(browser, username, code)).status).toBe(429);
+    expect((await browser.signIn(username)).status).toBe(200);
+  });
+
+  it('새 비밀번호도 흔하거나 아이디와 같으면 거부하고, 코드는 그대로 남는다', async () => {
+    const { username, code } = await signedUp();
+    for (const password of ['short', 'qwer1234', '00000000']) {
+      const reply = await recover(new Browser(), username, code, password);
+      expect([reply.status, reply.body.error.code]).toEqual([400, 'PASSWORD_INVALID']);
+    }
+    expect((await recover(new Browser(), username, code)).status).toBe(200);
+  });
+
+  it('재발급은 비밀번호를 다시 확인하고, 예전 코드는 못 쓰게 된다', async () => {
+    const { browser, username, code } = await signedUp();
+    const renew = (body: unknown): Promise<Reply> => browser.call('POST', '/recovery-code', body);
+    expect((await renew({})).status).toBe(400);
+    const wrong = await renew({ password: 'wrong password' });
+    expect([wrong.status, wrong.body.error.code]).toEqual([403, 'PASSWORD_WRONG']);
+    // 틀려도 로그인은 남는다.
+    expect((await browser.call('GET')).status).toBe(200);
+    const reply = await renew(REMOVE);
+    expect(reply.body.recovery_code).toMatch(CODE);
+    expect((await recover(new Browser(), username, code)).status).toBe(401);
+    expect((await recover(new Browser(), username, reply.body.recovery_code)).status).toBe(200);
+  });
+
+  it('예전 횟수(25,000회)로 만든 계정도 로그인하고 복구 코드를 만들 수 있다', async () => {
+    const { username } = await signedUp();
+    const salt = 'AAAAAAAAAAAAAAAAAAAAAA';
+    const old = { password_salt: salt, password_iterations: 25_000 };
+    const row = await h.db
+      .prepare('SELECT user_id FROM users WHERE username = ?')
+      .bind(username)
+      .first<{ user_id: string }>();
+    const userId = String(row?.user_id);
+    const { verifier, secret } = await deriveMaster(PASSWORD, old);
+    const wrap = await crypto.subtle.importKey(
+      'raw',
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`wrap:${secret}`)),
+      'AES-GCM',
+      false,
+      ['encrypt'],
+    );
+    await h.db
+      .prepare(
+        `UPDATE users SET password_salt = ?, password_iterations = ?, password_verifier = ?,
+           data_key = ?, recovery_code_hash = NULL, recovery_data_key = NULL WHERE user_id = ?`,
+      )
+      .bind(salt, 25_000, verifier, await seal(wrap, `key:${userId}`, createRawKey()), userId)
+      .run();
+    const browser = new Browser();
+    expect((await browser.signIn(username)).status).toBe(200);
+    const { body } = await browser.call('POST', '/recovery-code', REMOVE);
+    expect((await recover(new Browser(), username, body.recovery_code)).status).toBe(200);
+    const after = await h.db
+      .prepare('SELECT password_iterations AS n FROM users WHERE user_id = ?')
+      .bind(userId)
+      .first('n');
+    expect(after).toBe(15_000);
   });
 });
 
@@ -286,25 +488,49 @@ describe('동기화', () => {
     const { browser, username } = await member();
     const room = await RoomClient.create(h.env);
     const sent = entry(room, { host_key: room.hostKey, my_member_id: room.members[0] });
-    expect((await browser.call('PUT', '/rooms', { rooms: [sent] })).body.saved).toBe(1);
-    expect(
-      (await browser.call('PUT', '/saved-account', { ...ACCOUNT, saved_at: 1000 })).status,
-    ).toBe(200);
+    expect((await browser.call('PUT', '/rooms', { rooms: [sent] })).body).toEqual({
+      ok: true,
+      saved: 1,
+      savedRoomIds: [room.roomId],
+    });
+    const accounts = await browser.call('PUT', '/saved-accounts', {
+      base_version: 0,
+      accounts: [ACCOUNT],
+    });
+    const people = await browser.call('PUT', '/people', { base_version: 0, ...PEOPLE });
+    expect([accounts.status, people.status]).toEqual([200, 200]);
 
     const other = new Browser();
     await other.signIn(username);
     expect((await other.call('GET')).body).toEqual({
       username,
+      has_recovery_code: true,
       rooms: [sent],
-      saved_account: { ...ACCOUNT, saved_at: 1000 },
+      unreadable_room_ids: [],
+      saved_accounts: {
+        version: accounts.body.version,
+        accounts: [ACCOUNT],
+        unreadable: false,
+      },
+      people: { version: people.body.version, ...PEOPLE, unreadable: false },
     });
 
-    const tables = ['users', 'user_sessions', 'user_rooms', 'user_saved_accounts'];
+    const tables = ['users', 'user_sessions', 'user_rooms', 'user_saved_accounts', 'user_people'];
     const rows = await Promise.all(
       tables.map(async (table) => (await h.db.prepare(`SELECT * FROM ${table}`).all()).results),
     );
     const dump = JSON.stringify(rows);
-    for (const secret of [room.inviteKey, room.hostKey, '제주', FAKE_ACCOUNT, PAY_LINK, '예금주']) {
+    for (const secret of [
+      room.inviteKey,
+      room.hostKey,
+      '제주',
+      FAKE_ACCOUNT,
+      PAY_LINK,
+      '예금주',
+      '모임통장',
+      '김하나',
+      '등산',
+    ]) {
       expect(dump).not.toContain(secret);
     }
   });
@@ -349,7 +575,7 @@ describe('동기화', () => {
     const reply = await fresh.call('PUT', '/rooms', {
       rooms: [entry(gone), entry(wrong, { invite_key: newId('wrong') })],
     });
-    expect([reply.status, reply.body.saved]).toEqual([200, 0]);
+    expect([reply.status, reply.body.savedRoomIds]).toEqual([200, []]);
   });
 
   it('목록에서 지우면 다른 기기에서도 사라지고 방은 남는다. 방을 지우면 목록에서도 사라진다', async () => {
@@ -362,20 +588,153 @@ describe('동기화', () => {
     expect((await browser.call('GET')).body.rooms).toEqual([]);
   });
 
-  it('저장한 계좌는 나중 것이 이기고 지울 수 있다', async () => {
+  it('일부만 저장되면 저장된 방의 ID 만 돌려준다', async () => {
     const { browser } = await member();
-    const put = (holder: string, savedAt: number): Promise<Reply> =>
-      browser.call('PUT', '/saved-account', {
-        ...ACCOUNT,
-        account_holder: holder,
-        kakaopay_link: null,
-        saved_at: savedAt,
-      });
-    await put('나중', 2000);
-    await put('먼저', 1000);
-    expect((await browser.call('GET')).body.saved_account.account_holder).toBe('나중');
-    await browser.call('DELETE', '/saved-account');
-    expect((await browser.call('GET')).body.saved_account).toBeNull();
+    const [good, wrong] = [await RoomClient.create(h.env), await RoomClient.create(h.env)];
+    const reply = await browser.call('PUT', '/rooms', {
+      rooms: [
+        entry(good),
+        entry(wrong, { invite_key: newId('wrong') }),
+        entry(new RoomClient(h.env, 1)),
+      ],
+    });
+    expect(reply.body).toEqual({ ok: true, saved: 1, savedRoomIds: [good.roomId] });
+  });
+
+  it('깨진 한 줄이 나머지를 막지 않는다. 방은 다시 보내면 고쳐진다', async () => {
+    const { browser, username } = await member();
+    const [good, broken] = [await RoomClient.create(h.env), await RoomClient.create(h.env)];
+    await browser.call('PUT', '/rooms', { rooms: [entry(good), entry(broken)] });
+    await browser.call('PUT', '/saved-accounts', { base_version: 0, accounts: [ACCOUNT] });
+    await browser.call('PUT', '/people', { base_version: 0, ...PEOPLE });
+    const id = `(SELECT user_id FROM users WHERE username = '${username}')`;
+    await h.db
+      .prepare(`UPDATE user_rooms SET sealed = 'broken!' WHERE user_id = ${id} AND room_id = ?`)
+      .bind(broken.roomId)
+      .run();
+    await h.db.exec(`UPDATE user_saved_accounts SET sealed = 'AAAA' WHERE user_id = ${id}`);
+    const view = await browser.call('GET');
+    expect(view.status).toBe(200);
+    expect(view.body.rooms).toEqual([entry(good)]);
+    expect(view.body.unreadable_room_ids).toEqual([broken.roomId]);
+    expect(view.body.saved_accounts).toMatchObject({ accounts: [], unreadable: true });
+    expect(view.body.people).toMatchObject({ ...PEOPLE, unreadable: false });
+
+    const healed = await browser.call('PUT', '/rooms', { rooms: [entry(broken)] });
+    expect(healed.body.savedRoomIds).toEqual([broken.roomId]);
+    await browser.call('PUT', '/saved-accounts', {
+      base_version: view.body.saved_accounts.version,
+      accounts: [ACCOUNT],
+    });
+    const { body } = await browser.call('GET');
+    expect(body.rooms).toHaveLength(2);
+    expect(body.saved_accounts).toMatchObject({ accounts: [ACCOUNT], unreadable: false });
+  });
+
+  it('세션의 감싼 키가 깨졌으면 500 이 아니라 다시 로그인하게 한다', async () => {
+    const { browser, username } = await member();
+    await h.db.exec(
+      `UPDATE user_sessions SET data_key = 'AAAA' WHERE user_id =
+         (SELECT user_id FROM users WHERE username = '${username}')`.replaceAll('\n', ' '),
+    );
+    const reply = await browser.call('GET');
+    expect([reply.status, reply.body.error.code]).toEqual([401, 'LOGIN_REQUIRED']);
+    expect(browser.token).toBeUndefined();
+  });
+
+  it('계좌는 5개까지이고 대표는 하나다. 비울 수도 있다', async () => {
+    const { browser } = await member();
+    const five = Array.from({ length: 5 }, (_, index) => ({
+      ...ACCOUNT,
+      id: newId('account'),
+      alias: index === 0 ? '' : `통장 ${index}`,
+      is_default: index === 2,
+    }));
+    const put = (accounts: unknown[], version: number): Promise<Reply> =>
+      browser.call('PUT', '/saved-accounts', { base_version: version, accounts });
+    const first = await put(five, 0);
+    expect((await browser.call('GET')).body.saved_accounts.accounts).toEqual(five);
+    const { version } = first.body;
+    const bad = [
+      [...five, { ...ACCOUNT, is_default: false }],
+      five.map((item) => ({ ...item, is_default: false })),
+      five.map((item) => ({ ...item, is_default: true })),
+      [five[2], five[2]],
+      [{ ...ACCOUNT, alias: 'a'.repeat(21) }],
+      [{ ...ACCOUNT, id: 'short' }],
+      [{ ...ACCOUNT, account_no: '0' }],
+    ];
+    for (const accounts of bad) expect((await put(accounts, version)).status).toBe(400);
+    expect((await put([], version)).status).toBe(200);
+    expect((await browser.call('GET')).body.saved_accounts.accounts).toEqual([]);
+  });
+
+  it('다른 기기가 먼저 바꾼 목록을 덮어쓰지 않는다', async () => {
+    const { browser } = await member();
+    for (const [path, body] of [
+      ['/saved-accounts', { accounts: [ACCOUNT] }],
+      ['/people', PEOPLE],
+    ] as const) {
+      const put = (version: number): Promise<Reply> =>
+        browser.call('PUT', path, { base_version: version, ...body });
+      const replies = await Promise.all([put(0), put(0)]);
+      expect(replies.map((reply) => reply.status).sort()).toEqual([200, 409]);
+      const version = replies.find((reply) => reply.status === 200)?.body.version as number;
+      const stale = await put(version - 1);
+      expect([stale.status, stale.body.error.code]).toEqual([409, 'VERSION_CONFLICT']);
+      expect((await put(version)).body.version).toBeGreaterThan(version);
+    }
+  });
+
+  it('예전에 하나만 저장한 계좌는 대표 계좌로 읽는다', async () => {
+    const userId = newId('user');
+    const key = await crypto.subtle.importKey('raw', new Uint8Array(32), 'AES-GCM', false, [
+      'encrypt',
+      'decrypt',
+    ]);
+    const { bank_name, account_no, account_holder, kakaopay_link } = ACCOUNT;
+    const old = { bank_name, account_no, account_holder, kakaopay_link };
+    await h.db
+      .prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)')
+      .bind(userId, newName(), 'salt', 1000, 'f'.repeat(64), 'key', 1)
+      .run();
+    await h.db
+      .prepare('INSERT INTO user_saved_accounts VALUES (?, ?, 7)')
+      .bind(userId, await seal(key, `account:${userId}`, JSON.stringify({ ...old, saved_at: 7 })))
+      .run();
+    const reply = await readAll(h.db, { userId, username: 'x', tokenHash: '', key });
+    const { saved_accounts: saved } = (await reply.json()) as { saved_accounts: unknown };
+    expect(saved).toEqual({
+      version: 7,
+      accounts: [
+        { ...old, id: expect.stringMatching(/^[\w-]{22,}$/), alias: '', is_default: true },
+      ],
+      unreadable: false,
+    });
+  });
+
+  it('참여자 100명과 그룹 30개를 저장하고, 넘거나 어긋나면 거부한다', async () => {
+    const { browser } = await member();
+    const names = Array.from({ length: 100 }, (_, index) => `${'가'.repeat(17)}${100 + index}`);
+    const groups = Array.from({ length: 30 }, (_, index) => ({
+      name: `${'나'.repeat(18)}${10 + index}`,
+      members: Array.from({ length: 50 }, (__, member) => member + index),
+    }));
+    const put = (body: object): Promise<Reply> =>
+      browser.call('PUT', '/people', { base_version: 0, names, groups, ...body });
+    for (const bad of [
+      { names: [...names, '한 명 더'] },
+      { names: ['같은 이름', '같은 이름'], groups: [] },
+      { groups: [...groups, { name: '하나 더', members: [0] }] },
+      { groups: [groups[0], groups[0]] },
+      { groups: [{ name: '빈 그룹', members: [] }] },
+      { groups: [{ name: '없는 사람', members: [100] }] },
+      { groups: [{ name: '두 번', members: [1, 1] }] },
+    ]) {
+      expect((await put(bad)).status).toBe(400);
+    }
+    expect((await put({})).status).toBe(200);
+    expect((await browser.call('GET')).body.people).toMatchObject({ names, groups });
   });
 
   it('잘못된 값은 고치지 않고 거부한다', async () => {
@@ -387,10 +746,9 @@ describe('동기화', () => {
       ['/rooms', { rooms: [entry(room, { invite_key: 'short' })] }],
       ['/rooms', { rooms: [entry(room, { memo: 'x' })] }],
       ['/rooms', { rooms: Array.from({ length: MAX_USER_ROOMS + 1 }, () => entry(room)) }],
-      ['/saved-account', { ...ACCOUNT, saved_at: 1, account_no: '0' }],
       [
-        '/saved-account',
-        { ...ACCOUNT, saved_at: 1, kakaopay_link: 'https://evil.test/x' },
+        '/saved-accounts',
+        { base_version: 0, accounts: [{ ...ACCOUNT, kakaopay_link: 'https://evil.test/x' }] },
         'KAKAOPAY_LINK_INVALID',
       ],
     ];
@@ -417,19 +775,52 @@ describe('동기화', () => {
 });
 
 describe('탈퇴와 접근', () => {
+  it('계정 삭제는 비밀번호를 다시 확인하고, 여러 번 틀리면 막는다', async () => {
+    const { browser, username } = await member();
+    expect((await browser.call('DELETE', '', {})).status).toBe(400);
+    for (let index = 0; index < LOGIN_LIMITS.pair; index += 1) {
+      const wrong = await browser.call('DELETE', '', { password: 'wrong password' });
+      expect([wrong.status, wrong.body.error.code]).toEqual([403, 'PASSWORD_WRONG']);
+    }
+    expect((await browser.call('DELETE', '', REMOVE)).status).toBe(429);
+    expect((await browser.call('GET')).status).toBe(200);
+    await h.db.exec('DELETE FROM login_attempts');
+    expect((await browser.call('DELETE', '', REMOVE)).status).toBe(200);
+    // 지운 계정으로는 다시 로그인할 수 없다.
+    expect((await new Browser().signIn(username)).status).toBe(401);
+  });
+
+  it('다른 기기를 모두 로그아웃해도 이 기기는 남고, 남의 계정에는 닿지 않는다', async () => {
+    const { browser, username } = await member();
+    const others = [new Browser(), new Browser()];
+    for (const other of others) await other.signIn(username);
+    const stranger = await member();
+    expect((await browser.call('POST', '/logout-others')).status).toBe(200);
+    for (const other of others) expect((await other.call('GET')).status).toBe(401);
+    expect((await browser.call('GET')).status).toBe(200);
+    expect((await stranger.browser.call('GET')).status).toBe(200);
+  });
+
   it('계정·세션·동기화 데이터를 지우고 방은 남긴다. 아이디는 다시 쓸 수 있다', async () => {
     const { browser, username } = await member();
     const other = new Browser();
     await other.signIn(username);
     const room = await RoomClient.create(h.env);
     await browser.call('PUT', '/rooms', { rooms: [entry(room)] });
-    await browser.call('PUT', '/saved-account', { ...ACCOUNT, saved_at: 1 });
+    await browser.call('PUT', '/saved-accounts', { base_version: 0, accounts: [ACCOUNT] });
+    await browser.call('PUT', '/people', { base_version: 0, ...PEOPLE });
     const id = await h.db
       .prepare('SELECT user_id FROM users WHERE username = ?')
       .bind(username)
       .first<string>('user_id');
-    expect((await browser.call('DELETE')).status).toBe(200);
-    for (const table of ['users', 'user_sessions', 'user_rooms', 'user_saved_accounts']) {
+    expect((await browser.call('DELETE', '', REMOVE)).status).toBe(200);
+    for (const table of [
+      'users',
+      'user_sessions',
+      'user_rooms',
+      'user_saved_accounts',
+      'user_people',
+    ]) {
       expect(await count(table, `user_id = '${id}'`)).toBe(0);
     }
     expect((await other.call('GET')).status).toBe(401);
@@ -445,8 +836,10 @@ describe('탈퇴와 접근', () => {
       ['DELETE', ''],
       ['PUT', '/rooms'],
       ['DELETE', `/rooms/${newId('room')}`],
-      ['PUT', '/saved-account'],
-      ['DELETE', '/saved-account'],
+      ['PUT', '/saved-accounts'],
+      ['PUT', '/people'],
+      ['POST', '/recovery-code'],
+      ['POST', '/logout-others'],
     ] as const;
     for (const [method, path] of calls) {
       const reply = await new Browser().call(method, path, method === 'PUT' ? {} : undefined);

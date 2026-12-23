@@ -102,7 +102,7 @@ export async function patchMember(
       {
         sql: `EXISTS (${active})`,
         params: [memberId],
-        error: new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 멤버입니다.'),
+        error: new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 참여자예요.'),
       },
       {
         sql: `EXISTS (${active} AND m.version = ?)`,
@@ -131,12 +131,12 @@ export async function removeMember(
   const baseVersion = readCounter(headers, BASE_VERSION_HEADER);
   const member = state.members.find((item) => item.member_id === memberId);
   if (!member || member.deleted_at !== null) {
-    throw new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 멤버입니다.');
+    throw new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 참여자예요.');
   }
   if (state.room.is_locked === 1) throw unlocked.error;
   if (member.version !== baseVersion) throw versionConflict();
   if (member.is_host === 1) {
-    throw new HttpError(409, 'HOST_NOT_REMOVABLE', '방장을 다른 멤버에게 위임한 뒤 삭제하세요.');
+    throw new HttpError(409, 'HOST_NOT_REMOVABLE', '총무를 다른 참여자에게 넘긴 뒤 삭제해 주세요.');
   }
   const net = calculateLive(state).rawBalances.find((item) => item.memberId === memberId)?.net;
   const hasPending = state.transfers.some(
@@ -156,7 +156,7 @@ export async function removeMember(
     throw new HttpError(
       409,
       'MEMBER_NOT_SETTLED',
-      '정산이 끝나지 않았거나 확인 대기 이체, 승인 대기 지출이 있는 멤버는 삭제할 수 없습니다.',
+      '정산이 끝나지 않았거나 확인 대기 송금, 승인 대기 지출이 있는 참여자는 삭제할 수 없어요.',
     );
   }
   return commitWrite(context, {

@@ -10,6 +10,7 @@ import { changedRecently, tossUrl, transferClipboard } from '../../../lib/banks'
 import { formatWon, localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
+import { withHonorific } from '../../../lib/names';
 import { dateLabel, memberName } from '../../../lib/room-view';
 import { copyNow } from '../../clipboard';
 import { AmountInput } from '../../components/AmountInput';
@@ -184,7 +185,7 @@ export function TransferSheet({
             </div>
           ) : (
             <p className="rounded-xl bg-page p-3">
-              {toName} 님의 계좌가 아직 없어요.{' '}
+              {withHonorific(toName)}의 계좌가 아직 없어요.{' '}
               {kakaoLink
                 ? '카카오페이로 보내 주세요.'
                 : '총무에게 등록을 부탁하거나 직접 물어봐 주세요.'}
@@ -246,7 +247,7 @@ export function TransferSheet({
         <div role="alertdialog" aria-label="보냈나요?" className="flex flex-col gap-3">
           <p className="text-xl font-bold">보냈나요?</p>
           <p>
-            {toName} 님에게 보낼 남은 금액 <Won amount={question.offered} />
+            {withHonorific(toName)}에게 보낼 남은 금액 <Won amount={question.offered} />
           </p>
           <fieldset disabled={busy}>
             <AmountInput

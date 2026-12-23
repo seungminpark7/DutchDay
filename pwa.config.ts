@@ -6,7 +6,7 @@ export const pwaOptions: Partial<VitePWAOptions> = {
   manifest: {
     name: 'DutchDay',
     short_name: 'DutchDay',
-    description: '가입 없이 바로 나누는 정산',
+    description: '모임·여행 정산을 가볍게',
     lang: 'ko',
     start_url: '/',
     scope: '/',

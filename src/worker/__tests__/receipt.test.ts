@@ -609,20 +609,67 @@ describe('사용 코드 사전 확인 (POST /api/ocr/verify)', () => {
     },
   });
 
-  it('맞으면 200, 틀리거나 없으면 403 이고 D1 과 Gemini 를 쓰지 않는다', async () => {
+  it('맞으면 ok, 틀리거나 없으면 ok 가 false 이고 D1 과 Gemini 를 쓰지 않는다', async () => {
     const target: Env = { ...env, DB: noDb, OCR_ACCESS_CODE: PASSCODE };
     const ok = await verify(PASSCODE, target);
     expect([ok.status, ok.body]).toEqual([200, { ok: true }]);
     for (const wrong of ['틀린 코드', `${PASSCODE}x`, '', undefined]) {
       const reply = await verify(wrong, target);
-      expect(reply.status).toBe(403);
-      expect(reply.body.error).toMatchObject({
-        code: 'OCR_CODE_INVALID',
-        message: '코드가 맞지 않아요. 다시 확인해 주세요.',
-      });
-      expect(JSON.stringify(reply.body)).not.toContain(PASSCODE);
+      // 묻고 답한 정상 요청이라 브라우저 콘솔에 오류가 남지 않는다.
+      expect([reply.status, reply.body]).toEqual([200, { ok: false }]);
     }
     expect(calls).toEqual([]);
+  });
+
+  it('IP 대역마다 전용 상한이 있고, 인식 요청으로 코드를 짐작하는 것도 센다', async () => {
+    const used = new Map<string, number>();
+    const target: Env = {
+      ...env,
+      OCR_ACCESS_CODE: PASSCODE,
+      OCR_VERIFY_RATE_LIMITER: {
+        limit: ({ key }) => {
+          used.set(key, (used.get(key) ?? 0) + 1);
+          return Promise.resolve({ success: (used.get(key) ?? 0) <= 5 });
+        },
+      },
+    };
+    const from = async (ip: string): Promise<number> =>
+      (
+        await worker.fetch(
+          new Request('https://dutchday.test/api/ocr/verify', {
+            method: 'POST',
+            headers: {
+              'X-Client-Version': String(CLIENT_VERSION),
+              'CF-Connecting-IP': ip,
+              'X-OCR-Passcode': 'wrong',
+            },
+          }),
+          target,
+        )
+      ).status;
+    const statuses: number[] = [];
+    for (let index = 0; index < 6; index += 1) statuses.push(await from(`2001:db8::${index}`));
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+    expect(await from('2001:db8:0:1::1')).toBe(200);
+
+    const client = await RoomClient.create(h.env);
+    const guesses: number[] = [];
+    for (let index = 0; index < 6; index += 1) {
+      const response = await worker.fetch(
+        new Request(`https://dutchday.test/api/rooms/${client.roomId}/receipt-ocr`, {
+          method: 'POST',
+          headers: {
+            'X-Client-Version': String(CLIENT_VERSION),
+            'X-Invite-Key': client.inviteKey,
+            'CF-Connecting-IP': '192.0.2.9',
+            'X-OCR-Passcode': 'wrong',
+          },
+        }),
+        target,
+      );
+      guesses.push(response.status);
+    }
+    expect(guesses).toEqual([403, 403, 403, 403, 403, 429]);
   });
 
   it('인식이 꺼진 서버는 503, 코드를 쓰지 않는 서버는 200', async () => {

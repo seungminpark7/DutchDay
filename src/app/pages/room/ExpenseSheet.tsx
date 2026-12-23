@@ -23,9 +23,10 @@ import { localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
 import { fillFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
-import { activeMembers, hostId, isPending, poolOf } from '../../../lib/room-view';
+import { activeMembers, canEditExpense, hostId, isPending, poolOf } from '../../../lib/room-view';
 import { TITLE_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
+import { ConfirmButton } from '../../components/Confirm';
 import { Sheet } from '../../components/Sheet';
 import { Button, Chip, ErrorText, TextInput, Won } from '../../components/ui';
 import { api, storage } from '../../services';
@@ -152,6 +153,8 @@ export function ExpenseSheet({
   const participants = participantsOf(form, members);
   const applied = more ? [] : appliedOptions(form, members);
   const locked = view.room.is_locked;
+  /** 열어 둔 사이에 총무가 승인했으면 참여자는 더 고칠 수 없다. */
+  const editable = expense ? canEditExpense(view.room, isHost, expense) : !locked;
   /** 내가 저장하면 총무의 승인을 기다리는 지출이 된다. */
   const needsApproval = !isHost && view.room.require_expense_approval;
   const payerLabel = form.refund ? '환불받은 사람' : '결제한 사람';
@@ -211,7 +214,7 @@ export function ExpenseSheet({
       onNotice('이미 저장된 지출이에요. 목록에서 확인해 주세요.', true);
       onClose();
     } else {
-      if (code === 'ROOM_LOCKED') await refresh();
+      if (code === 'ROOM_LOCKED' || code === 'EXPENSE_NOT_EDITABLE') await refresh();
       setError(writeMessage(caught));
     }
   };
@@ -235,7 +238,7 @@ export function ExpenseSheet({
   };
 
   const submit = (): void => {
-    if (running.current || locked) return;
+    if (running.current || !editable) return;
     const built = buildExpenseBody(form, members);
     if (!built.ok) return setError(built.message);
     // 보내기 전에 op_id 를 저장한다. 응답을 잃거나 새로고침해도 같은 요청으로 다시 보낸다.
@@ -261,13 +264,14 @@ export function ExpenseSheet({
   };
 
   const remove = (): void => {
-    if (running.current || locked) return;
-    if (!window.confirm('이 지출을 삭제할까요?')) return;
-    void perform(() =>
-      api.deleteExpense(roomId, target, keys, {
-        opId: createToken(),
-        version: draft.baseVersion,
-      }),
+    if (running.current || !editable) return;
+    void perform(
+      () =>
+        api.deleteExpense(roomId, target, keys, {
+          opId: createToken(),
+          version: draft.baseVersion,
+        }),
+      '지출을 삭제했어요.',
     );
   };
 
@@ -282,13 +286,19 @@ export function ExpenseSheet({
       footer={
         <>
           <ErrorText>{error}</ErrorText>
-          <Button variant="primary" disabled={busy || locked} onClick={submit}>
+          <Button variant="primary" disabled={busy || !editable} onClick={submit}>
             {busy ? '저장 중…' : isNew ? '추가하기' : '저장하기'}
           </Button>
-          {!isNew && (
-            <Button variant="danger" disabled={busy || locked} onClick={remove}>
+          {!isNew && editable && (
+            <ConfirmButton
+              variant="danger"
+              disabled={busy}
+              question="이 지출을 삭제할까요?"
+              confirmLabel="삭제하기"
+              onConfirm={remove}
+            >
               이 지출 삭제
-            </Button>
+            </ConfirmButton>
           )}
         </>
       }
@@ -298,7 +308,12 @@ export function ExpenseSheet({
           정산이 확정돼 바꿀 수 없어요.
         </p>
       )}
-      {!locked && (needsApproval || (expense && isPending(expense))) && (
+      {!locked && !editable && (
+        <p role="status" className="font-semibold text-accent">
+          승인된 지출이나 다른 사람이 올린 지출은 총무만 고칠 수 있어요. 총무에게 부탁해 주세요.
+        </p>
+      )}
+      {editable && (needsApproval || (expense && isPending(expense))) && (
         <p role="status" className="rounded-xl bg-page p-3 text-sm font-semibold text-accent">
           {needsApproval
             ? '이 방은 총무가 승인한 지출만 정산에 넣어요. 저장하면 승인 대기로 올라가요.'

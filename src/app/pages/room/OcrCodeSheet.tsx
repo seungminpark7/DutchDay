@@ -3,7 +3,6 @@
  * 카메라를 열기 전에 서버에 먼저 확인하고, 틀리면 닫지 않고 바로 알린다.
  */
 import { useEffect, useRef, useState } from 'react';
-import { ApiError } from '../../../lib/api';
 import { isSubmitEnter } from '../../../lib/ime';
 import { cleanOcrCode, OCR_CODE_MAX } from '../../../lib/ocr-code';
 import { Sheet } from '../../components/Sheet';
@@ -38,21 +37,25 @@ export function OcrCodeSheet({
     };
   }, []);
 
+  /** 한 글자만 틀렸을 수 있으므로 적은 값은 지우지 않는다. */
+  const reject = (message: string): void => {
+    setError(message);
+    setBusy(false);
+    input.current?.focus();
+  };
+
   const submit = async (): Promise<void> => {
     if (cleaned === '' || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await api.verifyOcrCode(cleaned);
+      const { ok } = await api.verifyOcrCode(cleaned);
       // 확인하는 동안 닫았으면 카메라를 열지 않는다.
-      if (mounted.current) onVerified(cleaned);
-    } catch (caught) {
       if (!mounted.current) return;
-      const wrong = caught instanceof ApiError && caught.code === 'OCR_CODE_INVALID';
-      setError(wrong ? OCR_CODE_ERROR : writeMessage(caught));
-      if (wrong) setCode('');
-      setBusy(false);
-      input.current?.focus();
+      if (ok) return onVerified(cleaned);
+      reject(OCR_CODE_ERROR);
+    } catch (caught) {
+      if (mounted.current) reject(writeMessage(caught));
     }
   };
 

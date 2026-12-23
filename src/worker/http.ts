@@ -5,18 +5,23 @@ import { MAX_BODY_BYTES } from './limits';
 export class HttpError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly headers: Record<string, string>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, headers: Record<string, string> = {}) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
     this.code = code;
+    this.headers = headers;
   }
 }
 
 export function badRequest(message: string, code = 'INVALID_INPUT'): HttpError {
   return new HttpError(400, code, message);
 }
+
+export const rateLimited = (message = '요청이 너무 많아요. 잠시 뒤에 다시 해 주세요.'): HttpError =>
+  new HttpError(429, 'RATE_LIMITED', message);
 
 /** 모든 API 응답은 개인정보를 담을 수 있으므로 캐시하지 않는다. */
 export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -32,10 +37,7 @@ export function json(body: unknown, status = 200, headers: Record<string, string
   });
 }
 
-export function errorResponse(
-  { status, code, message }: HttpError,
-  headers?: Record<string, string>,
-): Response {
+export function errorResponse({ status, code, message, headers }: HttpError): Response {
   return json({ error: { code, message } }, status, headers);
 }
 

@@ -1,4 +1,4 @@
-/** 배포 전 최종 보완: 총무 승인, 참여자 가드, 내 계좌 기억하기, 엑셀 양식, 정렬과 문구. */
+/** 배포 전 최종 보완: 총무 승인, 참여자 가드, 계좌 저장하기, 엑셀 양식, 정렬과 문구. */
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
@@ -16,11 +16,9 @@ import {
   PAY_LINK,
   registerHostAccount,
   storageDump,
+  confirmIn,
+  lockRoom,
 } from './helpers';
-
-test.beforeEach(({ page }) => {
-  page.on('dialog', (dialog) => void dialog.accept());
-});
 
 const box = async (target: Locator) => {
   const rect = await target.boundingBox();
@@ -79,11 +77,11 @@ test('총무 승인: 참여자 지출은 대기 → 확정 막힘 → 승인하�
   await page.getByRole('button', { name: '승인: 택시' }).click();
   await expect(total).toContainText('39,000원');
   await page.getByRole('button', { name: '반려: 간식' }).click();
+  await confirmIn(page, '반려하기');
   await expect(expenseRow(page, '간식')).toHaveCount(0);
   await expect(page.getByText('승인 대기')).toHaveCount(0);
   await openSettings(page);
-  await settings.getByRole('button', { name: '정산 확정하기' }).click();
-  await expect(settings.getByRole('button', { name: '확정 해제' })).toBeVisible();
+  await lockRoom(settings);
   await context.close();
 });
 
@@ -129,7 +127,7 @@ test('참여자 가드: 총무 이름은 고를 수 없고, 송금과 개인 메
   await expect(page.getByRole('button', { name: /개인 메시지 복사$/ })).toHaveCount(3);
 });
 
-test('이 기기에 내 계좌 기억하기: 켜고 저장할 때만 남고, 불러오면 폼만 채우고, 지울 수 있다', async ({
+test('이 기기에 계좌 저장하기: 켜고 저장할 때만 남고, 불러오면 폼만 채우고, 지울 수 있다', async ({
   page,
 }) => {
   const patches: string[] = [];
@@ -151,9 +149,9 @@ test('이 기기에 내 계좌 기억하기: 켜고 저장할 때만 남고, 불
 
   await createRoom(page);
   let form = await openForm('계좌 등록');
-  const remember = form.getByRole('checkbox', { name: '이 기기에 내 계좌 기억하기' });
+  const remember = form.getByRole('checkbox', { name: '이 기기에 계좌 저장하기' });
   await expect(remember).not.toBeChecked();
-  await expect(form.getByRole('button', { name: '저장한 계좌 불러오기' })).toHaveCount(0);
+  await expect(form.getByRole('list', { name: '저장한 계좌' })).toHaveCount(0);
   await fill(form);
   await form.getByRole('button', { name: '계좌 저장' }).click();
   await expect(form.getByRole('button', { name: '계좌 수정' })).toBeVisible();
@@ -166,26 +164,31 @@ test('이 기기에 내 계좌 기억하기: 켜고 저장할 때만 남고, 불
   await form.getByRole('button', { name: '계좌 저장' }).click();
   await expect(form.getByLabel('예금주')).toHaveCount(0);
   const saved = await page.evaluate(() => localStorage.getItem('dutchday:saved-account:v1'));
-  expect(JSON.parse(saved ?? 'null')).toMatchObject({
-    bank: '국민',
-    accountNo: FAKE_ACCOUNT,
-    holder: '김지영',
-    kakaopayLink: PAY_LINK,
-  });
+  expect(JSON.parse(saved ?? 'null')).toMatchObject([
+    {
+      bank: '국민',
+      accountNo: FAKE_ACCOUNT,
+      holder: '김지영',
+      kakaopayLink: PAY_LINK,
+      isDefault: true,
+    },
+  ]);
 
   // 다른 방에서 불러온다. 저장을 누르기 전에는 아무것도 보내지 않는다.
   await createRoom(page);
   patches.length = 0;
   form = await openForm('계좌 등록');
-  await form.getByRole('button', { name: '저장한 계좌 불러오기' }).click();
+  await form.getByRole('button', { name: '국민 ·0000 불러오기' }).click();
   await expect(form.getByLabel('은행')).toHaveValue('국민');
   await expect(form.getByLabel('계좌번호', { exact: true })).toHaveValue(FAKE_ACCOUNT);
   await expect(form.getByLabel('예금주')).toHaveValue('김지영');
   await expect(form.getByLabel('카카오페이 송금 링크 (선택)')).toHaveValue(PAY_LINK);
   await expect(remember).not.toBeChecked();
   expect(patches).toEqual([]);
-  await form.getByRole('button', { name: '기기에서 삭제' }).click();
-  await expect(form.getByRole('button', { name: '저장한 계좌 불러오기' })).toHaveCount(0);
+  await form.getByRole('button', { name: '국민 ·0000 기기에서 삭제' }).click();
+  await confirmIn(form, '지우기');
+  await expect(page.getByText('저장한 계좌를 삭제했어요.')).toBeVisible();
+  await expect(form.getByRole('list', { name: '저장한 계좌' })).toHaveCount(0);
   expect(await storageDump(page)).not.toContain('saved-account');
   // 이미 채운 폼은 그대로 저장할 수 있고, 켜지 않았으므로 기기에는 남지 않는다.
   await form.getByRole('button', { name: '계좌 저장' }).click();
@@ -267,7 +270,7 @@ test('정렬: 계좌 넣기 토글은 화면을 밀지 않고, 회비 시트의 
 test('첫 화면 문구와 최근 방 지우기 안내', async ({ page }) => {
   await createRoom(page);
   await page.goto('/');
-  await expect(page.getByText('로그인 없이 바로 쓰는 모임 정산')).toBeVisible();
+  await expect(page.getByText('모임·여행 정산을 가볍게')).toBeVisible();
   await expect(page.getByRole('link', { name: /빠른 N빵/ })).toContainText(
     '식사·회식·모임 바로 나누기',
   );
@@ -279,8 +282,15 @@ test('첫 화면 문구와 최근 방 지우기 안내', async ({ page }) => {
   await expect(page.getByText('받은 링크', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '최근 정산 방' })).toBeVisible();
 
-  const asked = page.waitForEvent('dialog');
   await page.getByRole('button', { name: '제주 여행 목록에서 지우기' }).click();
-  expect((await asked).message()).toContain('최근 목록에서만 지워지고 방은 그대로 남아요');
+  await expect(page.getByRole('alertdialog')).toContainText(
+    '이 기기의 목록에서 지울까요? 방은 남지만, 총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.',
+  );
+  // 취소하면 그대로다.
+  await confirmIn(page, '취소');
+  await expect(page.getByRole('link', { name: '제주 여행' })).toBeVisible();
+  await page.getByRole('button', { name: '제주 여행 목록에서 지우기' }).click();
+  await confirmIn(page, '목록에서 지우기');
+  await expect(page.getByText('목록에서 지웠어요.')).toBeVisible();
   await expect(page.getByRole('heading', { name: '최근 정산 방' })).toHaveCount(0);
 });

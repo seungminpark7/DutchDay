@@ -23,10 +23,21 @@ export const MAX_SESSIONS = 20;
 /** 한 계정에 동기화하는 방 수. 화면의 최근 목록(30개)보다 넉넉하다. */
 export const MAX_USER_ROOMS = 100;
 /**
- * 로그인 시도 상한. 아이디마다, 접속 주소(IP)마다 센다. 넘으면 첫 시도부터 15분이 지날 때까지 막는다.
- * 성공하면 아이디의 기록은 지우고, 주소의 기록은 그 한 번만 뺀다(자기 계정으로 상한을 되돌릴 수 없다).
+ * 비밀번호·복구 코드 시도 상한. 접속 주소는 IPv6 이면 /64 대역이다(client.ts). 넘으면 첫 시도부터
+ * 15분이 지날 때까지 막는다.
+ *
+ * - pair: 아이디 + 주소. 보통의 실패는 여기서 막힌다. 남이 다른 곳에서 틀려도 주인은 로그인할 수 있다.
+ * - username: 아이디 전체. 여러 주소로 나눠 짐작하는 것을 막는 높은 상한이다.
+ * - client: 주소 전체. 한곳에서 여러 아이디를 짐작하는 것을 막는다.
+ *
+ * 성공하면 pair 는 지우고 나머지는 그 한 번만 뺀다(자기 계정으로 상한을 되돌릴 수 없다).
  */
-export const LOGIN_LIMITS = { username: 10, client: 30, windowMs: 15 * 60 * 1000 } as const;
+export const LOGIN_LIMITS = {
+  pair: 10,
+  username: 100,
+  client: 30,
+  windowMs: 15 * 60 * 1000,
+} as const;
 export const MAX_ACTIVE_MEMBERS = 50;
 /** 삭제 표시된 멤버까지 포함한 행 수 상한. */
 export const MAX_MEMBER_ROWS = 100;
@@ -46,7 +57,7 @@ export const MAX_DEFAULT_WEIGHT = 100;
  * 받아 주는 가장 낮은 클라이언트 버전(X-Client-Version). 헤더가 없으면 Phase 1 화면으로 보고 426 이다.
  * 옛 화면이 잘못 해석하거나 보낼 수 없는 변경을 할 때만 올린다. src/lib/api.ts 의 CLIENT_VERSION 이하여야 한다.
  */
-export const MIN_CLIENT_VERSION = 4;
+export const MIN_CLIENT_VERSION = 5;
 
 /** docs/RULES.md 의 문서 버전. 스냅샷에 함께 저장한다. */
 export const RULES_VERSION = 'RULES-1.1.0';

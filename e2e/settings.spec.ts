@@ -10,11 +10,8 @@ import {
   openTab,
   storedRoom,
   VERSION_HEADER,
+  confirmIn,
 } from './helpers';
-
-test.beforeEach(({ page }) => {
-  page.on('dialog', (dialog) => void dialog.accept());
-});
 
 test('426 을 받으면 작성 중인 지출을 남기고 한 번만 새로고침한다', async ({ page }) => {
   await createRoom(page);
@@ -66,6 +63,7 @@ test('총무: 초대 링크 재발급 → 복제 → 방 삭제', async ({ page,
 
   let settings = await openSettings(page);
   await settings.getByRole('button', { name: '초대 링크 새로 만들기' }).click();
+  await confirmIn(settings, '새로 만들기');
   await expect(page.getByText('새 링크를 만들었어요.')).toBeAttached();
   await expect
     .poll(async () => (await storedRoom(page, room.roomId))?.inviteKey)
@@ -87,6 +85,7 @@ test('총무: 초대 링크 재발급 → 복제 → 방 삭제', async ({ page,
   settings = await openSettings(page);
   await expect(settings).toContainText('Time Travel');
   await settings.getByRole('button', { name: '방 즉시 삭제' }).click();
+  await confirmIn(settings, '삭제하기');
   await expect(page.getByRole('link', { name: /제주 여행 복사/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /^제주 여행/ })).toHaveCount(1);
 });

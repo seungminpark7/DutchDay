@@ -1,8 +1,8 @@
 /**
  * localStorage 에는 최근 방 목록, 빠른 N빵 임시 저장, 작성 중 폼, 진행 중인 키 재발급,
- * 영수증 인식 사용 코드, 사용자가 기억하기로 고른 내 계좌, 계정에 아직 못 보낸 변경의 표시만 둔다.
- * 서버 응답은 저장하지 않으며, 글자 값은 계좌번호 꼴을 가린 뒤 쓴다.
- * 계좌번호를 가리지 않는 것은 사용자가 직접 켠 savedAccount 하나뿐이다(saved-account.ts).
+ * 영수증 인식 사용 코드, 계정에 아직 못 보낸 변경의 표시, 로그인하지 않은 사용자가 저장한 계좌와
+ * 자주 쓰는 참여자만 둔다. 서버 응답은 저장하지 않으며, 글자 값은 계좌번호 꼴을 가린 뒤 쓴다.
+ * 계좌번호를 가리지 않는 것은 사용자가 직접 저장한 savedAccount 하나뿐이다(saved-account.ts).
  */
 import { redactAccountNumbers } from './text';
 
@@ -10,6 +10,8 @@ export interface KeyValueStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+  key(index: number): string | null;
+  readonly length: number;
 }
 
 export interface JsonStorage {
@@ -18,7 +20,11 @@ export interface JsonStorage {
   read(key: string): unknown;
   write(key: string, value: unknown): void;
   remove(key: string): void;
+  /** 이 앱이 적은 것을 모두 지운다. */
+  clear(): void;
 }
+
+const PREFIX = 'dutchday:';
 
 /** 저장 실패(사생활 보호 모드, 용량 초과)는 메모리로 대신하고 예외를 내지 않는다. */
 export function createJsonStorage(backend: KeyValueStore | null): JsonStorage {
@@ -53,6 +59,17 @@ export function createJsonStorage(backend: KeyValueStore | null): JsonStorage {
         persistent = false;
       }
     },
+    clear() {
+      memory.clear();
+      try {
+        const keys = Array.from({ length: backend?.length ?? 0 }, (_, index) =>
+          backend?.key(index),
+        );
+        for (const key of keys) if (key?.startsWith(PREFIX)) backend?.removeItem(key);
+      } catch {
+        persistent = false;
+      }
+    },
   };
 }
 
@@ -65,9 +82,14 @@ export const STORAGE_KEYS = {
   reissue: 'dutchday:reissue:v1',
   ocrCode: 'dutchday:ocr-code:v1',
   savedAccount: 'dutchday:saved-account:v1',
+  people: 'dutchday:people:v1',
   accountSync: 'dutchday:account-sync:v1',
+  /** 연결 없이 이 기기를 지웠다. 연결되면 서버의 세션을 끝낸다. */
+  pendingSignOut: 'dutchday:pending-sign-out:v1',
   /** sessionStorage 전용: 아직 확인하지 않은 링크의 키. */
   pendingLinks: 'dutchday:pending-links:v1',
+  /** sessionStorage 전용: 홈의 로그인 안내를 닫았다. */
+  nudgeClosed: 'dutchday:nudge-closed:v1',
 } as const;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>

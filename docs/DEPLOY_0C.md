@@ -2,7 +2,7 @@
 
 2026-12-23 기준 상태:
 
-- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0004_accounts.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. 시크릿은 아직 등록하지 않아 영수증 인식은 꺼져 있다.
+- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0005_recovery_people.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. OCR 시크릿 두 개를 등록하기 전에는 영수증 인식이 꺼져 있다(§5).
 - **Production**: D1을 만들지 않았고 배포도 하지 않았다. `database_id`는 형식만 맞는 플레이스홀더다.
 
 | 환경 | Worker | D1 | database_id | Cron |
@@ -34,7 +34,7 @@ npx wrangler d1 create dutchday-production
 
 명령이 출력한 `database_id`를 `wrangler.toml`의 `[[env.production.d1_databases]]`에 넣는다. Preview와 달라야 하며 같으면 CI가 실패한다. `database_id`는 시크릿이 아니므로 커밋해도 된다.
 
-`ratelimits`의 `namespace_id`(8101, 8102, 8201, 8202)는 계정 안에서 겹치지 않는 임의의 정수다. 계정에서 이미 쓰는 번호라면 바꾼다.
+`ratelimits`의 `namespace_id`(8101~8103, 8201~8203)는 계정 안에서 겹치지 않는 임의의 정수다. 계정에서 이미 쓰는 번호라면 바꾼다.
 
 ## 3. Preview 배포와 확인
 
@@ -55,17 +55,25 @@ npx wrangler deploy --env preview
 - 확정 → 송금 신고 → 받음 확인 → 새로고침 뒤 전체 잔액이 0원
 - 같은 요청을 분당 한도보다 많이 보내면 429
 - 방 설정에서 승인을 켜고 초대키로 지출 추가 → `approval_status`가 `pending`, 총 지출 그대로, 확정은 409 `PENDING_EXPENSES_EXIST` → 방장키로 승인하면 반영
-- `POST /api/ocr/verify`: 키가 없으면 503 `OCR_DISABLED`, 틀린 코드는 403 `OCR_CODE_INVALID`
-- 가입 → 다른 세션에서 로그인 → 방 목록·계좌 조회 → 로그아웃 → 탈퇴. 로그인 요청의 CPU 시간이 10ms 안인지 Dashboard에서 본다(§3.1)
+- `POST /api/ocr/verify`: 키가 없으면 503 `OCR_DISABLED`, 틀린 코드는 200 `{ ok: false }`, 분당 5회를 넘으면 429
+- 승인을 켠 방에서 초대키로 승인된 지출이나 남의 지출을 `DELETE`·`PATCH`하면 403 `EXPENSE_NOT_EDITABLE`
+- `/`와 `/sw.js`의 응답에 `Content-Security-Policy`, `X-Frame-Options: DENY`가 있고 화면이 정상으로 뜸(`public/_headers`)
+- 새 계정 → 다른 세션에서 로그인 → 방 목록·계좌·참여자 조회 → 복구 코드로 비밀번호 재설정 → 옛 세션 401 → 계정 삭제. 로그인 요청의 CPU 시간이 10ms 안인지 Dashboard에서 본다(§3.1)
 - Dashboard에서 Preview Worker에 Cron이 없음
 - 휴대폰 브라우저: 메인 화면 맨 아래 '홈 화면에 앱처럼 추가하기'가 보이고, 추가한 앱으로 열면 사라짐. 강제 다크모드에서 로고 글자가 읽힘
 
-### 3.1 마이그레이션 0003·0004와 로그인
+### 3.1 마이그레이션 0003~0005와 로그인
 
-- 0003은 컬럼만 더한다. 기존 방은 승인 꺼짐, 기존 지출은 `approved`다. 0004는 새 테이블만 만든다. 둘 다 옛 Worker와 함께 있어도 문제가 없다.
+- 0003은 컬럼만 더한다. 기존 방은 승인 꺼짐, 기존 지출은 `approved`다. 0004는 새 테이블만 만든다. 0005는 `users`에 복구 코드 컬럼, `expenses`에 `author_key_hash`를 더하고 `user_people`을 만든다. 셋 다 옛 Worker와 함께 있어도 문제가 없다.
 - 확인: `npx wrangler d1 migrations list DB --env preview --remote`에 남은 것이 없어야 한다.
-- 로그인에는 시크릿이나 `wrangler.toml` 설정이 필요 없다. 비밀번호 해싱은 `src/worker/vault.ts`의 `PASSWORD_ITERATIONS`(25,000회)이며 무료 플랜의 CPU 10ms에 맞춘 값이다. OWASP 권고(600,000회)보다 훨씬 낮으므로 유료 플랜으로 바꾸면 올린다. 계정마다 횟수를 저장하므로 기존 계정은 그대로 로그인된다.
-- 비밀번호 찾기는 없다. 운영자도 비밀번호나 동기화한 방 키를 되돌려 줄 수 없다.
+- 로그인에는 시크릿이나 `wrangler.toml` 설정이 필요 없다. 비밀번호 해싱은 `src/worker/vault.ts`의 `PASSWORD_ITERATIONS`(15,000회)이며 무료 플랜의 CPU 10ms에 여유를 둔 값이다. 계정마다 횟수를 저장하므로 25,000회로 만든 기존 계정은 그대로 로그인된다.
+- CPU 실측(2026-12-23). PBKDF2 한 번: 개발 컨테이너의 Node에서 15,000회 2.6ms, 25,000회 4.1ms, 600,000회 93ms. Preview Worker 전체 요청(25,000회일 때, 시간별 361건): P50 2.2~4.9ms, P90 3.9~9.0ms, P99 7.8~11.7ms. 로그인이 섞인 시간의 P99가 10ms를 넘어 15,000회로 낮췄다. 배포 뒤 Dashboard의 CPU Time에서 다시 확인한다.
+- 비밀번호를 잊으면 복구 코드로만 다시 정할 수 있다. 0005 이전에 만든 계정은 복구 코드가 없으며, 로그인하면 계정 시트가 만들라고 알린다. 운영자는 비밀번호, 복구 코드, 동기화한 방 키를 되돌려 줄 수 없다.
+
+### 3.2 알고 있는 한계
+
+- **H-3 비밀번호 해시(무료 플랜)**: 15,000회는 DB가 유출됐을 때 약한 비밀번호를 지키기에 부족하다. 흔한 비밀번호 차단, 아이디와 같은 비밀번호 차단, 시도 상한으로 온라인 공격만 막는다. 유료 플랜(CPU 30초)으로 바꾸면 `PASSWORD_ITERATIONS`를 100,000회로 올린다. OWASP 권고는 600,000회지만 Workers 런타임에는 횟수 상한이 있어 넘으면 `Pbkdf2 failed: iteration counts above …` 오류로 가입과 로그인이 실패한다. 운영 환경의 상한은 100,000회로 알려져 있으나 직접 확인하지 않았고, 로컬 `wrangler dev`는 600,000회도 통과하므로 로컬 결과를 믿지 말고 Preview에서 가입과 로그인을 먼저 확인한다. 새로 가입하거나 비밀번호를 재설정한 계정부터 적용되고 기존 계정도 계속 로그인된다.
+- **M-5 초대키 참여자의 신원**: 참여자는 초대키 하나를 함께 쓰므로 서버는 누가 누구인지 모른다. 이름 고르기, 내 줄만 송금하기, 내 개인 메시지만 복사하기는 잘못 누르지 않게 하는 화면의 규칙이다. 초대 링크를 가진 사람은 API로 다른 사람의 이름을 써서 송금 신고나 (승인을 켜지 않은 방의) 지출 수정을 할 수 있다. 믿을 수 없는 사람이 섞인 방에서는 '참여자 지출 총무 승인'을 켜고, 송금은 총무가 받음을 확인한 것만 반영한다. 링크가 새면 재발급한다. 참여자마다 신원을 두는 것은 `docs/ROADMAP.md`의 2단계에서 다룬다.
 
 ## 4. Production 배포
 
@@ -76,9 +84,10 @@ npx wrangler deploy --env production
 ```
 
 - 순서는 항상 마이그레이션 → Worker다.
-- 새 DB에는 0001부터 0004까지 한 번에 적용된다. 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
-- `MIN_CLIENT_VERSION`을 올린 Worker를 배포하면 옛 화면은 426을 받고 스스로 새로고침한다. 지금 값은 4다(총무 승인을 기다리는 지출).
+- 새 DB에는 0001부터 0005까지 한 번에 적용된다. 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
+- `MIN_CLIENT_VERSION`을 올린 Worker를 배포하면 옛 화면은 426을 받고 스스로 새로고침한다. 지금 값은 5다(승인 방의 수정 권한과 `is_mine`).
 - `--env` 없이 배포하지 않는다. 최상위 설정은 로컬 전용이다.
+- 보안 헤더는 `public/_headers`가 `dist/`로 복사돼 붙는다. 외부 주소의 스크립트·글꼴·이미지를 쓰게 되면 CSP도 함께 고친다.
 - 정적 자산 폴더는 빌드 결과인 `dist/`다. Phase 0-A 시험 페이지(`public/spike.html`)는 저장소에만 두고 빌드에서 뺀다. 실기기 시험은 `Deploy Spike (manual)` 워크플로로 한다.
 - 화면을 고치며 볼 때는 `npx wrangler dev`를 띄운 채 `npm run dev`를 쓴다(`/api`는 8787로 넘긴다).
 - GitHub Actions로 배포하려면 저장소 Secrets에 `CLOUDFLARE_API_TOKEN`(Workers 편집 + D1 편집 권한)과 `CLOUDFLARE_ACCOUNT_ID`를 넣고 `ci-deploy.yml`의 `deploy` job 주석을 푼다.
@@ -115,7 +124,8 @@ npx wrangler secret put OCR_ACCESS_CODE --env preview
 npx wrangler secret put OCR_ACCESS_CODE --env production
 ```
 
-- 틀린 코드에는 횟수 제한이 없고 접속 주소당 분당 120건의 API 한도만 걸린다. 짐작하기 어려운 12자 이상으로 정한다.
+- Preview에서 시험하려면 `GEMINI_API_KEY`와 `OCR_ACCESS_CODE`를 모두 `--env preview`로 등록한다. 시크릿은 배포와 별개라 다시 배포하지 않아도 바로 쓰이고, 다음 배포 때 지워지지 않는다. Production과 다른 키와 코드를 쓴다.
+- **짐작하기 어려운 12자 이상**으로 정한다. `/api/ocr/verify`는 접속 대역(IPv6는 /64)당 분당 5회까지지만 대역을 바꿔 가며 맞혀 볼 수 있다. 이 제한은 Cloudflare 데이터센터마다 따로 센다.
 - 앞뒤 공백은 무시하고 대소문자는 구분한다.
 - 코드를 바꾸면 옛 코드를 저장한 기기는 다음 인식에서 `OCR_CODE_INVALID`를 받고 다시 묻는다. 모두에게 열려면 `npx wrangler secret delete OCR_ACCESS_CODE --env <환경>`.
 
@@ -123,8 +133,8 @@ npx wrangler secret put OCR_ACCESS_CODE --env production
 
 ```
 BASE=https://dutchday-preview.aroli77.workers.dev/api/rooms/<방 ID>
-curl -s "$BASE" -H 'X-Client-Version: 4' -H 'X-Invite-Key: <초대키>' | grep -o '"ocr_[a-z_]*":[a-z]*'
-curl -s -X POST "$BASE/receipt-ocr" -H 'X-Client-Version: 4' -H 'X-Invite-Key: <초대키>' \
+curl -s "$BASE" -H 'X-Client-Version: 5' -H 'X-Invite-Key: <초대키>' | grep -o '"ocr_[a-z_]*":[a-z]*'
+curl -s -X POST "$BASE/receipt-ocr" -H 'X-Client-Version: 5' -H 'X-Invite-Key: <초대키>' \
   -H 'X-OCR-Passcode: wrong' -H 'Content-Type: image/jpeg' --data-binary @receipt.jpg
 ```
 

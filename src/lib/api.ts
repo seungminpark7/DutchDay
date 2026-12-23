@@ -10,6 +10,7 @@ import type {
   ReissueKeysBody,
   RoomView,
   SyncedAccount,
+  SyncedPeople,
   SyncedRoom,
   TransferSheetView,
   WriteResult,
@@ -19,6 +20,8 @@ import type {
 export interface RoomKeys {
   readonly inviteKey?: string | undefined;
   readonly hostKey?: string | undefined;
+  /** 이 기기가 방마다 만든 무작위 키. 내가 올린 지출을 알아보는 데만 쓰고 링크에 넣지 않는다. */
+  readonly authorKey?: string | undefined;
 }
 
 export class ApiError extends Error {
@@ -40,9 +43,10 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
  * 화면이 이해하는 API 의 세대. 서버의 MIN_CLIENT_VERSION(src/worker/limits.ts)보다 낮으면 426 을 받는다.
  * 옛 화면과 섞이면 안 되는 API 변경을 할 때 1 올린다. 1: Phase 1(헤더 없음), 2: Phase 2,
  * 3: 확정한 방의 순잔액에 확인된 송금이 들어 있다(옛 화면은 같은 송금을 한 번 더 더한다),
- * 4: 총무의 승인을 기다리는 지출이 섞여 온다(옛 화면은 총 지출에 더한다).
+ * 4: 총무의 승인을 기다리는 지출이 섞여 온다(옛 화면은 총 지출에 더한다),
+ * 5: 저장한 계좌가 여러 개이고 계정 삭제에 비밀번호가 필요하다. 올린 기기만 대기 지출을 고친다.
  */
-export const CLIENT_VERSION = 4;
+export const CLIENT_VERSION = 5;
 
 const TIMEOUT_MS = 15_000;
 /** 영수증 인식은 사진을 올리고 모델의 답을 기다리므로 더 길게 잡는다. */
@@ -62,10 +66,11 @@ export interface WriteOptions {
   readonly revision?: number;
 }
 
-function keyHeaders({ inviteKey, hostKey }: RoomKeys): Record<string, string> {
+function keyHeaders({ inviteKey, hostKey, authorKey }: RoomKeys): Record<string, string> {
   return {
     ...(inviteKey !== undefined && { 'X-Invite-Key': inviteKey }),
     ...(hostKey !== undefined && { 'X-Host-Key': hostKey }),
+    ...(authorKey !== undefined && { 'X-Author-Key': authorKey }),
   };
 }
 
@@ -156,7 +161,7 @@ export function createApiClient(
   }
 
   return {
-    createRoom(keys: Required<RoomKeys>, opId: string, body: CreateRoomBody) {
+    createRoom(keys: Required<Omit<RoomKeys, 'authorKey'>>, opId: string, body: CreateRoomBody) {
       return write('POST', '/api/rooms', keys, { opId }, body);
     },
     getRoom(roomId: string, keys: RoomKeys) {
@@ -169,7 +174,7 @@ export function createApiClient(
         keyHeaders(keys),
       );
     },
-    /** 사용 코드가 맞는지만 확인한다. 틀리면 OCR_CODE_INVALID 를 던진다. */
+    /** 사용 코드가 맞는지만 확인한다. 틀려도 200 이고 ok 가 false 다. */
     verifyOcrCode(code: string) {
       return request<{ ok: boolean }>('POST', '/api/ocr/verify', codeHeader(code));
     },
@@ -267,7 +272,7 @@ export function createApiClient(
     },
     // 로그인 세션은 HttpOnly 쿠키라 화면이 다루지 않는다. 브라우저가 같은 주소의 요청에만 싣는다.
     signUp(username: string, password: string) {
-      return request<{ username: string }>(
+      return request<{ username: string; recovery_code: string }>(
         'POST',
         '/api/account/signup',
         {},
@@ -282,26 +287,57 @@ export function createApiClient(
         { username, password },
       );
     },
+    /** 복구 코드로 비밀번호를 다시 정한다. 모든 기기에서 로그아웃되고 새 복구 코드를 받는다. */
+    recoverAccount(username: string, code: string, newPassword: string) {
+      return request<{ username: string; recovery_code: string }>(
+        'POST',
+        '/api/account/recover',
+        {},
+        { username, recovery_code: code, new_password: newPassword },
+      );
+    },
+    renewRecoveryCode(password: string) {
+      return request<{ recovery_code: string }>(
+        'POST',
+        '/api/account/recovery-code',
+        {},
+        { password },
+      );
+    },
+    signOutOthers() {
+      return request<{ ok: boolean }>('POST', '/api/account/logout-others', {});
+    },
     signOut() {
       return request<{ ok: boolean }>('POST', '/api/account/logout', {});
     },
     getAccount() {
       return request<AccountView>('GET', '/api/account', {});
     },
-    deleteAccount() {
-      return request<{ ok: boolean }>('DELETE', '/api/account', {});
+    deleteAccount(password: string) {
+      return request<{ ok: boolean }>('DELETE', '/api/account', {}, { password });
     },
     putSyncedRooms(rooms: readonly SyncedRoom[]) {
-      return request<{ ok: boolean }>('PUT', '/api/account/rooms', {}, { rooms });
+      return request<{ savedRoomIds: string[] }>('PUT', '/api/account/rooms', {}, { rooms });
     },
     deleteSyncedRoom(roomId: string) {
       return request<{ ok: boolean }>('DELETE', `/api/account/rooms/${roomId}`, {});
     },
-    putSavedAccount(account: SyncedAccount) {
-      return request<{ ok: boolean }>('PUT', '/api/account/saved-account', {}, account);
+    /** 목록을 통째로 바꾼다. 다른 기기가 먼저 바꿨으면 VERSION_CONFLICT 다. */
+    putSavedAccounts(baseVersion: number, accounts: readonly SyncedAccount[]) {
+      return request<{ version: number }>(
+        'PUT',
+        '/api/account/saved-accounts',
+        {},
+        { base_version: baseVersion, accounts },
+      );
     },
-    deleteSavedAccount() {
-      return request<{ ok: boolean }>('DELETE', '/api/account/saved-account', {});
+    putPeople(baseVersion: number, people: SyncedPeople) {
+      return request<{ version: number }>(
+        'PUT',
+        '/api/account/people',
+        {},
+        { base_version: baseVersion, ...people },
+      );
     },
   };
 }

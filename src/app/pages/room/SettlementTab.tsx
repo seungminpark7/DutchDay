@@ -13,16 +13,21 @@ import {
   breakdownOf,
   dateLabel,
   expenseLabel,
+  isPaid,
+  isSettled,
   memberName,
+  pendingOf,
   poolOf,
   progressTotals,
   transferGap,
   transferLabel,
   unpaidOf,
 } from '../../../lib/room-view';
+import { ConfirmButton } from '../../components/Confirm';
 import { CopyButton } from '../../components/CopyButton';
 import { Button, Card, ErrorText, Switch, Won } from '../../components/ui';
 import { api } from '../../services';
+import { showToast } from '../../toasts';
 import { ExportCard } from './ExportCard';
 import { canSend, useWrite } from './session';
 import type { RoomSession } from './session';
@@ -40,8 +45,14 @@ const TYPE_LABEL: Record<TransferType, string | null> = {
   advance: '미리 보낸 돈',
 };
 
-function Net({ net }: { net: number }) {
-  if (net === 0) return <span className="text-sub">주고받을 돈 없음</span>;
+function Net({ net, settled = false }: { net: number; settled?: boolean }) {
+  if (net === 0) {
+    return settled ? (
+      <span className="font-semibold text-receive">송금 완료</span>
+    ) : (
+      <span className="text-sub">주고받을 돈 없음</span>
+    );
+  }
   return net > 0 ? (
     <span className="font-bold text-receive">
       받을 돈 <Won amount={net} />
@@ -49,6 +60,16 @@ function Net({ net }: { net: number }) {
   ) : (
     <span className="font-bold text-send">
       보낼 돈 <Won amount={-net} />
+    </span>
+  );
+}
+
+/** 순잔액에는 확인된 송금만 들어 있다. 이미 보냈다고 적은 금액을 함께 보여 송금 목록과 맞춘다. */
+function PendingNote({ amount }: { amount: number }) {
+  if (amount === 0) return null;
+  return (
+    <span className="block text-sm font-semibold text-sub">
+      확인 대기 <Won amount={amount} />
     </span>
   );
 }
@@ -68,7 +89,11 @@ function MyShare({ session, onPickName }: { session: RoomSession; onPickName: ()
   return (
     <Card title={`내 몫 · ${memberName(view.members, me)}`}>
       <p className="text-2xl">
-        <Net net={balance.net_krw} />
+        <Net
+          net={balance.net_krw}
+          settled={view.room.is_locked && isSettled(view.settlement.transfers, me)}
+        />
+        <PendingNote amount={pendingOf(view.settlement.transfers, me)} />
       </p>
       <dl className="grid grid-cols-2 gap-x-3 text-sm text-sub">
         <dt>내가 낸 돈</dt>
@@ -149,6 +174,7 @@ function PlanLine({
   const from = memberName(view.members, line.from_member_id);
   const to = memberName(view.members, line.to_member_id);
   const snapshot = view.settlement.basis === 'snapshot';
+  const paid = isPaid(line);
   return (
     <li aria-label={`${from} → ${to}`} className="flex flex-col gap-2 rounded-xl bg-page p-3">
       <p className="flex justify-between gap-3">
@@ -159,7 +185,12 @@ function PlanLine({
           <Won amount={snapshot ? line.amount_krw : unpaidOf(line)} />
         </span>
       </p>
-      {(snapshot || line.pending_krw > 0) && (
+      {paid && (
+        <p className="text-sm font-semibold text-receive">
+          송금 완료 · 총무가 <Won amount={line.confirmed_krw} />을 확인했어요
+        </p>
+      )}
+      {!paid && (snapshot || line.pending_krw > 0) && (
         <p className="text-sm text-sub">
           {snapshot && (
             <>
@@ -220,6 +251,9 @@ function PoolCard({ session: { view }, onRecord }: { session: RoomSession; onRec
   );
 }
 
+/** 좁은 화면에서도 버튼 글자가 두 줄로 쪼개지지 않게 한다. */
+const ACTION = 'shrink-0 whitespace-nowrap';
+
 function TransferRecords({ session }: { session: RoomSession }) {
   const { roomId, view, keys, isHost, me } = session;
   const { busy, error, run } = useWrite(session);
@@ -227,12 +261,6 @@ function TransferRecords({ session }: { session: RoomSession }) {
   if (transfers.length === 0) return null;
 
   const change = (transfer: RoomTransfer, status: 'confirmed' | 'cancelled'): void => {
-    if (
-      transfer.status === 'confirmed' &&
-      !window.confirm('이 송금 기록을 취소할까요? 확인 대기로 돌아가지 않고 기록이 무효가 돼요.')
-    ) {
-      return;
-    }
     void run(() =>
       api.patchTransfer(
         roomId,
@@ -241,7 +269,9 @@ function TransferRecords({ session }: { session: RoomSession }) {
         { opId: createToken(), version: transfer.version },
         status,
       ),
-    );
+    ).then((ok) => {
+      if (ok && status === 'cancelled') showToast('송금 기록을 취소했어요.');
+    });
   };
 
   return (
@@ -270,19 +300,37 @@ function TransferRecords({ session }: { session: RoomSession }) {
                 </span>
               </p>
               {editable && transfer.status !== 'cancelled' && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {isHost && transfer.status === 'pending' && (
-                    <Button disabled={busy} onClick={() => change(transfer, 'confirmed')}>
+                    <Button
+                      className={ACTION}
+                      disabled={busy}
+                      onClick={() => change(transfer, 'confirmed')}
+                    >
                       받음 확인
                     </Button>
                   )}
-                  <Button
-                    variant="danger"
-                    disabled={busy}
-                    onClick={() => change(transfer, 'cancelled')}
-                  >
-                    {transfer.status === 'pending' ? '취소' : '기록 취소'}
-                  </Button>
+                  {transfer.status === 'pending' ? (
+                    <Button
+                      variant="danger"
+                      className={ACTION}
+                      disabled={busy}
+                      onClick={() => change(transfer, 'cancelled')}
+                    >
+                      취소
+                    </Button>
+                  ) : (
+                    <ConfirmButton
+                      variant="danger"
+                      className={ACTION}
+                      disabled={busy}
+                      question="이 송금 기록을 취소할까요? 확인 대기로 돌아가지 않고 기록이 무효가 돼요."
+                      confirmLabel="기록 취소하기"
+                      onConfirm={() => change(transfer, 'cancelled')}
+                    >
+                      기록 취소
+                    </ConfirmButton>
+                  )}
                 </div>
               )}
             </li>
@@ -344,7 +392,15 @@ function ShareMessages({ session }: { session: RoomSession }) {
               <li key={row.member_id} aria-label={`${name} 잔액`} className="flex flex-col gap-1">
                 <p className="flex justify-between gap-3">
                   <span className="min-w-0">{name}</span>
-                  <Net net={row.net_krw} />
+                  <span className="shrink-0 text-right">
+                    <Net
+                      net={row.net_krw}
+                      settled={
+                        view.room.is_locked && isSettled(settlement.transfers, row.member_id)
+                      }
+                    />
+                    <PendingNote amount={pendingOf(settlement.transfers, row.member_id)} />
+                  </span>
                 </p>
                 {/* 다른 사람에게 보내는 글은 총무만 복사한다. */}
                 {(isHost || row.member_id === me) && (

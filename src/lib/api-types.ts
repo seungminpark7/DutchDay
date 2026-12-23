@@ -144,6 +144,8 @@ export interface RoomExpense {
   round_label: string | null;
   /** pending 은 총무의 승인을 기다리며 정산과 총 지출에 들어가지 않는다. */
   approval_status: 'approved' | 'pending';
+  /** 이 기기에서 올린 지출. 승인 방의 참여자는 자기가 올린 대기 지출만 고치고 지운다. */
+  is_mine: boolean;
   version: number;
   created_at: number;
   updated_at: number;
@@ -271,15 +273,34 @@ export interface SyncedRoom {
 }
 
 export interface SyncedAccount {
+  readonly id: string;
+  /** 적지 않았으면 빈 값. */
+  readonly alias: string;
   readonly bank_name: string;
   readonly account_no: string;
   readonly account_holder: string;
   readonly kakaopay_link: string | null;
-  readonly saved_at: number;
+  readonly is_default: boolean;
 }
 
+export interface SyncedPeople {
+  readonly names: readonly string[];
+  /** members 는 names 의 자리 번호(0부터)다. */
+  readonly groups: readonly { readonly name: string; readonly members: readonly number[] }[];
+}
+
+/** version 은 저장할 때 base_version 으로 돌려보낸다. 0 은 저장한 적이 없다는 뜻이다. */
 export interface AccountView {
   readonly username: string;
+  /** 0005 전에 만든 계정은 복구 코드가 없다. */
+  readonly has_recovery_code: boolean;
   readonly rooms: readonly SyncedRoom[];
-  readonly saved_account: SyncedAccount | null;
+  /** 저장된 값이 깨져 읽지 못한 방. 지운 방이 아니다. */
+  readonly unreadable_room_ids: readonly string[];
+  readonly saved_accounts: {
+    readonly version: number;
+    readonly accounts: readonly SyncedAccount[];
+    readonly unreadable: boolean;
+  };
+  readonly people: SyncedPeople & { readonly version: number; readonly unreadable: boolean };
 }

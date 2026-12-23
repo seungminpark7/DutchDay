@@ -59,7 +59,7 @@ export async function createTransfer(
   if (room.revision !== baseRevision) throw revisionConflict();
   const memberIds = new Set(state.members.map((member) => member.member_id));
   if (!memberIds.has(fromId) || !memberIds.has(toId)) {
-    throw new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 멤버입니다.');
+    throw new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 참여자예요.');
   }
   if (state.transfers.length >= MAX_TRANSFERS) {
     throw new HttpError(409, 'TRANSFER_LIMIT', `이체 기록은 ${MAX_TRANSFERS}건까지입니다.`);
@@ -73,11 +73,11 @@ export async function createTransfer(
         .map(({ member_id }) => member_id),
     );
     if (!active.has(fromId) || !active.has(toId)) {
-      throw new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 멤버입니다.');
+      throw new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 참여자예요.');
     }
   }
   if (type === 'pool_deposit' && toId !== room.host_member_id) {
-    throw new HttpError(409, 'POOL_RECEIVER_NOT_HOST', '회비는 방장(총무)에게만 맡길 수 있습니다.');
+    throw new HttpError(409, 'POOL_RECEIVER_NOT_HOST', '회비는 총무에게만 맡길 수 있어요.');
   }
   if (room.is_locked === 1) {
     // 확정된 방에서는 고정된 계획을 이행하는 송금만, 남은 금액까지만 기록한다.

@@ -15,10 +15,6 @@ import {
 
 test.use({ serviceWorkers: 'allow' });
 
-test.beforeEach(({ page }) => {
-  page.on('dialog', (dialog) => void dialog.accept());
-});
-
 /** 서비스 워커를 설치하고, 새로고침해 화면을 맡게 한다. */
 async function control(page: Page): Promise<void> {
   await page.goto('/');
@@ -117,4 +113,34 @@ test('서버가 426 을 주면 작성 중인 지출을 남기고 한 번만 새�
   await expect(expenseRow(page, '빙수')).toHaveCount(1);
   expect(await controller(page)).toContain('/sw.js');
   await expectNoApiCache(page);
+});
+
+test('390px: 새 버전 안내의 업데이트 버튼은 한 줄이고, 누르면 새 버전으로 바뀐다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await control(page);
+  // 주소가 다른 서비스 워커를 등록해 새 버전이 설치를 마치고 기다리는 상태를 만든다.
+  await page.addInitScript(() => {
+    const container = navigator.serviceWorker;
+    const real = container.register.bind(container);
+    container.register = (url, options) => real(`${String(url)}?next`, options);
+  });
+  await page.reload();
+  const banner = page.getByRole('status').filter({ hasText: '새 버전이 있어요' });
+  await expect(banner).toBeVisible();
+  const button = banner.getByRole('button', { name: '업데이트' });
+  const lines = await button.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+  });
+  expect(lines).toBe(1);
+  expect((await button.boundingBox())?.height).toBeLessThan(50);
+  // 안내 글도 가로로 넘치지 않는다.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const reloaded = page.waitForEvent('load');
+  await button.click();
+  await reloaded;
+  await expect.poll(() => controller(page)).toContain('/sw.js?next');
 });

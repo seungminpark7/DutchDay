@@ -9,8 +9,10 @@ export function UpdateBannerView({ onUpdate }: { onUpdate: () => void }) {
       role="status"
       className="mb-3 flex items-center justify-between gap-3 rounded-2xl bg-ink p-3 text-white"
     >
-      <span className="text-sm">새 버전이 있어요. 입력을 마친 뒤 눌러 주세요.</span>
-      <Button onClick={onUpdate}>업데이트</Button>
+      <span className="min-w-0 flex-1 text-sm">새 버전이 있어요. 입력을 마친 뒤 눌러 주세요.</span>
+      <Button className="shrink-0 whitespace-nowrap" onClick={onUpdate}>
+        업데이트
+      </Button>
     </div>
   );
 }

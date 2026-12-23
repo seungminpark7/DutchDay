@@ -25,6 +25,7 @@ PRIVATE_COLUMNS = (
     "kakaopay_link kakaopay_updated_at "
     "invite_key_hash host_key_hash request_hash "
     "user_id username password_salt password_verifier data_key token_hash sealed subject "
+    "recovery_code_hash recovery_data_key author_key_hash "
     "host_member_id from_member_id to_member_id payer_id balances_json plan_json"
 ).split()
 

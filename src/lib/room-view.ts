@@ -50,6 +50,17 @@ export function dateLabel(date: string): string {
 
 export const isPending = (expense: RoomExpense): boolean => expense.approval_status === 'pending';
 
+/**
+ * 고치거나 지울 수 있는 지출인지. 승인 방의 참여자는 이 기기에서 올린 승인 대기 지출만 바꿀 수 있다.
+ * 서버(src/worker/routes/expenses.ts)도 같은 규칙으로 막는다.
+ */
+export const canEditExpense = (
+  { require_expense_approval, is_locked }: RoomView['room'],
+  isHost: boolean,
+  expense: RoomExpense,
+): boolean =>
+  !is_locked && (isHost || !require_expense_approval || (isPending(expense) && expense.is_mine));
+
 /** 정산에 들어간 지출. 총무의 승인을 기다리는 지출은 합계, 메시지, 엑셀에서 뺀다. */
 export const approvedOf = (expenses: readonly RoomExpense[]): RoomExpense[] =>
   expenses.filter((expense) => !isPending(expense));
@@ -94,6 +105,23 @@ export function groupExpenses(expenses: readonly RoomExpense[]): DateGroup[] {
 
 /** 확인된 금액을 뺀, 아직 오가야 하는 금액. */
 export const unpaidOf = (line: PlanLineView): number => line.amount_krw - line.confirmed_krw;
+
+/** 그 사람이 보냈거나 받을 송금 중 총무의 확인을 기다리는 금액. 송금 목록과 같은 줄에서 센다. */
+export const pendingOf = (lines: readonly PlanLineView[], memberId: string): number =>
+  lines
+    .filter((line) => line.from_member_id === memberId || line.to_member_id === memberId)
+    .reduce((sum, line) => sum + line.pending_krw, 0);
+
+/** 계획한 금액이 모두 확인된 줄. */
+export const isPaid = (line: PlanLineView): boolean => line.amount_krw > 0 && unpaidOf(line) <= 0;
+
+/** 그 사람의 송금이 모두 확인됐는지. 주고받을 것이 없던 사람은 false. */
+export function isSettled(lines: readonly PlanLineView[], memberId: string): boolean {
+  const mine = lines.filter(
+    (line) => line.from_member_id === memberId || line.to_member_id === memberId,
+  );
+  return mine.length > 0 && mine.every(isPaid);
+}
 
 export function progressTotals(lines: readonly PlanLineView[]) {
   return lines.reduce(

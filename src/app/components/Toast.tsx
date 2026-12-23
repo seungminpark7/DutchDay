@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { toasts } from '../toasts';
 
 export const TOAST_MS = 3500;
 
@@ -37,6 +38,17 @@ export function Toast({ notice, onClose }: { notice: Notice; onClose: () => void
       >
         <X aria-hidden size={20} />
       </button>
+    </div>
+  );
+}
+
+/** 시트보다 위에 뜨되, 안내가 덮은 버튼도 누를 수 있게 닫기 버튼만 누름을 받는다. */
+export function ToastHost() {
+  const notice = useSyncExternalStore(toasts.subscribe, toasts.get);
+  if (!notice) return null;
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-30 mx-auto max-w-md px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] [&_button]:pointer-events-auto">
+      <Toast notice={notice} onClose={toasts.close} />
     </div>
   );
 }

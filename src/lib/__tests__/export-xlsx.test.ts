@@ -37,7 +37,7 @@ const rowOf = (rows: readonly (readonly unknown[])[], first: string): unknown[] 
 describe('엑셀 내보내기', () => {
   it('3개 시트에 요약, 지출, 분담을 숫자로 담는다', async () => {
     const book = await roundTrip(sampleView(), null);
-    expect(book.names).toEqual(['정산 요약', '지출 상세', '멤버별 분담']);
+    expect(book.names).toEqual(['정산 요약', '지출 상세', '참여자별 분담']);
     expect(rowOf(book.summary, '방 이름')).toEqual(['방 이름', '제주 여행']);
     expect(rowOf(book.summary, '확정 상태')).toEqual(['확정 상태', '확정 전']);
     expect(rowOf(book.summary, '금액 맞춤')).toEqual(['금액 맞춤', '1원 단위 반올림']);
@@ -174,7 +174,7 @@ describe('엑셀 내보내기', () => {
       backgroundColor: '#F1F5F9',
       fontWeight: 'bold',
     });
-    for (const header of [find(summary, '멤버'), find(expenses, '날짜'), find(shares, '날짜')]) {
+    for (const header of [find(summary, '참여자'), find(expenses, '날짜'), find(shares, '날짜')]) {
       expect(header[0]).toMatchObject({
         backgroundColor: '#DBEAFE',
         fontWeight: 'bold',
@@ -209,6 +209,28 @@ describe('엑셀 내보내기', () => {
     expect(book.expenses).toHaveLength(5);
     expect(book.shares.flat()).not.toContain('대기');
     expect(rowOf((await roundTrip(view, null)).summary, '승인 대기')).toEqual([]);
+  });
+});
+
+describe('시트 구성', () => {
+  it('3개 시트 모두 열마다 너비가 있고 가장 긴 줄을 덮는다', () => {
+    const sheets = buildSheets(sampleView(), PAY_INFO);
+    expect(sheets).toHaveLength(3);
+    for (const { columns, data } of sheets) {
+      expect(columns.length).toBe(Math.max(...data.map((row) => row.length)));
+      expect(Math.min(...columns.map(({ width }) => width))).toBeGreaterThanOrEqual(10);
+    }
+  });
+
+  it('양식은 필수 4개 열과 너비를 가진다', () => {
+    const [sheet] = buildTemplate(['지영'], '2026-12-22');
+    expect(sheet?.data[0]?.map((cell) => (cell as TextCell).value)).toEqual([
+      '날짜',
+      '내용',
+      '금액',
+      '결제자',
+    ]);
+    expect(sheet?.columns).toHaveLength(4);
   });
 });
 

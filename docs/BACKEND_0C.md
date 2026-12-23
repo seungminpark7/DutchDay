@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 기준 | v1.5 설계서 + Phase 0-C 착수 지시. 둘이 다르면 착수 지시를 따른다(§8) |
-| 구현 | `src/worker/`, `migrations/0001_init.sql`, `migrations/0002_phase2.sql`, `migrations/0003_expense_approval.sql`, `migrations/0004_accounts.sql`, `wrangler.toml` |
+| 구현 | `src/worker/`, `migrations/0001_init.sql`, `migrations/0002_phase2.sql`, `migrations/0003_expense_approval.sql`, `migrations/0004_accounts.sql`, `migrations/0005_recovery_people.sql`, `wrangler.toml` |
 | 검증 | `src/worker/__tests__/` (메모리 D1 = 실제 workerd SQLite) |
 
 ## 1. 요청 규약
@@ -13,6 +13,7 @@
 | `X-Invite-Key` | 초대키. 조회와 일반 쓰기 |
 | `X-Host-Key` | 방장키. 초대키 권한을 포함한다 |
 | `X-Client-Version` | 모든 API에 필수. 화면의 API 세대(정수). 서버의 `MIN_CLIENT_VERSION`보다 낮거나 없으면 426 |
+| `X-Author-Key` | 선택. 지출 추가·수정·삭제와 방 조회. 기기가 방마다 만든 무작위 키이며 자기가 올린 지출인지 확인한다(§11) |
 | `X-OCR-Passcode` | `receipt-ocr`와 `/api/ocr/verify`에서 사용 코드. 퍼센트 인코딩 |
 | `X-Op-Id` | 모든 쓰기에 필수. 클라이언트가 만든 요청 ID(멱등성) |
 | `X-Base-Version` | 수정·삭제·잠금·해제·키 재발급. 화면에서 보던 항목의 `version` |
@@ -41,8 +42,8 @@
 | `PATCH /:roomId/members/:id` | 방장 | `bank: {bank_name, account_no, account_holder}` 또는 `null`, `kakaopay_link` 또는 `null`, `default_weight`(1~100) 중 일부 |
 | `DELETE /:roomId/members/:id` | 방장 | 없음 |
 | `POST /:roomId/expenses` | 초대 | `expense_id, payer_id, amount_krw, split, expense_date`, 선택: `fx, paid_from_pool, title, round_label, memo` |
-| `PATCH /:roomId/expenses/:id` | 초대 | `payer_id`, `expense_date`, `title`, `round_label`, `memo`, `paid_from_pool`, `amount_krw`+`split`+`fx`(한 묶음) 중 일부. `approval_status: 'approved'`만 보내면 승인(방장, §11) |
-| `DELETE /:roomId/expenses/:id` | 초대 | 없음 |
+| `PATCH /:roomId/expenses/:id` | 초대 | `payer_id`, `expense_date`, `title`, `round_label`, `memo`, `paid_from_pool`, `amount_krw`+`split`+`fx`(한 묶음) 중 일부. `approval_status: 'approved'`만 보내면 승인(방장, §11). 승인 방의 초대키는 자기가 올린 대기 지출만 |
+| `DELETE /:roomId/expenses/:id` | 초대 | 없음. 승인 방의 초대키는 자기가 올린 대기 지출만 |
 | `POST /:roomId/transfers` | 초대. `confirmed`로 만들면 방장 | `transfer_id, from_member_id, to_member_id, amount_krw, transfer_type, status?`(기본 `pending`) |
 | `PATCH /:roomId/transfers/:id` | 방장. 확인 대기의 취소만 초대 | `status`: `confirmed` 또는 `cancelled` |
 
@@ -177,7 +178,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - 순서: 방 확인 → 초대키 이상 → 키 설정(없으면 503 `OCR_DISABLED`) → 확정 여부(409 `ROOM_LOCKED`) → 사용 코드(`OCR_ACCESS_CODE`가 있을 때만, 403 `OCR_CODE_INVALID`) → 형식과 앞부분 바이트(415) → 크기(413) → 호출 상한(429 `RATE_LIMITED`) → Gemini.
 - 사진, 인식 결과, Gemini의 응답 원문은 D1·R2·로그에 남기지 않는다. 로그는 `{"event":"ocr_error","code":...}`뿐이다. 키는 `x-goog-api-key` 헤더로만 보낸다.
 - 응답은 `{ draft: { total, currency, merchant, date, items[{name, price}] } }`다. 서버가 필드마다 다시 검사하고 9자리 이상 이어지는 숫자는 가린다. 화면은 지출 폼에 채우기만 하며 저장은 사용자가 누를 때 `POST /expenses`로 한다.
-- 화면은 코드를 저장하기 전에 `POST /api/ocr/verify`(본문 없음, `X-OCR-Passcode`)로 확인한다. 맞으면 `{ ok: true }`, 틀리면 403 `OCR_CODE_INVALID`이며 D1과 Gemini를 쓰지 않는다. 횟수 제한은 접속 주소당 API 한도뿐이다.
+- 화면은 코드를 저장하기 전에 `POST /api/ocr/verify`(본문 없음, `X-OCR-Passcode`)로 확인한다. 맞으면 `{ ok: true }`, 틀리면 `{ ok: false }`(둘 다 200)이며 D1과 Gemini를 쓰지 않는다. 접속 대역당 분당 5회(`OCR_VERIFY_RATE_LIMITER`)까지다.
 - 사용 코드는 해시끼리 상수 시간으로 비교한다. 틀린 코드는 본문을 읽기 전에 거부하므로 D1 기록과 Gemini 한도를 쓰지 않는다.
 - 모델 폴백은 `src/worker/gemini.ts`다. 요청 본문(base64)은 한 번만 만들어 모든 시도가 같이 쓰고, 호출 상한도 한 번만 센다. 규칙과 설정은 `docs/DEPLOY_0C.md` §5.3.
 - 오류: 403 `OCR_CODE_INVALID`, 422 `OCR_NO_RECEIPT`, 429 `OCR_QUOTA`(Google 한도), 502 `OCR_FAILED`.
@@ -203,10 +204,11 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - `rooms.require_expense_approval`(기본 0)이 1이면 초대키로 추가한 지출은 `approval_status = 'pending'`으로 저장한다. 방장키로 추가한 지출과 꺼진 방의 지출은 `approved`다. 승인 여부는 커밋 시점의 방 설정으로 정한다.
 - `pending` 지출은 순잔액, 송금 계획, 총 지출, 전달 메시지, 엑셀에서 뺀다. 목록에는 "승인 대기"로 보인다.
 - 승인은 방장키로 `PATCH /expenses/:id`에 `{ approval_status: 'approved' }`를 보낸다. 반려는 지출 삭제이며 `rejected` 상태는 두지 않는다. 변경 이력에는 `expense.approve`만 남는다.
-- 켜진 방에서 초대키로 승인된 지출을 고치면 다시 `pending`이 된다. 그렇지 않으면 승인받은 뒤 금액을 바꿀 수 있다.
+- 켜진 방에서 초대키는 **자기 기기에서 올린 `pending` 지출만** 고치고 지울 수 있다. 다른 사람이 올렸거나 이미 승인된 지출은 403 `EXPENSE_NOT_EDITABLE`이다. 참여자가 승인된 지출을 지우거나 대기로 되돌려 정산에서 빼내는 것을 막는다.
+- 누가 올렸는지는 `X-Author-Key`로 확인한다. 기기가 방마다 만든 무작위 키이고 DB에는 SHA-256 해시(`expenses.author_key_hash`)만 둔다. 방 조회는 해시를 내보내지 않고 `is_mine`만 알려 준다. 키가 없던 옛 지출은 `is_mine = false`라 총무만 고친다. 저장소를 지웠거나 다른 기기로 들어온 참여자도 총무에게 부탁해야 한다.
 - `pending` 지출이 있으면 확정할 수 없고(409 `PENDING_EXPENSES_EXIST`), 그 지출에 들어 있는 멤버는 삭제할 수 없다.
 - 설정을 꺼도 이미 기다리던 지출은 총무가 승인하거나 반려할 때까지 남는다.
-- 옛 화면은 기다리는 지출을 총 지출에 더하므로 `CLIENT_VERSION`을 4로 올렸다.
+- 옛 화면은 기다리는 지출을 총 지출에 더하므로 `CLIENT_VERSION`을 4로 올렸다. 위 403 규칙과 `is_mine`이 생기며 5로 올렸다.
 
 ## 12. 선택형 로그인과 동기화
 
@@ -214,20 +216,28 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 | 메서드·경로 (`/api/account` 이하) | 로그인 | 내용 |
 | --- | --- | --- |
-| `POST /signup`, `/login` | 아니오 | `username, password` → `{ username }`과 세션 쿠키 |
+| `POST /signup` | 아니오 | `username, password` → `{ username, recovery_code }`와 세션 쿠키 |
+| `POST /login` | 아니오 | `username, password` → `{ username }`과 세션 쿠키 |
+| `POST /recover` | 아니오 | `username, recovery_code, new_password` → `{ username, recovery_code }`. 모든 세션을 끝내며 로그인은 따로 한다 |
 | `POST /logout` | 아니오 | 이 기기의 세션 삭제. 이미 끝났어도 200 |
-| `GET` | 예 | `{ username, rooms, saved_account }` |
-| `DELETE` | 예 | 탈퇴 |
-| `PUT /rooms` | 예 | `rooms[{room_id, title, visited_at, invite_key?, host_key?, my_member_id?}]`(1~100개)를 합친다 |
+| `POST /recovery-code` | 예 | `password` → 새 `recovery_code`. 옛 코드는 바로 못 쓴다 |
+| `POST /logout-others` | 예 | 지금 세션만 남기고 모두 끝낸다 |
+| `GET` | 예 | `{ username, has_recovery_code, rooms, unreadable_room_ids, saved_accounts, people }` |
+| `DELETE` | 예 | `password`. 계정 삭제 |
+| `PUT /rooms` | 예 | `rooms[{room_id, title, visited_at, invite_key?, host_key?, my_member_id?}]`(1~100개)를 합친다 → `{ saved, savedRoomIds }` |
 | `DELETE /rooms/:roomId` | 예 | 목록에서만 뺀다. 방은 그대로다 |
-| `PUT /saved-account`, `DELETE /saved-account` | 예 | 내 계좌·카카오페이 링크 저장, 삭제 |
+| `PUT /saved-accounts` | 예 | `base_version, accounts`(최대 5개, 대표 1개). 통째로 바꾼다. 버전이 다르면 409 |
+| `PUT /people` | 예 | `base_version, names`(최대 100명), `groups[{name, members}]`(최대 30개, `members`는 `names`의 번호) |
 
 ### 12.1 계정과 비밀번호
 
-- 아이디는 앞뒤 공백을 떼고 소문자로 바꾼 뒤 영문 소문자·숫자·밑줄 3~20자만 받는다. 비밀번호는 8~128자다. 이메일·전화번호·실명을 받지 않으므로 비밀번호를 잊으면 복구할 수 없다.
-- PBKDF2-SHA256(무작위 16바이트 솔트, 25,000회)에서 나온 값으로 확인용 해시와 데이터 키를 감싸는 키를 따로 만든다. 횟수는 무료 플랜의 CPU 10ms에 맞춘 값이라 OWASP 권고보다 낮다. 그만큼 DB가 유출되면 약한 비밀번호는 맞혀 볼 수 있으므로, 온라인 시도는 아래 제한으로 막고 유료 플랜에서는 횟수를 올린다.
+- 새 아이디는 `^[a-z][a-z0-9]{2,19}$`다. 로그인은 예전 규칙(밑줄, 숫자로 시작)으로 만든 아이디도 받는다. 비밀번호는 8~128자이며, 새로 정할 때는 흔한 비밀번호와 아이디와 같은 비밀번호를 거절한다. 이메일·전화번호·실명을 받지 않는다.
+- PBKDF2-SHA256(무작위 16바이트 솔트, 15,000회)에서 나온 값으로 확인용 해시와 데이터 키를 감싸는 키를 따로 만든다. 횟수는 무료 플랜의 CPU 10ms에 여유를 둔 값이라 OWASP 권고보다 훨씬 낮다. 한계와 올리는 방법은 `DEPLOY_0C.md` §3.2에 있다. 계정마다 횟수를 저장하므로 예전 계정(25,000회)도 그대로 로그인한다.
 - 없는 아이디와 틀린 비밀번호는 같은 답(401 `LOGIN_FAILED`)이며 없는 아이디도 같은 양을 계산한다. 아이디가 있는지는 가입의 409 `USERNAME_TAKEN`으로는 알 수 있다.
-- 실패 제한은 15분 동안 아이디당 10번, 접속 주소당 30번이다(429 `LOGIN_BLOCKED`, `Retry-After`). 계산하기 전에 먼저 세므로 동시에 보내도 넘지 못한다. 성공하면 아이디의 기록은 지우고 주소의 기록은 한 번만 뺀다. `login_attempts`에는 아이디와 주소의 해시만 둔다. 가입은 `CREATE_RATE_LIMITER`(주소당 분당 10건)를 함께 쓴다.
+- 실패 제한은 15분 동안 **아이디 + 접속 대역 10번**, 접속 대역 30번, 아이디 전체 100번이다(429 `LOGIN_BLOCKED`, `Retry-After`). 다른 사람이 일부러 틀려도 주인은 자기 대역에서 로그인할 수 있다. 계산하기 전에 먼저 세므로 동시에 보내도 넘지 못한다. 성공하면 조합의 기록은 지우고 나머지는 한 번만 뺀다. 복구 코드는 따로 센다. `login_attempts`에는 해시만 둔다.
+- 접속 대역은 IPv4 주소 하나, IPv6는 /64다(`src/worker/client.ts`). 모든 속도 제한이 같은 값을 쓴다. 가입은 `CREATE_RATE_LIMITER`(대역당 분당 10건)를 함께 쓴다.
+- **복구 코드**: 무작위 130비트(26자, 헷갈리는 글자 제외). 가입, 재설정, 재발급 때 응답으로 한 번만 내보내고 DB에는 SHA-256 해시(`recovery_code_hash`)와 이 코드로 감싼 데이터 키(`recovery_data_key`)만 둔다. 둘은 다른 접두어로 만들어 해시로 데이터 키를 풀 수 없다. 재설정하면 모든 세션이 끝나고 쓴 코드는 못 쓰게 되며 새 코드를 준다. 데이터 키는 그대로라 동기화한 데이터가 남는다.
+- 계정 삭제와 복구 코드 재발급은 세션이 있어도 비밀번호를 다시 받는다(틀리면 403 `PASSWORD_WRONG`, 로그인과 같은 상한).
 
 ### 12.2 세션
 
@@ -237,13 +247,16 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 ### 12.3 동기화 데이터
 
-- 방 이름, 방 키, 고른 이름, 계좌는 계정마다 무작위인 데이터 키로 AES-GCM 암호화한다. 데이터 키는 비밀번호에서 만든 키와 세션 토큰에서 만든 키로 각각 감싸 둔다. DB만으로는 풀 수 없다. 평문으로 남는 것은 아이디, 계정과 방 ID의 연결, 시각이다.
-- 합치기: 방마다 나중에 연 기기의 이름과 고른 멤버를 쓰고, 키는 **지금 방에 맞는 것만** 저장한다. 그래서 재발급 전의 옛 키가 새 키를 덮지 못한다. 없는 방과 맞는 키가 없는 방은 저장하지 않으며 그 기기의 목록에는 남는다. 계좌는 나중에 저장한 것이 이긴다.
-- 방을 지우거나 방이 만료되어 정리되면 외래 키로 목록에서도 사라진다. 탈퇴하면 세션, 목록, 계좌가 함께 지워지고 방은 남는다.
-- 계정 테이블은 `commitWrite`를 거치지 않으며 `routes/account.ts`만 쓴다. `audit_logs`에는 로그인 기록을 남기지 않는다.
+- 방 이름, 방 키, 고른 이름, 계좌, 자주 쓰는 참여자와 그룹은 계정마다 무작위인 데이터 키로 AES-GCM 암호화한다. AAD에 용도와 `userId`를 넣어(`account:{userId}`, `people:{userId}`) 다른 계정이나 다른 칸에 옮겨 붙이면 풀리지 않는다. 데이터 키는 비밀번호, 세션 토큰, 복구 코드에서 만든 키로 각각 감싸 둔다. DB만으로는 풀 수 없다. 평문으로 남는 것은 아이디, 계정과 방 ID의 연결, 시각이다.
+- 읽지 못하는 값이 있어도 나머지는 돌려준다. 방은 `unreadable_room_ids`, 계좌와 참여자는 `unreadable: true`로 알리고, 그 방의 키를 가진 기기가 다시 보내 고친다. 세션의 데이터 키가 풀리지 않으면 401이다.
+- 합치기: 방마다 나중에 연 기기의 이름과 고른 참여자를 쓰고, 키는 **지금 방에 맞는 것만** 저장한다. 그래서 재발급 전의 옛 키가 새 키를 덮지 못한다. 없는 방과 맞는 키가 없는 방은 저장하지 않으며 그 기기의 목록에는 남는다. 응답의 `savedRoomIds`에 있는 방만 계정에 저장된 것으로 본다.
+- 계좌와 참여자는 버전으로 충돌을 알아낸다. 409면 화면이 새 값을 받아 같은 변경을 한 번 더 적용한다.
+- 방을 지우거나 방이 만료되어 정리되면 외래 키로 목록에서도 사라진다. 계정을 삭제하면 세션, 목록, 계좌, 참여자가 함께 지워지고 방은 남는다.
+- 계정 테이블은 `commitWrite`를 거치지 않으며 `routes/account.ts`(계정·세션)와 `routes/account-data.ts`(동기화 데이터)만 쓴다. `audit_logs`에는 로그인 기록을 남기지 않는다.
 
 ### 12.4 화면
 
-- `src/lib/account-sync.ts`가 바뀐 방과 계좌의 표시를 localStorage에 남기고 보낸다. 실패하면 다음에 앱을 열거나 다시 볼 때(1분 간격) 보내고, 모두 보낸 뒤에 계정의 목록을 받는다.
-- 로그인·가입 직후 이 기기의 목록과 기억한 계좌를 모두 합친다. 함께 쓰는 기기에서는 앞사람의 목록도 합쳐지므로, 로그아웃할 때 이 기기의 목록까지 지우는 버튼을 둔다.
-- 계정에서 받은 계좌는 "기억하기"를 켠 적 없는 기기에서는 메모리에만 두고 폼을 채우는 데만 쓴다.
+- `src/lib/account-sync.ts`가 바뀐 방의 표시를 localStorage에 남기고 보낸다. 실패하면 다음에 앱을 열거나 다시 볼 때(1분 간격), 연결이 돌아올 때, '동기화'를 누를 때 보내고, 모두 보낸 뒤에 계정의 목록을 받는다.
+- 로그인·새 계정 폼은 이 기기에 데이터가 있을 때만 합칠지 묻고 기본값은 꺼짐이다. 켜지 않으면 이 기기의 방(`held`)은 계정에 보내지 않고, 계정 시트에서 나중에 합칠 수 있다.
+- 로그인한 동안 계좌와 자주 쓰는 참여자는 메모리에만 두고 localStorage에 쓰지 않는다(`src/lib/preset-store.ts`). 로그인하지 않았으면 localStorage에만 둔다.
+- '로그아웃하고 이 기기 데이터 지우기'는 밀린 변경을 모두 보낸 뒤에 지운다. 연결이 없으면 '이 기기 데이터 지금 지우기'로 바로 지울 수 있고, 연결되면 서버의 세션을 끝낸다.

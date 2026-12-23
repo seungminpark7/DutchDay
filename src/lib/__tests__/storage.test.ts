@@ -113,6 +113,8 @@ describe('저장소', () => {
         throw new Error('QuotaExceededError');
       },
       removeItem: () => {},
+      key: () => null,
+      length: 0,
     });
     expect(storage.isPersistent()).toBe(true);
     storage.write('k', { a: 1 });

@@ -30,11 +30,17 @@ export function asFields(value: unknown, name: string, allowed: readonly string[
   return value as Fields;
 }
 
-export function asArray(value: unknown, name: string, max: number): unknown[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > max) {
-    throw badRequest(`${name}은(는) 1~${max}개의 배열이어야 합니다.`);
+export function asArray(value: unknown, name: string, max: number, min = 1): unknown[] {
+  if (!Array.isArray(value) || value.length < min || value.length > max) {
+    throw badRequest(`${name}은(는) ${min}~${max}개의 배열이어야 합니다.`);
   }
   return value;
+}
+
+export function assertUnique(values: readonly unknown[], name: string): void {
+  if (new Set(values).size !== values.length) {
+    throw badRequest(`${name}에 같은 값이 두 번 들어 있습니다.`);
+  }
 }
 
 export function asToken(value: unknown, name: string): string {

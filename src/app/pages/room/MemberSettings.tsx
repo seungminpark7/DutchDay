@@ -1,8 +1,8 @@
 /**
- * 멤버와 계좌 관리. 총무만 고칠 수 있고, 참여자는 읽기만 한다.
- * 계좌번호 입력값은 컴포넌트 상태에만 둔다. '이 기기에 내 계좌 기억하기'를 켜고 저장한 때만 기기에 적는다.
+ * 참여자와 계좌 관리. 총무만 고칠 수 있고, 참여자는 읽기만 한다.
+ * 계좌번호 입력값은 컴포넌트 상태에만 둔다. '계좌 저장하기'를 켜고 저장한 때만 기기(로그인했으면 계정)에 남긴다.
  */
-import { useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 import type { PatchMemberBody, RoomMember } from '../../../lib/api-types';
 import { accountProblem, BANKS, HOLDER_MAX } from '../../../lib/banks';
 import { formatWon } from '../../../lib/format';
@@ -10,14 +10,131 @@ import { createToken } from '../../../lib/ids';
 import { nameProblem } from '../../../lib/quick';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { ONE_PORTION, portionLabel, PORTIONS } from '../../../lib/expense-form';
+import { withHonorific } from '../../../lib/names';
+import { ALIAS_MAX, MAX_SAVED_ACCOUNTS } from '../../../lib/preset-limits';
 import { activeMembers, isPending, poolOf } from '../../../lib/room-view';
+import { accountLabel, aliasProblem, putAccount, removeAccount } from '../../../lib/saved-account';
+import type { SavedAccount, SavedAccounts } from '../../../lib/saved-account';
+import { ConfirmButton } from '../../components/Confirm';
 import { NameAdder } from '../../components/NameAdder';
-import { Button, ErrorText, SelectInput, TextInput, Won } from '../../components/ui';
-import { account as signIn, api, savedAccount } from '../../services';
+import { Button, Checkbox, ErrorText, SelectInput, TextInput, Won } from '../../components/ui';
+import { failureMessage, useAccount, usePresets, useTask } from '../../hooks';
+import { api, savedAccounts } from '../../services';
+import { showToast } from '../../toasts';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
 
 const KAKAO_PROBLEM = 'https://qr.kakaopay.com/ 으로 시작하는 링크만 넣을 수 있어요.';
+
+/** 저장한 계좌를 골라 폼에 넣는다. 대표 계좌가 맨 위에 온다. */
+function SavedAccountList({
+  disabled,
+  signedIn,
+  onLoad,
+  onRemoved,
+}: {
+  disabled: boolean;
+  signedIn: boolean;
+  onLoad: (saved: SavedAccount) => void;
+  onRemoved: (id: string) => void;
+}) {
+  const { value, loading, unreadable } = usePresets(savedAccounts);
+  const { busy, error, run } = useTask();
+  if (loading) {
+    return (
+      <p role="status" className="text-sm text-sub">
+        계정에 저장한 계좌를 불러오는 중…
+      </p>
+    );
+  }
+  if (unreadable) {
+    return (
+      <p role="alert" className="text-sm font-semibold text-send">
+        계정에 저장한 계좌를 읽지 못했어요. 다시 저장하면 새 내용으로 바뀌어요.
+      </p>
+    );
+  }
+  if (value.length === 0) return null;
+  const place = signedIn ? '내 계정' : '이 기기';
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm font-semibold text-sub">
+        저장한 계좌 {value.length}/{MAX_SAVED_ACCOUNTS}
+      </p>
+      <ul aria-label="저장한 계좌" className="flex flex-col gap-2">
+        {value.map((saved) => {
+          const label = accountLabel(saved);
+          return (
+            <li
+              key={saved.id}
+              aria-label={label}
+              className="flex flex-col gap-2 rounded-xl border border-line bg-card p-3"
+            >
+              <p className="font-semibold">
+                {label}
+                {saved.isDefault && (
+                  <span className="ml-2 text-xs font-bold text-accent">대표 계좌</span>
+                )}
+                <span className="block text-sm font-normal text-sub">
+                  {saved.bank} · {saved.holder}
+                  {saved.kakaopayLink !== '' && ' · 카카오페이'}
+                </span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  className="shrink-0 whitespace-nowrap"
+                  disabled={disabled || busy}
+                  aria-label={`${label} 불러오기`}
+                  onClick={() => onLoad(saved)}
+                >
+                  불러오기
+                </Button>
+                {!saved.isDefault && (
+                  <Button
+                    variant="plain"
+                    className="shrink-0 whitespace-nowrap"
+                    disabled={disabled || busy}
+                    aria-label={`${label} 대표로 지정`}
+                    onClick={() =>
+                      void run(() =>
+                        savedAccounts.change((now) => {
+                          const target = now.find((item) => item.id === saved.id);
+                          return target ? putAccount(now, { ...target, isDefault: true }) : now;
+                        }),
+                      )
+                    }
+                  >
+                    대표로 지정
+                  </Button>
+                )}
+                <ConfirmButton
+                  variant="danger"
+                  className="shrink-0 whitespace-nowrap"
+                  disabled={disabled || busy}
+                  aria-label={`${label} ${signedIn ? '계정에서 삭제' : '기기에서 삭제'}`}
+                  question={`${place}에 저장한 계좌를 지울까요? 방에 등록한 계좌는 남아요.`}
+                  confirmLabel="지우기"
+                  onConfirm={() =>
+                    void run(() =>
+                      savedAccounts.change((now) => removeAccount(now, saved.id)),
+                    ).then((ok) => {
+                      if (!ok) return;
+                      onRemoved(saved.id);
+                      showToast('저장한 계좌를 삭제했어요.');
+                    })
+                  }
+                >
+                  {signedIn ? '계정에서 삭제' : '기기에서 삭제'}
+                </ConfirmButton>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}
 
 function AccountForm({
   session,
@@ -37,8 +154,12 @@ function AccountForm({
   const [holder, setHolder] = useState(member.bank?.account_holder ?? '');
   const [link, setLink] = useState('');
   const [remember, setRemember] = useState(false);
-  const [saved, setSaved] = useState(() => savedAccount.get());
-  const signedIn = useSyncExternalStore(signIn.subscribe, signIn.getSnapshot).username !== null;
+  const [alias, setAlias] = useState('');
+  const [isDefault, setIsDefault] = useState(false);
+  /** 불러온 계좌. 고쳐서 다시 저장하면 그 자리에 바꿔 쓴다. */
+  const [loadedId, setLoadedId] = useState<string | undefined>();
+  const presets = usePresets(savedAccounts);
+  const signedIn = useAccount().username !== null;
 
   const patch = (value: PatchMemberBody, onSaved?: () => void): void => {
     void run(() =>
@@ -68,49 +189,57 @@ function AccountForm({
     if (account.kakaopayLink !== '' && !isKakaoPayLink(account.kakaopayLink)) {
       return setError(KAKAO_PROBLEM);
     }
+    const keep = (now: SavedAccounts): SavedAccounts =>
+      putAccount(now, { ...account, id: loadedId, alias, ...(isDefault && { isDefault }) });
+    if (remember) {
+      const badAlias = aliasProblem(alias);
+      if (badAlias) return setError(badAlias);
+      try {
+        // 방에 저장한 뒤에야 '더 저장할 수 없다'고 알리지 않도록 먼저 해 본다.
+        keep(presets.value);
+      } catch (caught) {
+        return setError(failureMessage(caught));
+      }
+    }
     patch(
       {
         bank: { bank_name: bank, account_no: account.accountNo, account_holder: account.holder },
         ...(account.kakaopayLink !== '' && { kakaopay_link: account.kakaopayLink }),
       },
-      // 방에 저장된 뒤에만, 켠 사람만 기기에 남긴다.
-      remember ? () => savedAccount.save(account) : undefined,
+      // 방에 저장된 뒤에만, 켠 사람만 남긴다.
+      remember
+        ? () =>
+            void savedAccounts.change(keep).catch((caught: unknown) => {
+              showToast(
+                `방에는 등록했지만 내 계좌로는 저장하지 못했어요. ${failureMessage(caught)}`,
+              );
+            })
+        : undefined,
     );
   };
 
   /** 폼만 채운다. 저장은 확인하고 직접 누른다. */
-  const load = (): void => {
-    if (!saved) return;
+  const load = (saved: SavedAccount): void => {
     setError(null);
     setBank(saved.bank);
     setAccountNo(saved.accountNo);
     setHolder(saved.holder);
     setLink(saved.kakaopayLink);
+    setAlias(saved.alias);
+    setIsDefault(saved.isDefault);
+    setLoadedId(saved.id);
   };
 
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
-      {saved && (
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={load}>
-            저장한 계좌 불러오기
-          </Button>
-          <Button
-            variant="danger"
-            disabled={busy}
-            onClick={() => {
-              const question = signedIn
-                ? '이 기기와 내 계정에 저장한 계좌를 지울까요? 방에 등록한 계좌는 남아요.'
-                : '이 기기에 기억한 계좌를 지울까요? 방에 등록한 계좌는 남아요.';
-              if (!window.confirm(question)) return;
-              savedAccount.clear();
-              setSaved(null);
-            }}
-          >
-            기기에서 삭제
-          </Button>
-        </div>
-      )}
+      <SavedAccountList
+        disabled={busy}
+        signedIn={signedIn}
+        onLoad={load}
+        onRemoved={(id) => {
+          if (id === loadedId) setLoadedId(undefined);
+        }}
+      />
       <SelectInput label="은행" value={bank} onChange={(event) => setBank(event.target.value)}>
         <option value="">골라 주세요</option>
         {BANKS.map((name) => (
@@ -145,35 +274,45 @@ function AccountForm({
           setLink(event.target.value);
         }}
       />
-      <label className="flex min-h-11 items-center gap-3">
-        <input
-          type="checkbox"
-          aria-describedby="remember-account-hint"
-          className="size-6 shrink-0"
-          checked={remember}
-          onChange={(event) => setRemember(event.target.checked)}
-        />
-        <span className="font-semibold">이 기기에 내 계좌 기억하기</span>
-      </label>
-      <p id="remember-account-hint" className="text-sm text-sub">
-        켜고 저장하면 계좌번호와 카카오페이 링크를 이 기기의 브라우저에 저장해요. 내 계좌이고 나만
-        쓰는 기기일 때만 켜 주세요.
-        {signedIn && ' 로그인한 계정에도 저장해 다른 기기에서 불러올 수 있어요.'}
-      </p>
+      <Checkbox
+        label={signedIn ? '내 계정에 계좌 저장하기' : '이 기기에 계좌 저장하기'}
+        hint={
+          signedIn
+            ? `켜고 저장하면 계좌번호와 카카오페이 링크를 내 계정에 암호화해 저장해요. 이 브라우저에는 남기지 않아요. 최대 ${MAX_SAVED_ACCOUNTS}개.`
+            : `켜고 저장하면 계좌번호와 카카오페이 링크를 이 기기의 브라우저에 저장해요. 내 계좌이고 나만 쓰는 기기일 때만 켜 주세요. 최대 ${MAX_SAVED_ACCOUNTS}개.`
+        }
+        checked={remember}
+        onChange={(checked) => {
+          setError(null);
+          setRemember(checked);
+        }}
+      />
+      {remember && (
+        <>
+          <TextInput
+            label="계좌 별칭 (선택)"
+            placeholder="모임통장"
+            maxLength={ALIAS_MAX}
+            value={alias}
+            onChange={(event) => setAlias(event.target.value)}
+          />
+          <Checkbox label="대표 계좌로 지정" checked={isDefault} onChange={setIsDefault} />
+        </>
+      )}
       <ErrorText>{error}</ErrorText>
-      <Button disabled={busy} onClick={save}>
+      <Button disabled={busy || (remember && presets.loading)} onClick={save}>
         계좌 저장
       </Button>
       {member.bank && (
-        <Button
+        <ConfirmButton
           variant="danger"
           disabled={busy}
-          onClick={() => {
-            if (window.confirm(`${member.name} 님의 계좌를 지울까요?`)) patch({ bank: null });
-          }}
+          question={`${withHonorific(member.name)}의 계좌를 지울까요?`}
+          confirmLabel="지우기"
+          onConfirm={() => patch({ bank: null }, () => showToast('계좌를 삭제했어요.'))}
         >
           계좌 삭제
-        </Button>
+        </ConfirmButton>
       )}
     </div>
   );
@@ -194,7 +333,7 @@ function ExtraForm({
   const [link, setLink] = useState('');
   const [weight, setWeight] = useState(member.default_weight);
 
-  const patch = (body: PatchMemberBody): void => {
+  const patch = (body: PatchMemberBody, onSaved?: () => void): void => {
     void run(() =>
       api.patchMember(
         roomId,
@@ -204,7 +343,9 @@ function ExtraForm({
         body,
       ),
     ).then((ok) => {
-      if (ok) onDone();
+      if (!ok) return;
+      onSaved?.();
+      onDone();
     });
   };
 
@@ -262,17 +403,17 @@ function ExtraForm({
         저장
       </Button>
       {member.has_kakaopay && (
-        <Button
+        <ConfirmButton
           variant="danger"
           disabled={busy}
-          onClick={() => {
-            if (window.confirm(`${member.name} 님의 카카오페이 링크를 지울까요?`)) {
-              patch({ kakaopay_link: null });
-            }
-          }}
+          question={`${withHonorific(member.name)}의 카카오페이 링크를 지울까요?`}
+          confirmLabel="지우기"
+          onConfirm={() =>
+            patch({ kakaopay_link: null }, () => showToast('카카오페이 링크를 삭제했어요.'))
+          }
         >
           카카오페이 링크 삭제
-        </Button>
+        </ConfirmButton>
       )}
     </div>
   );
@@ -371,16 +512,16 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                   })}
                   {!member.is_host && (
                     <>
-                      <Button
+                      <ConfirmButton
                         disabled={busy || locked}
-                        onClick={() => {
-                          const warning =
-                            poolLeft > 0
-                              ? ` 남은 회비 ${formatWon(poolLeft)}도 직접 전해 주고, '미리 보낸 돈'으로 적어 주세요.`
-                              : '';
-                          if (!window.confirm(`${member.name} 님에게 총무를 넘길까요?${warning}`)) {
-                            return;
-                          }
+                        danger={false}
+                        question={`${withHonorific(member.name)}에게 총무를 넘길까요?${
+                          poolLeft > 0
+                            ? ` 남은 회비 ${formatWon(poolLeft)}도 직접 전해 주고, '미리 보낸 돈'으로 적어 주세요.`
+                            : ''
+                        }`}
+                        confirmLabel="넘기기"
+                        onConfirm={() =>
                           void run(() =>
                             api.patchRoom(
                               roomId,
@@ -388,26 +529,29 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                               { opId: createToken(), version: room.version },
                               { host_member_id: member.member_id },
                             ),
-                          );
-                        }}
+                          )
+                        }
                       >
                         총무 넘기기
-                      </Button>
-                      <Button
+                      </ConfirmButton>
+                      <ConfirmButton
                         variant="danger"
                         disabled={busy || locked || net !== 0 || pending || inWaiting}
-                        onClick={() => {
-                          if (!window.confirm(`${member.name} 님을 방에서 뺄까요?`)) return;
+                        question={`${withHonorific(member.name)}을 방에서 뺄까요?`}
+                        confirmLabel="빼기"
+                        onConfirm={() =>
                           void run(() =>
                             api.removeMember(roomId, member.member_id, keys, {
                               opId: createToken(),
                               version: member.version,
                             }),
-                          );
-                        }}
+                          ).then((ok) => {
+                            if (ok) showToast('참여자를 방에서 뺐어요.');
+                          })
+                        }
                       >
                         삭제
-                      </Button>
+                      </ConfirmButton>
                     </>
                   )}
                 </div>
@@ -451,7 +595,7 @@ export function MemberSettings({ session }: { session: RoomSession }) {
       </ul>
       {isHost && !locked && (
         <NameAdder
-          label="멤버 추가"
+          label="참여자 추가"
           placeholder="닉네임"
           value={name}
           error={nameError}
