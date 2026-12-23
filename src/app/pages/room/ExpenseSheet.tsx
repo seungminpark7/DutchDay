@@ -18,7 +18,7 @@ import {
 } from '../../../lib/expense-form';
 import type { ExpenseDraft, SheetForm } from '../../../lib/expense-form';
 import { formatForeign, parseForeign } from '../../../lib/currency';
-import { formatWon, localDate } from '../../../lib/format';
+import { localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
 import { fillFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
@@ -26,7 +26,7 @@ import { activeMembers, hostId, poolOf } from '../../../lib/room-view';
 import { TITLE_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
 import { Sheet } from '../../components/Sheet';
-import { Button, Chip, ErrorText, TextInput } from '../../components/ui';
+import { Button, Chip, ErrorText, TextInput, Won } from '../../components/ui';
 import { api, storage } from '../../services';
 import { ExpenseOptions } from './ExpenseOptions';
 import { ReceiptScan } from './ReceiptScan';
@@ -63,9 +63,13 @@ function ForeignAmount({
         onKeyDown={onKeyDown}
       />
       <p role="status" className="text-right font-semibold">
-        {krw === null
-          ? '환율을 적으면 원화로 바꿔 드려요.'
-          : `${form.billed === '' ? '환산 금액' : '카드 청구액'} ${formatWon(krw)}`}
+        {krw === null ? (
+          '환율을 적으면 원화로 바꿔 드려요.'
+        ) : (
+          <>
+            {form.billed === '' ? '환산 금액' : '카드 청구액'} <Won amount={krw} />
+          </>
+        )}
       </p>
     </>
   );

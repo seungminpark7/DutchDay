@@ -1,5 +1,5 @@
 /** 지출 시트의 '더 보기': 날짜·차수, 통화, 나누기, 혼자 먹은 것, 환불, 회비, 메모. */
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { RoomExpense, RoomMember } from '../../../lib/api-types';
 import {
@@ -21,11 +21,18 @@ import {
   remainderOf,
 } from '../../../lib/expense-form';
 import type { SheetForm } from '../../../lib/expense-form';
-import { formatWon } from '../../../lib/format';
 import { isSubmitEnter } from '../../../lib/ime';
 import { ROUND_LABEL_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
-import { INPUT_CLASS, Segmented, SelectInput, Switch, TextInput } from '../../components/ui';
+import {
+  INPUT_CLASS,
+  Segmented,
+  SelectInput,
+  Switch,
+  TextInput,
+  Won,
+  Remainder,
+} from '../../components/ui';
 
 /** 표에 없는 인분(API 로 넣은 값)도 그대로 보여 준다. */
 const portionOptions = (current: number) =>
@@ -190,11 +197,7 @@ export function ExpenseOptions({
             role="status"
             className={`font-semibold ${remainder === 0 ? 'text-sub' : 'text-send'}`}
           >
-            {remainder === 0
-              ? '금액이 딱 맞아요.'
-              : remainder > 0
-                ? `${formatWon(remainder)} 더 나눠야 해요.`
-                : `${formatWon(-remainder)} 더 많이 나눴어요.`}
+            <Remainder remainder={remainder} />
           </p>
         </div>
       ) : (
@@ -223,9 +226,12 @@ export function ExpenseOptions({
       {preview && (
         <p role="status" className="text-sm font-semibold">
           각자 몫:{' '}
-          {participants
-            .map((member) => `${member.name} ${formatWon(preview.get(member.member_id) ?? 0)}`)
-            .join(' · ')}
+          {participants.map((member, index) => (
+            <Fragment key={member.member_id}>
+              {index > 0 && ' · '}
+              {member.name} <Won amount={preview.get(member.member_id) ?? 0} />
+            </Fragment>
+          ))}
         </p>
       )}
 

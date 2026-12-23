@@ -2,7 +2,9 @@
 import { expect, test } from '@playwright/test';
 import {
   addExpense,
+  allowClipboard,
   comeBack,
+  copied,
   createRoom,
   expenseRow,
   FAKE_ACCOUNT,
@@ -110,6 +112,7 @@ test('2) 초대 키만 가진 참여자: 이름 선택, 총무 전용 액션 비
 test('3) 계좌 등록 → 마스킹 → 송금 시트 전체 계좌(no-store, 저장 안 함)', async ({
   page,
   browser,
+  browserName,
 }) => {
   const room = await createRoom(page);
   await addExpense(page, '30000', '저녁');
@@ -130,7 +133,7 @@ test('3) 계좌 등록 → 마스킹 → 송금 시트 전체 계좌(no-store, �
   expect(await view.text()).not.toContain(FAKE_ACCOUNT);
 
   const [context, guest] = await newPhone(browser);
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await allowClipboard(context, browserName);
   await joinRoom(guest, room, '민수');
   await openTab(guest, '정산 현황');
   const response = guest.waitForResponse((r) => r.url().endsWith('/transfer-sheet'));
@@ -149,9 +152,7 @@ test('3) 계좌 등록 → 마스킹 → 송금 시트 전체 계좌(no-store, �
     `supertoss://send?bank=${encodeURIComponent('국민')}&accountNo=0000000000000&amount=10000`,
   );
   await toss.click();
-  expect(await guest.evaluate(() => navigator.clipboard.readText())).toBe(
-    `국민 ${FAKE_ACCOUNT} 10,000원`,
-  );
+  expect(await copied(guest)).toBe(`국민 ${FAKE_ACCOUNT} 10,000원`);
 
   // 돌아오면 묻기만 하고, 누르기 전에는 기록하지 않는다.
   await comeBack(guest);

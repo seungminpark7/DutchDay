@@ -1,10 +1,10 @@
-import { formatWon } from '../../../lib/format';
+import { Fragment } from 'react';
 import { expenseShares, settleDraft } from '../../../lib/quick';
 import type { QuickDraft } from '../../../lib/quick';
 import { buildSummaryText } from '../../../lib/summary';
 import { CopyButton } from '../../components/CopyButton';
 import { SettlementSummary } from '../../components/SettlementSummary';
-import { Card } from '../../components/ui';
+import { Card, Won } from '../../components/ui';
 
 export function quickSummary(draft: QuickDraft, title: string) {
   const { rawBalances, rounding, plan } = settleDraft(draft);
@@ -60,9 +60,14 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
         <ul className="flex flex-col gap-2 pb-3 text-sm">
           {balances.map((row) => (
             <li key={row.id}>
-              <span className="font-semibold">{row.name}</span>: 낸 돈 {formatWon(row.paid)} − 쓴 돈{' '}
-              {formatWon(row.share)} = {formatWon(row.raw)}
-              {row.net !== row.raw && ` → ${rounding.appliedUnit}원 단위 ${formatWon(row.net)}`}
+              <span className="font-semibold">{row.name}</span>: 낸 돈 <Won amount={row.paid} /> −
+              쓴 돈 <Won amount={row.share} /> = <Won amount={row.raw} />
+              {row.net !== row.raw && (
+                <>
+                  {' '}
+                  → {rounding.appliedUnit}원 단위 <Won amount={row.net} />
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -71,12 +76,15 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
             <li key={expense.id}>
               <span className="font-semibold">
                 {[expense.roundLabel, expense.title].filter(Boolean).join(' ')}{' '}
-                {formatWon(expense.amountKrw)}
+                <Won amount={expense.amountKrw} />
               </span>
               <br />
-              {expenseShares(expense)
-                .map((share) => `${name(share.memberId)} ${formatWon(share.amountKrw)}`)
-                .join(', ')}
+              {expenseShares(expense).map((share, index) => (
+                <Fragment key={share.memberId}>
+                  {index > 0 && ', '}
+                  {name(share.memberId)} <Won amount={share.amountKrw} />
+                </Fragment>
+              ))}
             </li>
           ))}
         </ul>

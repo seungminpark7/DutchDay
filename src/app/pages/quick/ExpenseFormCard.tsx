@@ -1,11 +1,19 @@
-import { useState } from 'react';
-import { localDate, formatWon } from '../../../lib/format';
+import { useEffect, useRef, useState } from 'react';
+import { localDate } from '../../../lib/format';
 import { isSubmitEnter } from '../../../lib/ime';
 import { emptyForm, exactRemainder, nextRoundLabel, submitExpense } from '../../../lib/quick';
 import type { ExpenseForm } from '../../../lib/quick';
 import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
-import { Button, Card, Chip, ErrorText, Segmented, TextInput } from '../../components/ui';
+import {
+  Button,
+  Card,
+  Chip,
+  ErrorText,
+  Segmented,
+  TextInput,
+  Remainder,
+} from '../../components/ui';
 import { useQuickStore } from '../../stores/useQuickStore';
 
 export function ExpenseFormCard() {
@@ -17,6 +25,12 @@ export function ExpenseFormCard() {
   const payerId = form.payerId || members[0]?.id;
   const participants = members.filter((member) => !form.excludedIds.includes(member.id));
   const remainder = exactRemainder(draft);
+
+  // 지출 목록의 '수정'은 화면 밖 위쪽의 입력 칸을 채우므로 그곳으로 데려간다.
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (form.editingId) card.current?.scrollIntoView?.({ block: 'start' });
+  }, [form.editingId]);
 
   const change = (patch: Partial<ExpenseForm>): void => {
     setError(null);
@@ -30,7 +44,7 @@ export function ExpenseFormCard() {
   };
 
   return (
-    <Card title={form.editingId ? '지출 수정' : '지출 입력'}>
+    <Card ref={card} title={form.editingId ? '지출 수정' : '지출 입력'}>
       <div className="flex gap-2">
         <div className="w-24 shrink-0">
           <TextInput
@@ -118,11 +132,7 @@ export function ExpenseFormCard() {
             role="status"
             className={`font-semibold ${remainder === 0 ? 'text-sub' : 'text-send'}`}
           >
-            {remainder === 0
-              ? '금액이 딱 맞아요.'
-              : remainder > 0
-                ? `${formatWon(remainder)} 더 나눠야 해요.`
-                : `${formatWon(-remainder)} 더 많이 나눴어요.`}
+            <Remainder remainder={remainder} />
           </p>
         </div>
       )}

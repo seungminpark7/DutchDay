@@ -38,9 +38,13 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function RoomForm({
   session,
   write: { busy, error, setError, run },
+  saved,
+  onSaved,
 }: {
   session: RoomSession;
   write: ReturnType<typeof useWrite>;
+  saved: boolean;
+  onSaved: (saved: boolean) => void;
 }) {
   const { roomId, view, keys } = session;
   const { room } = view;
@@ -58,11 +62,16 @@ function RoomForm({
   };
 
   const save = (): void => {
+    onSaved(false);
     const problem = textProblem(title, TITLE_MAX);
-    if (problem) return setError(textProblemMessage(problem, TITLE_MAX));
+    if (problem) {
+      return setError(
+        problem === 'EMPTY' ? '방 이름을 입력해 주세요.' : textProblemMessage(problem, TITLE_MAX),
+      );
+    }
     void run(() =>
       api.patchRoom(roomId, keys, { opId: createToken(), version: room.version }, changes),
-    );
+    ).then(onSaved);
   };
 
   return (
@@ -107,6 +116,11 @@ function RoomForm({
       <Button disabled={busy || Object.keys(changes).length === 0} onClick={save}>
         방 설정 저장
       </Button>
+      {saved && Object.keys(changes).length === 0 && (
+        <p role="status" className="text-sm font-semibold text-receive">
+          저장했어요.
+        </p>
+      )}
     </>
   );
 }
@@ -170,16 +184,18 @@ function LockSection({ session }: { session: RoomSession }) {
   );
 }
 
-function LinkSection({
-  session,
-  onNotice,
-}: {
-  session: RoomSession;
-  onNotice: (message: string) => void;
-}) {
+/** 설정 시트가 화면을 덮고 있어 결과는 이 구역 안에 알린다. 총무 링크는 보내는 링크가 아니다. */
+const REISSUED: Record<ReissueTarget, string> = {
+  invite: '새 링크를 만들었어요. 초대 링크를 다시 복사해 보내 주세요.',
+  host: '새 링크를 만들었어요. 총무 링크를 다시 보관해 주세요. 다른 사람에게는 보내지 마세요.',
+  both: '새 링크를 만들었어요. 초대 링크와 총무 링크를 모두 다시 보관해 주세요.',
+};
+
+function LinkSection({ session }: { session: RoomSession }) {
   const { roomId, view, keys, isHost, reload } = session;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<ReissueTarget | null>(null);
   const running = useRef(false);
   const { inviteKey, hostKey } = keys;
   const unfinished = reissues.get(roomId) !== undefined;
@@ -189,6 +205,7 @@ function LinkSection({
     running.current = true;
     setBusy(true);
     setError(null);
+    setDone(null);
     try {
       await reissueKeys({ api, rooms, reissues }, roomId, keys, view.room.version, target);
       // 주소에 남은 옛 키를 지운다. 새 키는 저장돼 있다.
@@ -197,7 +214,7 @@ function LinkSection({
         '',
         `${window.location.pathname}${window.location.search}#/room/${roomId}`,
       );
-      onNotice('새 링크를 만들었어요. 다시 복사해 보내 주세요.');
+      setDone(target);
       reload();
     } catch (caught) {
       setError(writeMessage(caught));
@@ -225,6 +242,12 @@ function LinkSection({
           {unfinished && (
             <p role="status" className="text-sm font-semibold text-send">
               끝나지 않은 재발급이 있어요. 아래 버튼을 누르면 이어서 해요.
+            </p>
+          )}
+          {/* 누른 버튼이 화면 아래쪽이어도 보이게 버튼 위에 둔다. */}
+          {done && (
+            <p role="status" className="text-sm font-semibold text-receive">
+              {REISSUED[done]}
             </p>
           )}
           <Button
@@ -360,17 +383,17 @@ export function SettingsSheet({
   onClose,
   onPickName,
   onImport,
-  onNotice,
 }: {
   session: RoomSession;
   onClose: () => void;
   onPickName: () => void;
   onImport: () => void;
-  onNotice: (message: string) => void;
 }) {
   const { view, isHost } = session;
   const { room } = view;
   const roomWrite = useWrite(session);
+  // RoomForm 은 저장하면 새 버전으로 다시 만들어지므로 결과는 여기서 들고 있는다.
+  const [roomSaved, setRoomSaved] = useState(false);
   return (
     <Sheet title="설정" onClose={onClose}>
       <Button onClick={onPickName}>내 이름 바꾸기</Button>
@@ -381,7 +404,13 @@ export function SettingsSheet({
       )}
       {isHost && (
         <Section title="방 설정">
-          <RoomForm key={room.version} session={session} write={roomWrite} />
+          <RoomForm
+            key={room.version}
+            session={session}
+            write={roomWrite}
+            saved={roomSaved}
+            onSaved={setRoomSaved}
+          />
         </Section>
       )}
       <Section title="멤버와 계좌">
@@ -401,7 +430,7 @@ export function SettingsSheet({
         </Section>
       )}
       <Section title="링크">
-        <LinkSection session={session} onNotice={onNotice} />
+        <LinkSection session={session} />
       </Section>
       {isHost && (
         <Section title="새 방으로 복제">

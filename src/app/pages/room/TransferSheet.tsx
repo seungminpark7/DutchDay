@@ -6,14 +6,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../../lib/api';
 import type { TransferSheetView } from '../../../lib/api-types';
 import { changedRecently, tossUrl, transferClipboard } from '../../../lib/banks';
-import { formatWon, localDate } from '../../../lib/format';
+import { localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { dateLabel, memberName } from '../../../lib/room-view';
 import { copyNow } from '../../clipboard';
 import { CopyButton } from '../../components/CopyButton';
 import { Sheet } from '../../components/Sheet';
-import { Button, ErrorText } from '../../components/ui';
+import { Button, ErrorText, Won } from '../../components/ui';
 import { api } from '../../services';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
@@ -150,11 +150,13 @@ export function TransferSheet({
       )}
       {loaded && !question && (
         <>
-          <p className="text-3xl font-bold">{formatWon(amount)}</p>
+          <p className="text-3xl font-bold">
+            <Won amount={amount} />
+          </p>
           {amount === 0 && <p role="status">더 보낼 금액이 없어요. 송금 기록을 확인해 주세요.</p>}
           {line && line.pending_krw > 0 && (
             <p className="font-semibold text-send">
-              이미 {formatWon(line.pending_krw)}이 확인 대기 중이에요.
+              이미 <Won amount={line.pending_krw} />이 확인 대기 중이에요.
             </p>
           )}
           {account ? (
@@ -216,7 +218,7 @@ export function TransferSheet({
                 카카오페이로 송금
               </a>
               <p className="text-sm text-sub">
-                누르면 금액 {formatWon(amount)}을 복사해요. 카카오페이에서 붙여넣어 주세요.
+                누르면 금액 <Won amount={amount} />을 복사해요. 카카오페이에서 붙여넣어 주세요.
               </p>
             </>
           )}
@@ -229,17 +231,18 @@ export function TransferSheet({
         <div role="alertdialog" aria-label="보냈나요?" className="flex flex-col gap-3">
           <p className="text-xl font-bold">보냈나요?</p>
           <p>
-            {toName} 님에게 {formatWon(question.amount)}
+            {toName} 님에게 <Won amount={question.amount} />
           </p>
           {line && line.pending_krw > 0 && (
             <p className="font-semibold text-send">
-              이미 {formatWon(line.pending_krw)}이 확인 대기 중이에요. 같은 송금이면 기록하지
+              이미 <Won amount={line.pending_krw} />이 확인 대기 중이에요. 같은 송금이면 기록하지
               마세요.
             </p>
           )}
           {line?.remaining_krw !== question.amount && (
             <p className="font-semibold text-send">
-              지금 남은 금액은 {formatWon(line?.remaining_krw ?? 0)}이에요.
+              지금 남은 금액은 <Won amount={line?.remaining_krw ?? 0} />
+              이에요.
             </p>
           )}
           <Button variant="primary" disabled={busy} onClick={() => void record()}>

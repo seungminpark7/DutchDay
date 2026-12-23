@@ -2,12 +2,54 @@ import { expect } from '@playwright/test';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 
 import { CLIENT_VERSION } from '../src/lib/api';
+import { createToken } from '../src/lib/ids';
 
 /** 화면을 거치지 않는 요청에 붙인다. 없으면 426 이다. */
 export const VERSION_HEADER = { 'X-Client-Version': String(CLIENT_VERSION) };
 
 /** 숫자를 모두 0 으로 쓴 가짜 계좌(AGENTS.md §3). */
 export const FAKE_ACCOUNT = '000-0000-0000-00';
+export const PAY_LINK = 'https://qr.kakaopay.com/TestLink0000';
+
+/**
+ * 복사한 글을 테스트에서 읽을 수 있게 한다. Chromium 은 실제 클립보드에 권한을 준다.
+ * WebKit·Firefox 는 clipboard-read/write 권한을 받지 않으므로 페이지 안의 가짜 클립보드로 바꾼다.
+ * 그래서 두 엔진의 실제 클립보드 동작은 이 테스트가 확인하지 않는다(실기기 항목).
+ * 페이지를 열기 전에 불러야 한다.
+ */
+export async function allowClipboard(context: BrowserContext, browserName: string): Promise<void> {
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    return;
+  }
+  await context.addInitScript(() => {
+    // WebKit 은 supertoss:// 같은 주소를 누르면 같은 문서에 이 스크립트를 다시 돌려 글이 지워진다.
+    const marked = window as Window & { clipboardMocked?: boolean };
+    if (marked.clipboardMocked) return;
+    marked.clipboardMocked = true;
+    let text = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: (next: string) => {
+          text = next;
+          return Promise.resolve();
+        },
+        readText: () => Promise.resolve(text),
+      },
+    });
+    // 다른 앱을 열기 직전의 복사(copyNow)는 execCommand 를 먼저 쓴다.
+    document.execCommand = (command: string) => {
+      const area = document.activeElement;
+      if (command !== 'copy' || !(area instanceof HTMLTextAreaElement)) return false;
+      text = area.value;
+      return true;
+    };
+  });
+}
+
+export const copied = (page: Page): Promise<string> =>
+  page.evaluate(() => navigator.clipboard.readText());
 
 export interface Room {
   readonly roomId: string;
@@ -77,6 +119,24 @@ export const expenseRow = (page: Page, title: string) =>
 
 export const openTab = (page: Page, name: '지출 내역' | '정산 현황') =>
   page.getByRole('tab', { name }).click();
+
+/** 첫 멤버(총무)의 계좌와 카카오페이 링크를 화면을 거치지 않고 등록한다. */
+export async function registerHostAccount(page: Page, room: Room): Promise<void> {
+  const headers = { ...VERSION_HEADER, 'X-Host-Key': room.hostKey };
+  const view = (await (
+    await page.request.get(`/api/rooms/${room.roomId}`, { headers })
+  ).json()) as { members: { member_id: string; version: number }[] };
+  const [host] = view.members;
+  if (!host) throw new Error('host');
+  const reply = await page.request.patch(`/api/rooms/${room.roomId}/members/${host.member_id}`, {
+    headers: { ...headers, 'X-Op-Id': createToken(), 'X-Base-Version': String(host.version) },
+    data: {
+      bank: { bank_name: '국민', account_no: FAKE_ACCOUNT, account_holder: '김지영' },
+      kakaopay_link: PAY_LINK,
+    },
+  });
+  expect(reply.status()).toBe(200);
+}
 
 export async function openSettings(page: Page) {
   await page.getByRole('button', { name: '설정' }).click();

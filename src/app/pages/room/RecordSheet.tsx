@@ -6,12 +6,11 @@ import { useRef, useState } from 'react';
 import { MAX_AMOUNT_KRW, parseAmount } from '../../../lib/amount';
 import { ApiError } from '../../../lib/api';
 import type { CreateTransferBody } from '../../../lib/api-types';
-import { formatWon } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { activeMembers, hostId, memberName } from '../../../lib/room-view';
 import { AmountInput } from '../../components/AmountInput';
 import { Sheet } from '../../components/Sheet';
-import { Button, Chip, ErrorText, Segmented, SelectInput } from '../../components/ui';
+import { Button, Chip, ErrorText, Segmented, SelectInput, Won } from '../../components/ui';
 import { api } from '../../services';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
@@ -170,7 +169,13 @@ export function RecordSheet({
         {type === 'pool_deposit' && isHost && (
           <div role="group" aria-label="회비를 낸 사람" className="flex flex-col gap-2">
             <span className="text-sm font-semibold text-sub">
-              회비를 낸 사람 {payers.length}명{total > 0 && ` · 모두 ${formatWon(total)}`}
+              회비를 낸 사람 {payers.length}명
+              {total > 0 && (
+                <>
+                  {' '}
+                  · 모두 <Won amount={total} />
+                </>
+              )}
             </span>
             <div className="flex flex-wrap gap-2">
               {members.map(({ member_id: id, name }) => (

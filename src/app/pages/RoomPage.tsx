@@ -1,5 +1,5 @@
 import { ChevronLeft, ReceiptText, Settings, Wallet } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import type { RoomKeys } from '../../lib/api';
 import { createExpenseDrafts, NEW_EXPENSE } from '../../lib/expense-form';
@@ -7,7 +7,7 @@ import { buildRoomLink } from '../../lib/links';
 import { activeMembers, hostId } from '../../lib/room-view';
 import { CopyButton } from '../components/CopyButton';
 import { Button, Card } from '../components/ui';
-import { appUrl, rooms, storage } from '../services';
+import { appUrl, pendingLinks, rooms, storage } from '../services';
 import { ExpenseSheet } from './room/ExpenseSheet';
 import { ExpensesTab } from './room/ExpensesTab';
 import { ImportSheet } from './room/ImportSheet';
@@ -161,7 +161,11 @@ function Room({ roomId }: { roomId: string }) {
               </p>
             )}
             {notice && (
-              <div role="status" className="rounded-2xl bg-ink p-3 text-white">
+              // 아래로 내려 본 상태에서 눌러도 결과가 보이게 화면 위에 붙인다.
+              <div
+                role="status"
+                className="sticky top-[calc(env(safe-area-inset-top)+0.5rem)] z-10 rounded-2xl bg-ink p-3 text-white"
+              >
                 <button
                   type="button"
                   className="min-h-11 w-full text-left text-sm"
@@ -263,7 +267,6 @@ function Room({ roomId }: { roomId: string }) {
           onClose={close}
           onPickName={() => setOverlay({ type: 'name' })}
           onImport={() => setOverlay({ type: 'import' })}
-          onNotice={setNotice}
         />
       )}
       {session && open?.type === 'record' && (
@@ -280,5 +283,15 @@ export function RoomPage() {
   const { roomId = '' } = useParams();
   // 같은 방의 새 링크로 다시 들어오면 저장된 키를 다시 읽는다.
   const { key } = useLocation();
-  return <Room key={`${roomId}:${key}`} roomId={roomId} />;
+  // 주소창이나 링크로 hash 만 바뀌면 location.key 가 그대로라, 받은 키가 있는지 따로 본다.
+  const [arrivals, setArrivals] = useState(0);
+  useEffect(() => {
+    const onLink = (): void => {
+      // main.tsx 의 링크 수집이 먼저 등록돼 있어 이 시점에는 키가 담겨 있다.
+      if (pendingLinks.get(roomId)) setArrivals((count) => count + 1);
+    };
+    window.addEventListener('hashchange', onLink);
+    return () => window.removeEventListener('hashchange', onLink);
+  }, [roomId]);
+  return <Room key={`${roomId}:${key}:${arrivals}`} roomId={roomId} />;
 }

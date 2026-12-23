@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PatchExpenseBody } from '../../../lib/api-types';
-import { formatWon, localDate } from '../../../lib/format';
+import { localDate } from '../../../lib/format';
 import { IMPORT_ACCEPT, readTable } from '../../../lib/import-file';
 import type { Table } from '../../../lib/import-file';
 import {
@@ -21,7 +21,7 @@ import type { ImportJob } from '../../../lib/import-send';
 import { MAX_EXPENSES } from '../../../lib/quick';
 import { activeMembers, hostId } from '../../../lib/room-view';
 import { Sheet } from '../../components/Sheet';
-import { Button, ErrorText, SelectInput } from '../../components/ui';
+import { Button, ErrorText, SelectInput, Won } from '../../components/ui';
 import { api } from '../../services';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
@@ -289,7 +289,7 @@ export function ImportSheet({
             </SelectInput>
           ))}
           <p role="status" className="font-semibold">
-            {rows.length}줄 중 {selected.length}건 · {formatWon(total)}
+            {rows.length}줄 중 {selected.length}건 · <Won amount={total} />
             <span className="block text-sm text-sub">
               모두 함께 쓴 것으로 나눠요. 넣은 뒤 한 건씩 고칠 수 있어요.
               {skipped > 0 && ` 읽을 수 없는 ${skipped}줄은 빼요.`}
@@ -325,7 +325,9 @@ export function ImportSheet({
                     </span>
                   </span>
                   {!row.problem && (
-                    <span className="shrink-0 font-bold">{formatWon(row.amountKrw)}</span>
+                    <span className="shrink-0 font-bold">
+                      <Won amount={row.amountKrw} />
+                    </span>
                   )}
                 </label>
               </li>
