@@ -1,10 +1,24 @@
-import { Fragment } from 'react';
+import { QrCode } from 'lucide-react';
+import { Fragment, useState } from 'react';
+import { tossUrl } from '../../../lib/banks';
+import { formatWon, localDate } from '../../../lib/format';
+import { heroOf } from '../../../lib/hero';
+import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { expenseShares, settleDraft } from '../../../lib/quick';
 import type { QuickDraft } from '../../../lib/quick';
-import { buildSummaryText } from '../../../lib/summary';
+import { dateLabel } from '../../../lib/room-view';
+import type { SavedAccount } from '../../../lib/saved-account';
+import type { ShareCardData } from '../../../lib/share-card';
+import { buildSummaryText, payerLabel } from '../../../lib/summary';
 import { CopyButton } from '../../components/CopyButton';
+import { HeroAmount } from '../../components/Hero';
 import { SettlementSummary } from '../../components/SettlementSummary';
-import { Card, Won } from '../../components/ui';
+import { ShareImageButton } from '../../components/ShareImage';
+import { Sheet } from '../../components/Sheet';
+import { TossQr } from '../../components/TossQr';
+import { Button, Card, Chip, Switch, Won } from '../../components/ui';
+import { usePresets } from '../../hooks';
+import { savedAccounts } from '../../services';
 
 export function quickSummary(draft: QuickDraft, title: string) {
   const { rawBalances, rounding, plan } = settleDraft(draft);
@@ -24,6 +38,8 @@ export function quickSummary(draft: QuickDraft, title: string) {
     };
   });
   const transfers = plan.transfers.map((line) => ({
+    fromId: line.fromId,
+    toId: line.toId,
     fromName: name(line.fromId),
     toName: name(line.toId),
     amountKrw: line.amountKrw,
@@ -43,11 +59,141 @@ export function quickSummary(draft: QuickDraft, title: string) {
   return { balances, transfers, rounding, text, name };
 }
 
+type QuickSummary = ReturnType<typeof quickSummary>;
+
+/** 정산표 이미지에 넣을 값. account 는 내 계좌를 넣기로 한 때만 넘긴다. */
+export function quickShareCard(
+  draft: QuickDraft,
+  title: string,
+  { balances, transfers, rounding, name }: QuickSummary,
+  {
+    includeItems,
+    account,
+    today,
+  }: { includeItems: boolean; account: SavedAccount | null; today: string },
+): ShareCardData {
+  const me = draft.members[0];
+  return {
+    title,
+    dateLabel: dateLabel(today),
+    totalKrw: draft.expenses.reduce((sum, expense) => sum + expense.amountKrw, 0),
+    members: balances.map((row) => ({ name: row.name, shareKrw: row.share, netKrw: row.net })),
+    transfers: transfers.map((line) => ({
+      fromName: line.fromName,
+      toName: line.toName,
+      amount: formatWon(line.amountKrw),
+    })),
+    accounts:
+      account && me && transfers.some((line) => line.toId === me.id)
+        ? [
+            {
+              name: me.name,
+              lines: [
+                `${account.bank} ${account.accountNo} (예금주 ${account.holder})`,
+                ...(isKakaoPayLink(account.kakaopayLink)
+                  ? [`카카오페이 ${account.kakaopayLink}`]
+                  : []),
+              ],
+            },
+          ]
+        : [],
+    items: includeItems
+      ? draft.expenses.map((expense) => ({
+          label: [expense.roundLabel, expense.title].filter(Boolean).join(' ') || '지출',
+          detail: `${payerLabel(name(expense.payerId), expense.amountKrw)} · ${expenseShares(expense).length}명`,
+          amountKrw: expense.amountKrw,
+        }))
+      : [],
+    notes: rounding.appliedUnit > 1 ? [`※ ${rounding.appliedUnit}원 단위로 맞췄어요`] : [],
+  };
+}
+
+/** 나에게 보낼 사람마다 내 계좌와 그 금액이 담긴 QR 을 보여 준다. */
+function ReceiveQr({
+  account,
+  summary,
+  onClose,
+}: {
+  account: SavedAccount;
+  summary: QuickSummary;
+  onClose: () => void;
+}) {
+  const { balances, transfers } = summary;
+  const me = balances[0];
+  const incoming = transfers.filter((line) => line.toId === me?.id);
+  const [chosen, setChosen] = useState(incoming[0]?.fromId);
+  const line = incoming.find((item) => item.fromId === chosen) ?? incoming[0];
+  const sender = balances.find((row) => row.id === line?.fromId);
+  const url = line ? tossUrl(account.bank, account.accountNo, line.amountKrw) : null;
+  return (
+    <Sheet title="QR 보여주기" onClose={onClose}>
+      {incoming.length > 1 && (
+        <div role="group" aria-label="보낼 사람" className="flex flex-wrap gap-2">
+          {incoming.map((item) => (
+            <Chip
+              key={item.fromId}
+              selected={item.fromId === line?.fromId}
+              onClick={() => setChosen(item.fromId)}
+            >
+              {item.fromName}
+            </Chip>
+          ))}
+        </div>
+      )}
+      {line && url ? (
+        <TossQr url={url} amountKrw={line.amountKrw}>
+          <p className="font-semibold">
+            {line.fromName} → {line.toName}
+          </p>
+          <p className="text-sm">
+            {account.bank} · 예금주 {account.holder}
+          </p>
+          {sender && (
+            <p className="text-sm text-sub">
+              {sender.name}: 낸 돈 <Won amount={sender.paid} /> · 분담 <Won amount={sender.share} />
+            </p>
+          )}
+        </TossQr>
+      ) : (
+        <p role="status">받을 돈이 없어요.</p>
+      )}
+    </Sheet>
+  );
+}
+
 export function ResultCard({ draft, title }: { draft: QuickDraft; title: string }) {
-  const { balances, transfers, rounding, text, name } = quickSummary(draft, title);
+  const summary = quickSummary(draft, title);
+  const { balances, transfers, rounding, text, name } = summary;
+  const meId = draft.members[0]?.id ?? '';
+  // 빠른 N빵에는 계좌를 적는 칸이 없다. 저장해 둔 대표 계좌가 있으면 내가 받을 때 쓴다.
+  const account = usePresets(savedAccounts).value[0] ?? null;
+  const receiving = transfers.some((line) => line.toId === meId);
+  const [withAccount, setWithAccount] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const usable = account !== null && receiving;
+  const canQr = usable && tossUrl(account.bank, account.accountNo, 1) !== null;
+  const hero = heroOf(
+    transfers.map((line) => ({
+      fromId: line.fromId,
+      toId: line.toId,
+      remainingKrw: line.amountKrw,
+    })),
+    meId,
+    balances[0]?.net ?? 0,
+  );
   return (
     <Card title="정산 결과">
-      <SettlementSummary balances={balances} transfers={transfers} />
+      <HeroAmount hero={hero} />
+      <SettlementSummary balances={balances} transfers={transfers} meId={meId} />
+      {canQr && (
+        <Button className="flex items-center justify-center gap-2" onClick={() => setShowQr(true)}>
+          <QrCode aria-hidden size={20} />
+          QR 보여주기
+        </Button>
+      )}
+      {showQr && canQr && (
+        <ReceiveQr account={account} summary={summary} onClose={() => setShowQr(false)} />
+      )}
       {rounding.fallbackApplied && (
         <p className="text-sm text-sub">
           맞춰서 계산하면 총무가 받을 돈과 보낼 돈이 뒤바뀌어 1원 단위로 계산했어요.
@@ -93,6 +239,24 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
         </p>
       </details>
       <CopyButton label="카톡 정산 요약 복사" text={text} />
+      {usable && (
+        <Switch
+          label="내 계좌번호 넣기"
+          description="표(이미지)에만 넣어요."
+          checked={withAccount}
+          onChange={setWithAccount}
+        />
+      )}
+      <ShareImageButton
+        accounts={usable && withAccount}
+        build={(includeItems) =>
+          quickShareCard(draft, title, summary, {
+            includeItems,
+            account: usable && withAccount ? account : null,
+            today: localDate(new Date()),
+          })
+        }
+      />
     </Card>
   );
 }

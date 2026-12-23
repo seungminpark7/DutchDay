@@ -144,7 +144,7 @@ export function ExpenseOptions({
             onEnter={onEnter}
           />
           <p className="text-sm text-sub">
-            지금 환율로 저장해 두고 나중에 바뀌지 않아요. 청구액을 적으면 그 금액으로 다시 나눠요.
+            환율은 저장하면 고정돼요. 청구액을 적으면 그 금액으로 나눠요.
           </p>
         </div>
       )}

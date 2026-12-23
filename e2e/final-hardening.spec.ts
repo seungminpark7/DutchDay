@@ -20,6 +20,7 @@ import {
   registerHostAccount,
   VERSION_HEADER,
   watchErrors,
+  openQuick,
 } from './helpers';
 import type { Room } from './helpers';
 
@@ -221,7 +222,7 @@ test('자주 쓰는 참여자와 그룹: 저장해 두고 방 만들기와 빠�
     await expect(settings.getByRole('listitem', { name, exact: true })).toHaveCount(1);
   }
 
-  await page.goto('/#/quick');
+  await openQuick(page);
   await chips(page).getByRole('button', { name: '점심팀 그룹 2명 넣기' }).click();
   await expect(page.getByRole('heading', { name: '함께한 사람 3명' })).toBeVisible();
   // 방의 상한(50명)에서 멈춘다.
@@ -241,7 +242,8 @@ test('자주 쓰는 참여자와 그룹: 저장해 두고 방 만들기와 빠�
   await page.getByRole('button', { name: '새로 계산' }).click();
   await confirmIn(page, '모두 지우기');
   await expect(page.getByText('모두 지웠어요.')).toBeVisible();
-  await expect(page.getByRole('heading', { name: '함께한 사람 1명' })).toBeVisible();
+  // 새 계산은 인원부터 다시 고른다.
+  await expect(page.getByRole('group', { name: '인원' })).toContainText('4명');
 });
 
 test('보안 헤더: 화면 파일에 CSP 와 프레임 차단이 붙고, 앱은 그 안에서 큰 엑셀까지 읽는다', async ({

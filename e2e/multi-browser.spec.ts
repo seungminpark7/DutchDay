@@ -4,14 +4,14 @@ import type { Page } from '@playwright/test';
 import {
   addExpense,
   createRoom,
+  expectCleanLayout,
   joinRoom,
   newPhone,
+  openQuick,
   openTab,
   registerHostAccount,
 } from './helpers';
 
-/** 이보다 좁으면 손가락으로 누르는 화면으로 본다. */
-const MOBILE_MAX_WIDTH = 700;
 const LONG_NAME = '아주긴닉네임을가진친구';
 
 function watchErrors(page: Page, errors: string[]): void {
@@ -19,48 +19,6 @@ function watchErrors(page: Page, errors: string[]): void {
     if (message.type() === 'error') errors.push(message.text());
   });
   page.on('pageerror', (error) => errors.push(error.message));
-}
-
-/** 지금 화면(시트가 열려 있으면 시트)의 가로 넘침과 작은 터치 영역. */
-async function expectCleanLayout(page: Page, screen: string): Promise<void> {
-  const found = await page.evaluate((mobileMaxWidth) => {
-    const root = document.querySelector('[role=dialog]') ?? document.body;
-    const overflow: string[] = [];
-    const small: string[] = [];
-    const width = document.documentElement.clientWidth;
-    for (const element of [
-      document.documentElement,
-      ...root.querySelectorAll('.overflow-y-auto'),
-    ]) {
-      if (element.scrollWidth > element.clientWidth) {
-        overflow.push(`${element.tagName} ${element.scrollWidth}>${element.clientWidth}`);
-      }
-    }
-    for (const element of root.querySelectorAll('*')) {
-      const box = element.getBoundingClientRect();
-      if (box.width > 0 && (box.right > width + 1 || box.left < -1)) {
-        overflow.push(`${element.tagName} "${element.textContent?.trim().slice(0, 30) ?? ''}"`);
-      }
-    }
-    const controls =
-      'button, a[href], input:not([type=hidden]), select, textarea, summary, [role=tab], [role=switch]';
-    for (const element of window.innerWidth < mobileMaxWidth
-      ? root.querySelectorAll<HTMLInputElement>(controls)
-      : []) {
-      // 체크박스는 감싼 label 전체가 눌린다.
-      const target = element.type === 'checkbox' ? (element.closest('label') ?? element) : element;
-      const box = target.getBoundingClientRect();
-      if (box.width === 0 && box.height === 0) continue;
-      // 소수점 배율에서 43.99 로 재는 엔진이 있다.
-      if (box.width < 43.5 || box.height < 43.5) {
-        const name = element.getAttribute('aria-label') ?? element.textContent?.trim() ?? '';
-        small.push(`${element.tagName} "${name.slice(0, 30)}" ${box.width}x${box.height}`);
-      }
-    }
-    return { overflow: overflow.slice(0, 10), small };
-  }, MOBILE_MAX_WIDTH);
-  expect.soft(found.overflow, `${screen}: 가로 넘침`).toEqual([]);
-  expect.soft(found.small, `${screen}: 44px 미만 터치 영역`).toEqual([]);
 }
 
 test('홈과 빠른 N빵', async ({ page }) => {
@@ -77,6 +35,11 @@ test('홈과 빠른 N빵', async ({ page }) => {
 
   await page.getByRole('link', { name: /빠른 N빵/ }).click();
   await expect(page.getByRole('heading', { name: '빠른 N빵' })).toBeVisible();
+  await expectCleanLayout(page, '빠른 N빵 · 인원');
+  await page.getByRole('button', { name: '이름 넣고 시작' }).click();
+  await expectCleanLayout(page, '빠른 N빵 · 이름');
+  await page.getByRole('button', { name: '뒤로' }).click();
+  await openQuick(page);
   for (const name of ['민수', LONG_NAME]) {
     await page.getByLabel('사람 추가').fill(name);
     await page.getByLabel('사람 추가').press('Enter');

@@ -16,7 +16,7 @@ import {
 
 const PASSWORD = 'e2e-password';
 const NEW_PASSWORD = 'e2e-password-2';
-const MERGE = '이 기기의 최근 방·저장 계좌·자주 쓰는 참여자를 계정에 합치기';
+const MERGE = '이 기기 기록을 계정에 함께 저장';
 let sequence = 0;
 const newName = (): string => `e2e${Date.now().toString(36)}${(sequence += 1)}`;
 
@@ -127,6 +127,7 @@ test('합치기를 고르면 비로그인 방과 계좌를 다른 브라우저�
   // 로그인한 기기에는 계좌를 적지 않는다.
   expect(await storageDump(laptop.page)).not.toContain(FAKE_ACCOUNT);
   await laptop.page.getByRole('button', { name: '닫기' }).click();
+  await expect(accountSheet(laptop.page)).toBeHidden();
   const settings = await openSettings(laptop.page);
   await expect(settings.getByRole('button', { name: '총무 링크 복사 (백업용)' })).toBeVisible();
   await expect(settings).toContainText('총무 링크는 내 계정에 저장돼요.');
@@ -292,6 +293,7 @@ test('새 계정의 아이디·비밀번호 규칙과 보기 버튼', async ({ p
   // 닫았다 열어도 가려져 있고 적은 값도 남지 않는다.
   await sheet.getByRole('button', { name: '비밀번호 보기' }).click();
   await sheet.getByRole('button', { name: '닫기' }).click();
+  await expect(sheet).toBeHidden();
   await signedOut(page).click();
   await expect(password).toHaveAttribute('type', 'password');
   await expect(password).toHaveValue('');
@@ -416,6 +418,7 @@ test('저장한 계좌: 5개까지, 대표가 먼저, 방마다 골라 불러온
     const form = await store(bank, bank === '우리');
     await expect(form.getByLabel('예금주')).toHaveCount(0);
     await page.getByRole('button', { name: '닫기' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
   }
   // 여섯 번째는 방에 저장하기 전에 막는다.
   const full = await store('기업', false);

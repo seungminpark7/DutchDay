@@ -25,7 +25,7 @@ import { useTask } from '../hooks';
 import { account } from '../services';
 import { showToast } from '../toasts';
 
-const MERGE_LABEL = '이 기기의 최근 방·저장 계좌·자주 쓰는 참여자를 계정에 합치기';
+const MERGE_LABEL = '이 기기 기록을 계정에 함께 저장';
 
 const MODES = [
   { value: 'signIn', label: '로그인' },
@@ -105,11 +105,9 @@ function SignInForm({
             비밀번호를 다시 정했어요. 새 비밀번호로 로그인해 주세요.
           </p>
         )}
-        <p className="text-sm text-sub">
-          로그인하지 않아도 모든 기능을 쓸 수 있어요. 로그인하면 최근 정산 방, 저장한 계좌, 자주
-          쓰는 참여자가 다른 기기에서도 이어져요.
-        </p>
+        <p className="text-sm text-sub">로그인하면 다른 기기에서도 방·계좌·참여자가 이어져요.</p>
         <Segmented
+          hideLabel
           label="로그인 방법"
           value={mode}
           options={MODES}
@@ -129,7 +127,7 @@ function SignInForm({
           label="비밀번호"
           name="password"
           autoComplete={joining ? 'new-password' : 'current-password'}
-          placeholder="8자 이상"
+          placeholder={joining ? '8자 이상' : '비밀번호 입력'}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
         />
@@ -150,7 +148,7 @@ function SignInForm({
         {hasLocalData && (
           <Checkbox
             label={MERGE_LABEL}
-            hint="나만 쓰는 기기일 때만 켜 주세요. 켜지 않으면 계정에 보내지 않고 이 기기에만 남겨요."
+            hint="내 폰일 때만 체크하세요. 체크하지 않으면 이 기기 기록은 계정에 섞이지 않아요."
             checked={merge}
             onChange={setMerge}
           />
@@ -585,8 +583,10 @@ export function AccountSheet({
 
   return (
     <Sheet
-      title={username ?? (view === 'recover' ? '비밀번호 다시 정하기' : '로그인 (선택)')}
+      title={username ?? (view === 'recover' ? '비밀번호 다시 정하기' : '로그인')}
       onClose={close}
+      // 복구 코드를 보관하기 전에는 닫기를 거절한다.
+      animateClose={view !== 'code' || confirmed}
     >
       {content()}
     </Sheet>

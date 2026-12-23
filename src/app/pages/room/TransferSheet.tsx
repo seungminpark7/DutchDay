@@ -16,7 +16,8 @@ import { copyNow } from '../../clipboard';
 import { AmountInput } from '../../components/AmountInput';
 import { CopyButton } from '../../components/CopyButton';
 import { Sheet } from '../../components/Sheet';
-import { Button, ErrorText, Won } from '../../components/ui';
+import { TossQr } from '../../components/TossQr';
+import { Button, Chip, ErrorText, Won } from '../../components/ui';
 import { api } from '../../services';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
@@ -55,6 +56,8 @@ export function TransferSheet({
   const [error, setError] = useState<string | null>(null);
   const [question, setQuestion] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 마주 앉아 있으면 상대에게 QR 을 보여 준다. */
+  const [showQr, setShowQr] = useState(false);
   const running = useRef(false);
   /** 토스·카카오페이를 열며 복사한 금액. 돌아오면 이 금액을 보냈는지 묻는다. */
   const opened = useRef<number | null>(null);
@@ -114,6 +117,8 @@ export function TransferSheet({
           ? `남은 금액 ${formatWon(question.offered)}까지만 적을 수 있어요.`
           : null;
   const url = account && amount > 0 ? tossUrl(account.bank_name, account.account_no, amount) : null;
+  const qr = showQr && url !== null;
+  const sender = view.settlement.balances.find((row) => row.member_id === from);
 
   const record = async (): Promise<void> => {
     if (running.current || !sheet || !question || problem !== null) return;
@@ -175,7 +180,17 @@ export function TransferSheet({
               이미 <Won amount={line.pending_krw} />이 확인 대기 중이에요.
             </p>
           )}
-          {account ? (
+          {url !== null && (
+            <div role="group" aria-label="보기" className="grid grid-cols-2 gap-2">
+              <Chip selected={!qr} onClick={() => setShowQr(false)}>
+                송금 · 복사
+              </Chip>
+              <Chip selected={qr} onClick={() => setShowQr(true)}>
+                QR 보여주기
+              </Chip>
+            </div>
+          )}
+          {qr ? null : account ? (
             <div className="flex flex-col gap-1 rounded-xl bg-page p-3">
               <p className="font-bold">
                 {account.bank_name} {account.account_no}
@@ -197,10 +212,32 @@ export function TransferSheet({
               계좌예요. 맞는 계좌인지 확인해 주세요.
             </p>
           )}
-          {account && url && (
+          {qr && account && url && (
+            <TossQr url={url} amountKrw={amount}>
+              <p className="font-semibold">
+                {fromName} → {toName}
+              </p>
+              <p className="text-sm">
+                {account.bank_name} · 예금주 {account.account_holder}
+              </p>
+              {sender && (
+                <p className="text-sm text-sub">
+                  {fromName}: 낸 돈 <Won amount={sender.paid_krw} /> · 분담{' '}
+                  <Won amount={sender.share_krw} />
+                  {sender.sent_krw > 0 && (
+                    <>
+                      {' '}
+                      · 보낸 돈 <Won amount={sender.sent_krw} />
+                    </>
+                  )}
+                </p>
+              )}
+            </TossQr>
+          )}
+          {!qr && account && url && (
             <a
               href={url}
-              className="flex min-h-13 items-center justify-center rounded-xl bg-primary text-[19px] font-bold text-white"
+              className="flex min-h-13 items-center justify-center rounded-xl bg-primary text-[19px] font-bold text-white transition-transform duration-200 active:scale-[0.98]"
               onClick={() => {
                 // 링크가 열리기 전에 먼저 복사한다.
                 copyNow(transferClipboard(account.bank_name, account.account_no, amount));
@@ -210,7 +247,7 @@ export function TransferSheet({
               토스로 송금
             </a>
           )}
-          {kakao && kakaoLink && amount > 0 && (
+          {!qr && kakao && kakaoLink && amount > 0 && (
             <>
               {changedRecently(kakao.updated_at, loaded.at) && (
                 <p
@@ -238,8 +275,8 @@ export function TransferSheet({
               </p>
             </>
           )}
-          {account && <CopyButton label="계좌번호 복사" text={account.account_no} />}
-          {amount > 0 && <CopyButton label="금액 복사" text={String(amount)} />}
+          {!qr && account && <CopyButton label="계좌번호 복사" text={account.account_no} />}
+          {!qr && amount > 0 && <CopyButton label="금액 복사" text={String(amount)} />}
           {amount > 0 && <Button onClick={() => setQuestion(asking(amount))}>송금했어요</Button>}
         </>
       )}

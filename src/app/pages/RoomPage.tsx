@@ -197,10 +197,11 @@ function Room({ roomId }: { roomId: string }) {
               />
             )}
             <div
+              key={tab}
               role="tabpanel"
               id={`panel-${tab}`}
               aria-labelledby={`tab-${tab}`}
-              className="flex flex-col gap-3"
+              className="flex animate-fade flex-col gap-3"
             >
               {tab === 'expenses' ? (
                 <ExpensesTab

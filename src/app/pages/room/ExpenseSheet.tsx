@@ -14,6 +14,7 @@ import {
   NEW_EXPENSE,
   newDraft,
   participantsOf,
+  previewShares,
   resumeDraft,
   selectableMembers,
 } from '../../../lib/expense-form';
@@ -22,6 +23,7 @@ import { formatForeign, parseForeign } from '../../../lib/currency';
 import { localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
+import { perPersonLabel } from '../../../lib/per-person';
 import { fillFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
 import { activeMembers, canEditExpense, hostId, isPending, poolOf } from '../../../lib/room-view';
 import { TITLE_MAX } from '../../../lib/text';
@@ -152,6 +154,8 @@ export function ExpenseSheet({
   const { form } = draft;
   const participants = participantsOf(form, members);
   const applied = more ? [] : appliedOptions(form, members);
+  const shares = form.splitType === 'equal' ? previewShares(form, members) : null;
+  const perPerson = shares && perPersonLabel([...shares.values()]);
   const locked = view.room.is_locked;
   /** 열어 둔 사이에 총무가 승인했으면 참여자는 더 고칠 수 없다. */
   const editable = expense ? canEditExpense(view.room, isHost, expense) : !locked;
@@ -310,7 +314,7 @@ export function ExpenseSheet({
       )}
       {!locked && !editable && (
         <p role="status" className="font-semibold text-accent">
-          승인된 지출이나 다른 사람이 올린 지출은 총무만 고칠 수 있어요. 총무에게 부탁해 주세요.
+          이 지출은 총무만 고칠 수 있어요. 총무에게 부탁해 주세요.
         </p>
       )}
       {editable && (needsApproval || (expense && isPending(expense))) && (
@@ -410,6 +414,11 @@ export function ExpenseSheet({
             );
           })}
         </div>
+        {perPerson && (
+          <p role="status" aria-label="1인당 금액" className="font-bold text-accent">
+            {perPerson}
+          </p>
+        )}
       </div>
       <button
         type="button"

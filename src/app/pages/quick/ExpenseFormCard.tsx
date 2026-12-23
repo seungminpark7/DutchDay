@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { splitExpense } from '../../../core/calc';
+import { parseAmount } from '../../../lib/amount';
 import { localDate } from '../../../lib/format';
 import { isSubmitEnter } from '../../../lib/ime';
+import { perPersonLabel } from '../../../lib/per-person';
 import { emptyForm, exactRemainder, nextRoundLabel, submitExpense } from '../../../lib/quick';
 import type { ExpenseForm } from '../../../lib/quick';
 import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
@@ -25,6 +28,16 @@ export function ExpenseFormCard() {
   const payerId = form.payerId || members[0]?.id;
   const participants = members.filter((member) => !form.excludedIds.includes(member.id));
   const remainder = exactRemainder(draft);
+  const amount = parseAmount(form.amount) ?? 0;
+  const perPerson =
+    form.splitType === 'equal' && amount > 0 && participants.length > 0
+      ? perPersonLabel(
+          splitExpense(amount, {
+            method: 'equal',
+            memberIds: participants.map((member) => member.id),
+          }).map((share) => share.amountKrw),
+        )
+      : null;
 
   // 지출 목록의 '수정'은 화면 밖 위쪽의 입력 칸을 채우므로 그곳으로 데려간다.
   const card = useRef<HTMLElement>(null);
@@ -107,6 +120,11 @@ export function ExpenseFormCard() {
             </Chip>
           ))}
         </div>
+        {perPerson && (
+          <p role="status" aria-label="1인당 금액" className="font-bold text-accent">
+            {perPerson}
+          </p>
+        )}
       </div>
       <Segmented
         label="나누기"

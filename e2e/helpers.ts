@@ -164,7 +164,7 @@ export function watchErrors(page: Page): string[] {
 }
 
 export async function openSettings(page: Page) {
-  await page.getByRole('button', { name: '설정' }).click();
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   return page.getByRole('dialog', { name: '설정' });
 }
 
@@ -173,3 +173,58 @@ export const comeBack = (page: Page): Promise<void> =>
   page.evaluate(() => {
     document.dispatchEvent(new Event('visibilitychange'));
   });
+
+/** 빠른 N빵의 첫 화면(인원 고르기)을 지나 나 혼자 있는 입력 화면을 연다. */
+export async function openQuick(page: Page): Promise<void> {
+  if (!page.url().endsWith('/#/quick')) await page.goto('/#/quick');
+  const less = page.getByRole('button', { name: '인원 줄이기' });
+  await less.click();
+  await less.click();
+  await page.getByRole('button', { name: '바로 시작' }).click();
+  await page.getByRole('button', { name: '친구 1 빼기' }).click();
+}
+
+/** 이보다 좁으면 손가락으로 누르는 화면으로 본다. */
+const MOBILE_MAX_WIDTH = 700;
+
+/** 지금 화면(시트가 열려 있으면 시트)의 가로 넘침과 작은 터치 영역. */
+export async function expectCleanLayout(page: Page, screen: string): Promise<void> {
+  const found = await page.evaluate((mobileMaxWidth) => {
+    const root = document.querySelector('[role=dialog]') ?? document.body;
+    const overflow: string[] = [];
+    const small: string[] = [];
+    const width = document.documentElement.clientWidth;
+    for (const element of [
+      document.documentElement,
+      ...root.querySelectorAll('.overflow-y-auto'),
+    ]) {
+      if (element.scrollWidth > element.clientWidth) {
+        overflow.push(`${element.tagName} ${element.scrollWidth}>${element.clientWidth}`);
+      }
+    }
+    for (const element of root.querySelectorAll('*')) {
+      const box = element.getBoundingClientRect();
+      if (box.width > 0 && (box.right > width + 1 || box.left < -1)) {
+        overflow.push(`${element.tagName} "${element.textContent?.trim().slice(0, 30) ?? ''}"`);
+      }
+    }
+    const controls =
+      'button, a[href], input:not([type=hidden]), select, textarea, summary, [role=tab], [role=switch]';
+    for (const element of window.innerWidth < mobileMaxWidth
+      ? root.querySelectorAll<HTMLInputElement>(controls)
+      : []) {
+      // 체크박스는 감싼 label 전체가 눌린다.
+      const target = element.type === 'checkbox' ? (element.closest('label') ?? element) : element;
+      const box = target.getBoundingClientRect();
+      if (box.width === 0 && box.height === 0) continue;
+      // 소수점 배율에서 43.99 로 재는 엔진이 있다.
+      if (box.width < 43.5 || box.height < 43.5) {
+        const name = element.getAttribute('aria-label') ?? element.textContent?.trim() ?? '';
+        small.push(`${element.tagName} "${name.slice(0, 30)}" ${box.width}x${box.height}`);
+      }
+    }
+    return { overflow: overflow.slice(0, 10), small };
+  }, MOBILE_MAX_WIDTH);
+  expect.soft(found.overflow, `${screen}: 가로 넘침`).toEqual([]);
+  expect.soft(found.small, `${screen}: 44px 미만 터치 영역`).toEqual([]);
+}

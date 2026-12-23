@@ -9,6 +9,9 @@ import type {
 } from 'react';
 import { formatWon } from '../../lib/format';
 
+/** 누르는 순간 살짝 눌리는 느낌. 동작 줄이기를 켠 기기에서는 styles.css 가 전환을 끈다. */
+export const PRESS = 'transition-transform duration-200 enabled:active:scale-[0.98]';
+
 /**
  * primary 는 흰 글자 대 #3182F6 대비가 3.7:1 이라, WCAG 의 큰 글자 기준(19px 굵게, 3:1)으로 쓴다.
  * 모든 버튼과 입력은 터치 영역 44px 이상이다.
@@ -28,7 +31,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={`min-w-11 rounded-xl px-4 ${BUTTON_STYLES[variant]} ${className}`}
+      className={`min-w-11 rounded-xl px-4 ${PRESS} ${BUTTON_STYLES[variant]} ${className}`}
       {...props}
     />
   );
@@ -60,7 +63,7 @@ export function Card({
   ref?: Ref<HTMLElement>;
 }) {
   return (
-    <section ref={ref} className="rounded-2xl bg-card p-4">
+    <section ref={ref} className="animate-rise rounded-2xl bg-card p-4">
       {title !== undefined && <h2 className="mb-3 text-lg font-bold">{title}</h2>}
       <div className="flex flex-col gap-3">{children}</div>
     </section>
@@ -124,7 +127,7 @@ export function Chip({
     <button
       type="button"
       aria-pressed={selected}
-      className={`min-h-11 min-w-11 rounded-full border px-4 font-semibold ${
+      className={`min-h-11 min-w-11 rounded-full border px-4 font-semibold ${PRESS} ${
         selected ? 'border-accent bg-accent text-white' : 'border-line bg-card text-sub'
       }`}
       {...props}
@@ -137,15 +140,18 @@ export function Segmented<T extends string | number>({
   value,
   options,
   onChange,
+  hideLabel = false,
 }: {
   label: string;
+  /** 눈에 보이는 이름표를 뺀다. 묶음의 접근성 이름은 남는다. */
+  hideLabel?: boolean;
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
 }) {
   return (
     <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2">
-      <span className="w-full text-sm font-semibold text-sub">{label}</span>
+      {!hideLabel && <span className="w-full text-sm font-semibold text-sub">{label}</span>}
       {options.map((option) => (
         <Chip
           key={option.value}

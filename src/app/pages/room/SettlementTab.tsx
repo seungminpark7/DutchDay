@@ -6,6 +6,7 @@ import type {
   TransferType,
 } from '../../../lib/api-types';
 import { formatWon, localDate } from '../../../lib/format';
+import { groupByMe, heroOf } from '../../../lib/hero';
 import { createToken } from '../../../lib/ids';
 import { buildGroupMessage, buildPersonalMessage } from '../../../lib/messages';
 import {
@@ -23,8 +24,11 @@ import {
   transferLabel,
   unpaidOf,
 } from '../../../lib/room-view';
+import { roomShareCard } from '../../../lib/share-card-data';
 import { ConfirmButton } from '../../components/Confirm';
 import { CopyButton } from '../../components/CopyButton';
+import { HeroAmount } from '../../components/Hero';
+import { ShareImageButton } from '../../components/ShareImage';
 import { Button, Card, ErrorText, Switch, Won } from '../../components/ui';
 import { api } from '../../services';
 import { showToast } from '../../toasts';
@@ -86,15 +90,23 @@ function MyShare({ session, onPickName }: { session: RoomSession; onPickName: ()
     );
   }
   const adjusted = balance.net_krw - balance.raw_net_krw;
+  const hero = heroOf(
+    view.settlement.transfers
+      .filter((line) => unpaidOf(line) > 0)
+      .map((line) => ({
+        fromId: line.from_member_id,
+        toId: line.to_member_id,
+        remainingKrw: line.remaining_krw,
+      })),
+    me,
+    balance.net_krw,
+    view.room.is_locked && isSettled(view.settlement.transfers, me),
+  );
   return (
     <Card title={`내 몫 · ${memberName(view.members, me)}`}>
-      <p className="text-2xl">
-        <Net
-          net={balance.net_krw}
-          settled={view.room.is_locked && isSettled(view.settlement.transfers, me)}
-        />
+      <HeroAmount hero={hero}>
         <PendingNote amount={pendingOf(view.settlement.transfers, me)} />
-      </p>
+      </HeroAmount>
       <dl className="grid grid-cols-2 gap-x-3 text-sm text-sub">
         <dt>내가 낸 돈</dt>
         <dd className="text-right">
@@ -237,9 +249,7 @@ function PoolCard({ session: { view }, onRecord }: { session: RoomSession; onRec
           ))}
         </dl>
       ) : (
-        <p className="text-sm text-sub">
-          여행 전에 모은 회비나 먼저 보낸 돈이 있으면 적어 주세요. 정산할 때 빼 드려요.
-        </p>
+        <p className="text-sm text-sub">미리 모은 회비나 먼저 보낸 돈이 있으면 적어 주세요.</p>
       )}
       {left < 0 && (
         <p className="text-sm font-semibold text-send">
@@ -356,12 +366,10 @@ function ShareMessages({ session }: { session: RoomSession }) {
   return (
     <>
       <Card title="전달 메시지">
-        <p className="text-sm text-sub">
-          링크를 열지 않는 사람에게도 정산 내용을 붙여넣어 보낼 수 있어요.
-        </p>
+        <p className="text-sm text-sub">링크 없이도 글이나 표로 보낼 수 있어요.</p>
         <Switch
           label="계좌번호 · 카카오페이 링크 넣기"
-          description="복사하는 글에만 넣고 저장하지 않아요."
+          description="복사하는 글과 표에만 넣고 저장하지 않아요."
           checked={withAccounts}
           onChange={setWithAccounts}
         />
@@ -382,6 +390,13 @@ function ShareMessages({ session }: { session: RoomSession }) {
           variant="primary"
           disabled={pending}
           text={buildGroupMessage(view, { includeItems: withItems, payInfo })}
+        />
+        <ShareImageButton
+          accounts={withAccounts}
+          pending={pending}
+          build={(includeItems) =>
+            roomShareCard(view, { includeItems, payInfo, today: localDate(new Date()) })
+          }
         />
       </Card>
       <Card title="전체 잔액">
@@ -490,8 +505,8 @@ export function SettlementTab({
               </>
             ) : (
               <p className="text-sm text-sub">
-                확정 전이라 지출이 바뀌면 금액도 바뀌어요.
-                {isHost && ' 송금을 받기 전에 설정에서 정산을 확정해 주세요.'}
+                확정 전이라 금액이 바뀔 수 있어요.
+                {isHost && ' 받기 전에 설정에서 확정하세요.'}
               </p>
             )}
             {isHost && !room.is_locked ? (
@@ -529,16 +544,30 @@ export function SettlementTab({
             {lines.length === 0 ? (
               <p className="text-sub">보낼 돈이 없어요.</p>
             ) : (
-              <ul className="flex flex-col gap-2">
-                {lines.map((line) => (
-                  <PlanLine
-                    key={`${line.from_member_id}>${line.to_member_id}`}
-                    session={session}
-                    line={line}
-                    onSend={onSend}
-                  />
-                ))}
-              </ul>
+              groupByMe(lines, session.me, (line) => ({
+                fromId: line.from_member_id,
+                toId: line.to_member_id,
+              })).map((group) => (
+                <section
+                  key={group.title}
+                  aria-label={group.title ?? '송금'}
+                  className="flex flex-col gap-2"
+                >
+                  {group.title !== null && (
+                    <h3 className="text-sm font-bold text-sub">{group.title}</h3>
+                  )}
+                  <ul className="flex flex-col gap-2">
+                    {group.lines.map((line) => (
+                      <PlanLine
+                        key={`${line.from_member_id}>${line.to_member_id}`}
+                        session={session}
+                        line={line}
+                        onSend={onSend}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))
             )}
           </Card>
           <PoolCard session={session} onRecord={onRecord} />
