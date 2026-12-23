@@ -169,7 +169,7 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   const summary = quickSummary(draft, title);
   const { balances, transfers, rounding, text, name } = summary;
   const meId = draft.members[0]?.id ?? '';
-  // 빠른 N빵에는 계좌를 적는 칸이 없다. 저장해 둔 대표 계좌가 있으면 내가 받을 때 쓴다.
+  // 빠른 정산에는 계좌를 적는 칸이 없다. 저장해 둔 대표 계좌가 있으면 내가 받을 때 쓴다.
   const account = usePresets(savedAccounts).value[0] ?? null;
   const receiving = transfers.some((line) => line.toId === meId);
   const [withAccount, setWithAccount] = useState(false);

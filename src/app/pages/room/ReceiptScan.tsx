@@ -27,7 +27,7 @@ export function ReceiptScan({
   onStart,
   onDraft,
 }: {
-  /** 압축한 사진을 인식에 보낸다. 방과 빠른 N빵이 부르는 주소가 다르다. */
+  /** 압축한 사진을 인식에 보낸다. 방과 빠른 정산이 부르는 주소가 다르다. */
   scan: (image: Blob, code: string | null) => Promise<{ draft: ReceiptDraft }>;
   /** 이 서버는 사용 코드를 아는 사람에게만 인식을 연다. */
   requiresCode: boolean;

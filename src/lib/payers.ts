@@ -1,4 +1,4 @@
-/** 여러 명이 나눠 낸 지출: 입력값, 남은 금액, 검증, 화면과 글에 적는 이름. 방과 빠른 N빵이 함께 쓴다. */
+/** 여러 명이 나눠 낸 지출: 입력값, 남은 금액, 검증, 화면과 글에 적는 이름. 방과 빠른 정산이 함께 쓴다. */
 import { CalcError, resolvePayers } from '../core/calc';
 import type { Payer } from '../core/calc';
 import { formatDigits, MAX_AMOUNT_KRW, parseAmount } from './amount';
@@ -17,9 +17,9 @@ export interface PayerInput {
 /** 지출 폼에서 결제자와 관련된 칸. */
 export interface PayerFields {
   readonly amount: string;
-  /** 한 명이 냈을 때의 결제자. 나눠 결제하면 첫 번째 사람과 같다. */
+  /** 한 명이 냈을 때의 결제자. 분할 결제하면 첫 번째 사람과 같다. */
   readonly payerId: string;
-  /** 나눠 결제하는 사람들을 고른 순서로. null 이면 한 명이 낸다. */
+  /** 분할 결제하는 사람들을 고른 순서로. null 이면 한 명이 낸다. */
   readonly payers: readonly PayerInput[] | null;
   /** 총액을 직접 적지 않아 결제 금액의 합으로 채우는 중이다. */
   readonly amountFromPayers: boolean;
@@ -72,11 +72,11 @@ export function checkPayers(
       ok: false,
       message:
         code === 'PAYERS_TOO_FEW'
-          ? '나눠 결제한 사람을 두 명 이상 골라 주세요.'
+          ? '분할 결제한 사람을 두 명 이상 골라 주세요.'
           : code === 'PAYER_AMOUNT_INVALID'
-            ? '나눠 결제한 사람마다 금액을 적어 주세요.'
+            ? '분할 결제한 사람마다 금액을 적어 주세요.'
             : code === 'PAYERS_SUM_MISMATCH'
-              ? '나눠 결제한 금액의 합이 지출 금액과 같아야 해요.'
+              ? '분할 결제한 금액의 합이 지출 금액과 같아야 해요.'
               : '결제한 사람을 다시 골라 주세요.',
     };
   }

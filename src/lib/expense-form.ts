@@ -171,12 +171,12 @@ export const participantsOf = (form: SheetForm, members: readonly RoomMember[]):
 export const portionOf = (form: SheetForm, member: RoomMember): number =>
   form.portions[member.member_id] ?? member.default_weight;
 
-/** 나눠 결제할 수 없는 이유. 할 수 있으면 null. 서버도 같은 규칙으로 거부한다. */
+/** 분할 결제할 수 없는 이유. 할 수 있으면 null. 서버도 같은 규칙으로 거부한다. */
 export const splitPayBlocked = (form: SheetForm): string | null =>
   form.currency !== ''
-    ? '외화 지출은 나눠 결제할 수 없어요.'
+    ? '외화 지출은 분할 결제할 수 없어요.'
     : form.fromPool
-      ? '회비에서 낸 지출은 나눠 결제할 수 없어요.'
+      ? '회비에서 낸 지출은 분할 결제할 수 없어요.'
       : null;
 
 /** 실제로 적용되는 복수 결제자. 외화·회비를 고른 동안에는 적어 둔 값을 남기되 쓰지 않는다. */

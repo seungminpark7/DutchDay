@@ -60,12 +60,12 @@ npx wrangler deploy --env preview
 - `/`와 `/sw.js`의 응답에 `Content-Security-Policy`, `X-Frame-Options: DENY`가 있고 화면이 정상으로 뜸(`public/_headers`)
 - 새 계정 → 다른 세션에서 로그인 → 방 목록·계좌·참여자 조회 → 복구 코드로 비밀번호 재설정 → 옛 세션 401 → 계정 삭제. 로그인 요청의 CPU 시간이 10ms 안인지 Dashboard에서 본다(§3.1)
 - Dashboard에서 Preview Worker에 Cron이 없음
-- 나눠 결제한 지출을 추가 → 방 조회의 `payers`와 전체 잔액 확인 → 한 명 결제로 고치면 `payers`가 사라짐
+- 분할 결제한 지출을 추가 → 방 조회의 `payers`와 전체 잔액 확인 → 한 명 결제로 고치면 `payers`가 사라짐
 - 휴대폰 브라우저: 메인 화면 맨 아래 '홈 화면에 앱처럼 추가하기'가 보이고, 추가한 앱으로 열면 사라짐. 강제 다크모드에서 로고 글자가 읽힘
 
 ### 3.1 마이그레이션 0003~0007과 로그인
 
-- 0003은 컬럼만 더한다. 기존 방은 승인 꺼짐, 기존 지출은 `approved`다. 0004는 새 테이블만 만든다. 0005는 `users`에 복구 코드 컬럼, `expenses`에 `author_key_hash`를 더하고 `user_people`을 만든다. 0006(`ocr_calls`)과 0007(`expense_payers`)은 새 테이블만 만든다. 모두 옛 Worker와 함께 있어도 문제가 없다. 0007 뒤에 Worker를 0006 이전으로 되돌리면 나눠 결제한 지출이 대표 결제자가 전액 낸 것으로 계산되므로 되돌리지 않는다.
+- 0003은 컬럼만 더한다. 기존 방은 승인 꺼짐, 기존 지출은 `approved`다. 0004는 새 테이블만 만든다. 0005는 `users`에 복구 코드 컬럼, `expenses`에 `author_key_hash`를 더하고 `user_people`을 만든다. 0006(`ocr_calls`)과 0007(`expense_payers`)은 새 테이블만 만든다. 모두 옛 Worker와 함께 있어도 문제가 없다. 0007 뒤에 Worker를 0006 이전으로 되돌리면 분할 결제한 지출이 대표 결제자가 전액 낸 것으로 계산되므로 되돌리지 않는다.
 - 확인: `npx wrangler d1 migrations list DB --env preview --remote`에 남은 것이 없어야 한다.
 - 로그인에는 시크릿이나 `wrangler.toml` 설정이 필요 없다. 비밀번호 해싱은 `src/worker/vault.ts`의 `PASSWORD_ITERATIONS`(15,000회)이며 무료 플랜의 CPU 10ms에 여유를 둔 값이다. 계정마다 횟수를 저장하므로 25,000회로 만든 기존 계정은 그대로 로그인된다.
 - CPU 실측(2026-12-23). PBKDF2 한 번: 개발 컨테이너의 Node에서 15,000회 2.6ms, 25,000회 4.1ms, 600,000회 93ms. Preview Worker 전체 요청(25,000회일 때, 시간별 361건): P50 2.2~4.9ms, P90 3.9~9.0ms, P99 7.8~11.7ms. 로그인이 섞인 시간의 P99가 10ms를 넘어 15,000회로 낮췄다. 배포 뒤 Dashboard의 CPU Time에서 다시 확인한다.
@@ -98,7 +98,7 @@ npx wrangler deploy --env production
 | 이름 | 종류 | 없을 때 |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | 시크릿 | 영수증 인식이 꺼진다 |
-| `OCR_ACCESS_CODE` | 시크릿 | 방에 들어온 누구나, 빠른 N빵에서는 방 없이 누구나 인식을 쓴다 |
+| `OCR_ACCESS_CODE` | 시크릿 | 방에 들어온 누구나, 빠른 정산에서는 방 없이 누구나 인식을 쓴다 |
 | `GEMINI_MODELS` | 변수 | `GEMINI_MODEL`, 그것도 없으면 코드의 기본 체인 |
 
 ### 5.1 API 키

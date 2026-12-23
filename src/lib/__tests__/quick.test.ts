@@ -37,7 +37,7 @@ const nets = (draft: QuickDraft): number[] => {
   return draft.members.map(({ id }) => balances.find((item) => item.memberId === id)?.net ?? NaN);
 };
 
-describe('빠른 N빵 로컬 계산', () => {
+describe('빠른 정산 로컬 계산', () => {
   it('참여자 전원이 기본이고 결제자는 나다', () => {
     const draft = spend(withMembers('지영', '민수'), { amount: '30,000' });
     expect(draft.expenses[0]).toMatchObject({
@@ -140,7 +140,7 @@ describe('빠른 N빵 로컬 계산', () => {
   });
 });
 
-describe('빠른 N빵 나눠 결제', () => {
+describe('빠른 정산 분할 결제', () => {
   const base = withMembers('지영', '민수');
   const [, jiyoung = '', minsu = ''] = base.members.map(({ id }) => id);
   const split = (draft: QuickDraft = base) =>

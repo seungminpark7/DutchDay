@@ -8,6 +8,7 @@ import { INPUT_CLASS } from './ui';
 
 export function AmountInput({
   label,
+  ariaLabel = label,
   value,
   onChange,
   onEnter,
@@ -16,6 +17,8 @@ export function AmountInput({
   autoFocus = false,
 }: {
   label: string;
+  /** 보이는 이름표가 짧을 때 읽어 줄 전체 이름. */
+  ariaLabel?: string;
   value: string;
   onChange: (value: string) => void;
   onEnter?: () => void;
@@ -35,7 +38,7 @@ export function AmountInput({
             type="text"
             autoFocus={autoFocus}
             inputMode="numeric"
-            aria-label={label}
+            aria-label={ariaLabel}
             aria-describedby={spoken === '' ? undefined : hintId}
             autoComplete="off"
             enterKeyHint="done"

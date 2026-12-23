@@ -14,7 +14,7 @@ const DIGIT_RUN = /\d(?:[- ]?\d){8,}/;
 const withoutTokens = (dump: string): string => dump.replace(/"[A-Za-z0-9_-]{22,86}"/g, '""');
 
 describe('localStorage 에 계좌번호를 남기지 않는다', () => {
-  it('빠른 N빵 임시 저장의 모든 글자 칸을 가린다', () => {
+  it('빠른 정산 임시 저장의 모든 글자 칸을 가린다', () => {
     for (const account of ACCOUNTS) {
       const backend = memoryStore();
       const storage = createJsonStorage(backend);

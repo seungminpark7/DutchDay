@@ -90,7 +90,7 @@ async function newRoom(host: Page): Promise<Room> {
   return room;
 }
 
-test('1) 빠른 N빵 승격: 응답을 잃고 다시 보내도 방은 하나고 차수·제외자가 남는다', async ({
+test('1) 빠른 정산 승격: 응답을 잃고 다시 보내도 방은 하나고 차수·제외자가 남는다', async ({
   host,
   guestA,
 }) => {
@@ -170,7 +170,7 @@ test('1) 빠른 N빵 승격: 응답을 잃고 다시 보내도 방은 하나고 
   ]);
 
   await host.goto('/');
-  await expect(host.getByRole('link', { name: /N빵.*총무/ })).toHaveCount(1);
+  await expect(host.getByRole('link', { name: /정산.*총무/ })).toHaveCount(1);
 
   await joinRoom(guestA, room, '수진');
   await expect(expenseRow(guestA, '고기')).toContainText('2명');

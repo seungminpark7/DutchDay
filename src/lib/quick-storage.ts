@@ -1,4 +1,4 @@
-/** 빠른 N빵 임시 저장. 저장할 필드를 하나씩 옮기고 글자 값은 계좌번호 꼴을 가린다. */
+/** 빠른 정산 임시 저장. 저장할 필드를 하나씩 옮기고 글자 값은 계좌번호 꼴을 가린다. */
 import { isToken } from './ids';
 import { cleanPayers } from './payers';
 import type { PublishPlan } from './publish';

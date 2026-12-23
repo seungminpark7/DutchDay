@@ -174,7 +174,7 @@ export const comeBack = (page: Page): Promise<void> =>
     document.dispatchEvent(new Event('visibilitychange'));
   });
 
-/** 빠른 N빵의 첫 화면(인원 고르기)을 지나 나 혼자 있는 입력 화면을 연다. */
+/** 빠른 정산의 첫 화면(인원 고르기)을 지나 나 혼자 있는 입력 화면을 연다. */
 export async function openQuick(page: Page): Promise<void> {
   if (!page.url().endsWith('/#/quick')) await page.goto('/#/quick');
   const less = page.getByRole('button', { name: '인원 줄이기' });

@@ -85,7 +85,7 @@ describe('layoutShareCard', () => {
   });
 
   it('파일 이름에 못 쓰는 글자를 뺀다', () => {
-    expect(cardFileName('12/23 "회식": N빵?')).toBe('DutchDay_12 23 회식 N빵.png');
+    expect(cardFileName('12/23 "회식": 정산?')).toBe('DutchDay_12 23 회식 정산.png');
     expect(cardFileName('///')).toBe('DutchDay_정산표.png');
   });
 });

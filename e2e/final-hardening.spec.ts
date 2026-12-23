@@ -190,7 +190,7 @@ test('복사 문구: 1인칭이 없고 새 섹션 제목과 환불 표기를 쓴
 const chips = (scope: Locator | Page): Locator =>
   scope.getByRole('group', { name: '자주 쓰는 참여자' });
 
-test('자주 쓰는 참여자와 그룹: 저장해 두고 방 만들기와 빠른 N빵에서 한 번에 넣는다', async ({
+test('자주 쓰는 참여자와 그룹: 저장해 두고 방 만들기와 빠른 정산에서 한 번에 넣는다', async ({
   page,
 }) => {
   await page.goto('/');

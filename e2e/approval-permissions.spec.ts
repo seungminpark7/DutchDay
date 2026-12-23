@@ -271,7 +271,7 @@ test('첫 화면 문구와 최근 방 지우기 안내', async ({ page }) => {
   await createRoom(page);
   await page.goto('/');
   await expect(page.getByText('모임·여행 정산을 가볍게')).toBeVisible();
-  await expect(page.getByRole('link', { name: /빠른 N빵/ })).toContainText(
+  await expect(page.getByRole('link', { name: /빠른 정산/ })).toContainText(
     '식사·회식·모임 바로 나누기',
   );
   await expect(page.getByRole('button', { name: /여행·모임 정산 방/ })).toContainText(

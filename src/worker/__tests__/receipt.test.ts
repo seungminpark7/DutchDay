@@ -685,7 +685,7 @@ describe('사용 코드 사전 확인 (POST /api/ocr/verify)', () => {
   });
 });
 
-describe('방 없는 인식 (빠른 N빵)', () => {
+describe('방 없는 인식 (빠른 정산)', () => {
   const CODE = 'test-code';
   interface QuickOptions {
     readonly ip?: string;

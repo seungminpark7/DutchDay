@@ -1,4 +1,4 @@
-/** 빠른 N빵: 서버 없이 src/core/calc 로 계산하는 임시 데이터. 첫 번째 참여자가 나(총무)다. */
+/** 빠른 정산: 서버 없이 src/core/calc 로 계산하는 임시 데이터. 첫 번째 참여자가 나(총무)다. */
 import { calculateSettlement, splitExpense } from '../core/calc';
 import type { SettlementResult, Split } from '../core/calc';
 import { MAX_AMOUNT_KRW, parseAmount } from './amount';

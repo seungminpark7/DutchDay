@@ -1,6 +1,6 @@
 /**
  * 자주 쓰는 참여자(최대 100명)와 그룹(최대 30개). 이름만 두며 다른 사람의 계정과 이어지지 않는다.
- * 방 만들기와 빠른 N빵에서 한 번에 넣는 데만 쓴다.
+ * 방 만들기와 빠른 정산에서 한 번에 넣는 데만 쓴다.
  */
 import type { ApiClient } from './api';
 import type { AccountView, SyncedPeople } from './api-types';

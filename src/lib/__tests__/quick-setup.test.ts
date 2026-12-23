@@ -5,7 +5,7 @@ import { clampHeadcount, fillSlots, friendSlots, isPristine, startDraft } from '
 const names = (result: ReturnType<typeof startDraft>): string[] =>
   result.ok ? result.value.members.map((member) => member.name) : [result.message];
 
-describe('빠른 N빵 인원 스테퍼', () => {
+describe('빠른 정산 인원 스테퍼', () => {
   it('2명에서 방의 상한까지만 고른다', () => {
     expect([0, 1, 4, 99].map(clampHeadcount)).toEqual([2, 2, 4, MAX_MEMBERS]);
   });

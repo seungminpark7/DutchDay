@@ -337,7 +337,7 @@ describe('지출·송금·복제', () => {
     expect(empty.room.body.members).toHaveLength(3);
   });
 
-  it('화면에서 만든 나눠 결제가 저장·복제·수정을 거쳐도 그대로다', async () => {
+  it('화면에서 만든 분할 결제가 저장·복제·수정을 거쳐도 그대로다', async () => {
     const { room, phone, keys, view, host, amy, bob, expenseId } = await setup();
     const { members } = await view();
     const send = async (patch: Partial<SheetForm>, version: number) => {
@@ -372,7 +372,7 @@ describe('지출·송금·복제', () => {
     expect((await view()).expenses[0]).not.toHaveProperty('payers');
   });
 
-  it('빠른 N빵의 나눠 결제를 공유 방으로 옮겨도 정산이 같다', async () => {
+  it('빠른 정산의 분할 결제를 공유 방으로 옮겨도 정산이 같다', async () => {
     const phone = device();
     const named = addMembers(createDraft(), ['지영', '민수']).draft;
     const [, jiyoung = '', minsu = ''] = named.members.map((member) => member.id);

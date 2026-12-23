@@ -87,7 +87,7 @@ export function fillFromReceipt(
 }
 
 /**
- * 빠른 N빵에는 내용과 원화 금액만 채운다. 외화 칸이 없으므로 외화 영수증은 금액을 비워 두고 알린다.
+ * 빠른 정산에는 내용과 원화 금액만 채운다. 외화 칸이 없으므로 외화 영수증은 금액을 비워 두고 알린다.
  * 원화 입력과 마찬가지로 읽지 못한 칸은 사용자가 적은 값이 남는다.
  */
 export function fillQuickFromReceipt({ total, currency, merchant }: ReceiptDraft): {

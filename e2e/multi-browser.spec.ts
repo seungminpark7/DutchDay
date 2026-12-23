@@ -21,7 +21,7 @@ function watchErrors(page: Page, errors: string[]): void {
   page.on('pageerror', (error) => errors.push(error.message));
 }
 
-test('홈과 빠른 N빵', async ({ page }) => {
+test('홈과 빠른 정산', async ({ page }) => {
   const errors: string[] = [];
   watchErrors(page, errors);
 
@@ -33,11 +33,11 @@ test('홈과 빠른 N빵', async ({ page }) => {
   await page.getByRole('button', { name: '추가', exact: true }).click();
   await expectCleanLayout(page, '홈 · 방 만들기');
 
-  await page.getByRole('link', { name: /빠른 N빵/ }).click();
-  await expect(page.getByRole('heading', { name: '빠른 N빵' })).toBeVisible();
-  await expectCleanLayout(page, '빠른 N빵 · 인원');
+  await page.getByRole('link', { name: /빠른 정산/ }).click();
+  await expect(page.getByRole('heading', { name: '빠른 정산' })).toBeVisible();
+  await expectCleanLayout(page, '빠른 정산 · 인원');
   await page.getByRole('button', { name: '이름 넣고 시작' }).click();
-  await expectCleanLayout(page, '빠른 N빵 · 이름');
+  await expectCleanLayout(page, '빠른 정산 · 이름');
   await page.getByRole('button', { name: '뒤로' }).click();
   await openQuick(page);
   for (const name of ['민수', LONG_NAME]) {
@@ -49,9 +49,9 @@ test('홈과 빠른 N빵', async ({ page }) => {
   await page.getByRole('button', { name: '지출 추가' }).click();
   await page.getByText('산출 근거 보기').click();
   await expect(page.getByRole('heading', { name: '정산 결과' })).toBeVisible();
-  await expectCleanLayout(page, '빠른 N빵');
+  await expectCleanLayout(page, '빠른 정산');
   await page.getByRole('button', { name: '직접 지정' }).click();
-  await expectCleanLayout(page, '빠른 N빵 · 직접 지정');
+  await expectCleanLayout(page, '빠른 정산 · 직접 지정');
 
   expect(errors).toEqual([]);
 });

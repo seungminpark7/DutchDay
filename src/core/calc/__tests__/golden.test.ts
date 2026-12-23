@@ -22,7 +22,7 @@ import type {
 } from '../index';
 import { expectCode, membersOf, settle, toBalances, toLines, toRecord } from './helpers';
 
-describe('1. 1회성 N빵', () => {
+describe('1. 1회성 정산', () => {
   it('10,000원 ÷ 3명: 나머지 1원은 member_id 가 가장 앞선 A 가 낸다', () => {
     const result = calculateSettlement({
       members: membersOf('A', 'B', 'C'),

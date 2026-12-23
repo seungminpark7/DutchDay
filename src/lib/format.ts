@@ -9,7 +9,7 @@ export function localDate(now: Date): string {
 }
 
 export function defaultQuickTitle(now: Date): string {
-  return `${now.getMonth() + 1}월 ${now.getDate()}일 N빵`;
+  return `${now.getMonth() + 1}월 ${now.getDate()}일 정산`;
 }
 
 /** 계정과 마지막으로 맞춘 시각. 오늘이 아니면 날짜도 적는다. */

@@ -26,7 +26,7 @@ export function QuickPage() {
         <Link to="/" aria-label="홈으로" className="flex size-11 items-center justify-center">
           <ChevronLeft aria-hidden />
         </Link>
-        <h1 className="mr-auto text-xl font-bold">빠른 N빵</h1>
+        <h1 className="mr-auto text-xl font-bold">빠른 정산</h1>
         {!setup && (
           <Button
             variant="plain"
