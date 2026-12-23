@@ -1,4 +1,4 @@
-/** 빠른 N빵 첫 진입: 인원만 고르면 '친구 1, 2…' 로 바로 시작한다. */
+/** 빠른 정산 첫 진입: 인원만 고르면 '친구 1, 2…' 로 바로 시작한다. */
 import { addPeople } from './people';
 import { addMember, DEFAULT_MY_NAME, MAX_MEMBERS, renameMember } from './quick';
 import type { QuickDraft, Result } from './quick';

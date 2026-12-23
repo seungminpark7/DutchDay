@@ -43,7 +43,7 @@ test('앱으로 실행 중이면 안내를 숨긴다', async ({ page }) => {
     Object.defineProperty(navigator, 'standalone', { configurable: true, value: true }),
   );
   await page.goto('/');
-  await expect(page.getByRole('link', { name: /빠른 N빵/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /빠른 정산/ })).toBeVisible();
   await expect(page.getByRole('button', { name: LABEL })).toHaveCount(0);
 });
 

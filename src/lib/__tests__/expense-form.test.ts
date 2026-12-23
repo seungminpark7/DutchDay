@@ -111,7 +111,7 @@ describe('지출 입력', () => {
     if (!result.ok) expect(result.message).toContain(message);
   });
 
-  describe('나눠 결제', () => {
+  describe('분할 결제', () => {
     const payers = [
       { id: b, amount: '7,000' },
       { id: a, amount: '3,000' },

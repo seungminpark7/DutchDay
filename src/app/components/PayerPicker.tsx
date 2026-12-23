@@ -5,7 +5,7 @@ import type { NamedPayer, PayerFields } from '../../lib/payers';
 import { AmountInput } from './AmountInput';
 import { Button, Chip, PRESS, Won } from './ui';
 
-/** 결제한 사람 한 명을 고르거나, '나눠 결제'로 여러 명과 각자 낸 금액을 적는다. */
+/** 결제한 사람 한 명을 고르거나, '분할 결제'로 여러 명과 각자 낸 금액을 적는다. */
 export function PayerPicker({
   form,
   people,
@@ -21,7 +21,7 @@ export function PayerPicker({
   /** 한 명이 낼 때 골라 둔 사람. */
   payerId: string;
   refund?: boolean;
-  /** 나눠 결제할 수 없는 이유. 있으면 전환 버튼을 끄고 한 줄로 알린다. */
+  /** 분할 결제할 수 없는 이유. 있으면 전환 버튼을 끄고 한 줄로 알린다. */
   blocked?: string | null;
   onSingle: (payerId: string) => void;
   onChange: (patch: Partial<PayerFields>) => void;
@@ -82,7 +82,7 @@ export function PayerPicker({
                 : 'border-accent bg-accent text-white'
             }`}
           >
-            {refund ? '나눠 받기' : '나눠 결제'}
+            {refund ? '나눠 받기' : '분할 결제'}
           </span>
         </button>
       </div>
@@ -152,7 +152,7 @@ export function PayerPicker({
 }
 
 /**
- * 여러 명이 낸 지출의 결제자. 두 명까지는 금액도 적고, 더 많으면 목록에서는 '지영 외 2명 나눠 결제'로 줄인다.
+ * 여러 명이 낸 지출의 결제자. 두 명까지는 금액도 적고, 더 많으면 목록에서는 '지영 외 2명 분할 결제'로 줄인다.
  * all 이면 몇 명이든 모두 적는다.
  */
 export function PayersLine({
@@ -166,7 +166,7 @@ export function PayersLine({
 }) {
   const verb = refund ? '환불받음' : '결제';
   if (!all && payers.length > 2) {
-    return `${shortPayers(payers.map((payer) => payer.name))} 나눠 ${verb}`;
+    return `${shortPayers(payers.map((payer) => payer.name))} ${refund ? '나눠' : '분할'} ${verb}`;
   }
   return (
     <>

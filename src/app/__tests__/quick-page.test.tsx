@@ -19,7 +19,7 @@ const fill = (name: string | RegExp, value: string) =>
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const stored = () => window.localStorage.getItem(STORAGE_KEYS.quickDraft) ?? '';
 
-describe('빠른 N빵 화면', () => {
+describe('빠른 정산 화면', () => {
   it('사람과 지출을 넣으면 바로 정산하고, 계좌번호는 저장하지 않는다', () => {
     render(
       <MemoryRouter>

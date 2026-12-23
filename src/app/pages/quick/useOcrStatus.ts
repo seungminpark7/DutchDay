@@ -13,7 +13,7 @@ export function useOcrStatus(): OcrStatus | null {
         (next) => {
           if (mounted) setStatus(next);
         },
-        // 빠른 N빵은 서버 없이도 동작한다. 영수증 버튼만 빠진다.
+        // 빠른 정산은 서버 없이도 동작한다. 영수증 버튼만 빠진다.
         () => {},
       );
     };

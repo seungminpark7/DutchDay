@@ -179,7 +179,7 @@ export function createApiClient(
     verifyOcrCode(code: string) {
       return request<{ ok: boolean }>('POST', '/api/ocr/verify', codeHeader(code));
     },
-    /** 방이 없는 빠른 N빵이 영수증 버튼을 보일지 정한다. */
+    /** 방이 없는 빠른 정산이 영수증 버튼을 보일지 정한다. */
     getOcrStatus() {
       return request<{ ocr_enabled: boolean; ocr_requires_code: boolean }>(
         'GET',

@@ -1,4 +1,4 @@
-/** 빠른 N빵의 이름 바로 고치기·영수증 인식·지출 없이 저장, 설정의 버튼 구성과 바뀐 문구. */
+/** 빠른 정산의 이름 바로 고치기·영수증 인식·지출 없이 저장, 설정의 버튼 구성과 바뀐 문구. */
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import {
@@ -18,7 +18,7 @@ async function quickWithFriends(page: Page): Promise<void> {
   await page.getByRole('button', { name: '바로 시작' }).click();
 }
 
-test('빠른 N빵: 친구 이름을 눌러 바로 고치면 넣어 둔 지출에도 반영된다', async ({ page }) => {
+test('빠른 정산: 친구 이름을 눌러 바로 고치면 넣어 둔 지출에도 반영된다', async ({ page }) => {
   const errors = watchErrors(page);
   await quickWithFriends(page);
   await page.getByRole('textbox', { name: '금액' }).fill('40000');
@@ -33,7 +33,7 @@ test('빠른 N빵: 친구 이름을 눌러 바로 고치면 넣어 둔 지출에
   await page.getByRole('button', { name: '친구 1 이름 바꾸기' }).click();
   const input = page.getByRole('textbox', { name: '친구 1 새 이름' });
   await expect(input).toBeFocused();
-  await expectCleanLayout(page, '빠른 N빵 · 이름 고치기');
+  await expectCleanLayout(page, '빠른 정산 · 이름 고치기');
   await input.fill('친구 2');
   await input.press('Enter');
   await expect(page.getByRole('alert')).toHaveText('같은 이름이 이미 있어요.');
@@ -49,11 +49,11 @@ test('빠른 N빵: 친구 이름을 눌러 바로 고치면 넣어 둔 지출에
   await expect(page.getByText('지영 결제 · 4명 · 균등')).toBeVisible();
   await page.getByRole('button', { name: '친구 3 빼기' }).click();
   await expect(page.getByRole('heading', { name: '함께한 사람 3명' })).toBeVisible();
-  await expectCleanLayout(page, '빠른 N빵 · 이름 고친 뒤');
+  await expectCleanLayout(page, '빠른 정산 · 이름 고친 뒤');
   expect(errors).toEqual([]);
 });
 
-test('빠른 N빵: 지출이 없어도 참여자와 방 이름으로 공유 방을 만든다', async ({ page }) => {
+test('빠른 정산: 지출이 없어도 참여자와 방 이름으로 공유 방을 만든다', async ({ page }) => {
   await quickWithFriends(page);
   await page.getByRole('button', { name: '친구 1 이름 바꾸기' }).click();
   await page.getByRole('textbox', { name: '친구 1 새 이름' }).fill('민수');
@@ -72,7 +72,7 @@ test('빠른 N빵: 지출이 없어도 참여자와 방 이름으로 공유 방�
   }
 });
 
-test('빠른 N빵: 인식을 켜지 않은 서버에는 영수증 버튼이 없고 scan 은 503', async ({ page }) => {
+test('빠른 정산: 인식을 켜지 않은 서버에는 영수증 버튼이 없고 scan 은 503', async ({ page }) => {
   const status = page.waitForResponse('**/api/ocr/status');
   await openQuick(page);
   expect(await (await status).json()).toEqual({ ocr_enabled: false, ocr_requires_code: false });
@@ -86,7 +86,7 @@ test('빠른 N빵: 인식을 켜지 않은 서버에는 영수증 버튼이 없�
   expect(await reply.json()).toMatchObject({ error: { code: 'OCR_DISABLED' } });
 });
 
-test('빠른 N빵: 사용 코드를 확인한 뒤 영수증으로 내용과 금액을 채우고 고쳐 넣는다', async ({
+test('빠른 정산: 사용 코드를 확인한 뒤 영수증으로 내용과 금액을 채우고 고쳐 넣는다', async ({
   page,
 }) => {
   // 로컬 서버에는 GEMINI_API_KEY 가 없다. 상태·코드 확인·인식 응답을 모킹한다.
@@ -106,7 +106,7 @@ test('빠른 N빵: 사용 코드를 확인한 뒤 영수증으로 내용과 금�
   const photo = { name: 'r.png', mimeType: 'image/png', buffer: await page.screenshot() };
   await expect(page.getByRole('button', { name: '사진 선택' })).toBeVisible();
   await expect(page.getByText('사진은 인식을 위해 Google AI로 전송되며')).toBeVisible();
-  await expectCleanLayout(page, '빠른 N빵 · 영수증 버튼');
+  await expectCleanLayout(page, '빠른 정산 · 영수증 버튼');
 
   await page.getByRole('button', { name: '영수증 촬영' }).click();
   const ask = page.getByRole('dialog', { name: '영수증 자동 인식 (시범 기능)' });

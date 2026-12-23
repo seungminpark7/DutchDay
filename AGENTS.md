@@ -6,7 +6,7 @@
 
 - `src/core/calc/`: 정산 계산 엔진. 브라우저·DOM·Worker·D1 의존성이 없는 순수 TypeScript이며 외부 런타임 의존성은 0입니다.
 - `src/app/`: React 프론트엔드(Vite + Tailwind + PWA). 진입점은 `index.html` → `src/app/main.tsx`.
-- `src/lib/`: 화면이 쓰는 API 클라이언트·키·링크·로컬 저장소·빠른 N빵 로직. React 와 DOM 에 의존하지 않습니다.
+- `src/lib/`: 화면이 쓰는 API 클라이언트·키·링크·로컬 저장소·빠른 정산 로직. React 와 DOM 에 의존하지 않습니다.
 - `docs/RULES.md`: 정산 규칙 명세. 구현과 1:1로 대응합니다.
 - `src/worker/`: 단일 Worker의 API(`/api/*`)와 만료 정리 Cron. 설계는 `docs/BACKEND_0C.md`.
 - `migrations/`: D1 스키마. 이미 병합된 파일은 수정하지 않고 새 번호로 추가합니다.

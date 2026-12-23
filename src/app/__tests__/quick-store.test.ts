@@ -29,7 +29,7 @@ function addExpense(store: ReturnType<typeof setup>['store']): void {
     );
 }
 
-describe('빠른 N빵 스토어', () => {
+describe('빠른 정산 스토어', () => {
   it('두 번 눌러도 요청은 한 번이고, 끝나면 새 계산으로 바꾼다', async () => {
     const { api, store, rooms } = setup();
     addExpense(store);

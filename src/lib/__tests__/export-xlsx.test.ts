@@ -212,7 +212,7 @@ describe('엑셀 내보내기', () => {
   });
 });
 
-it('나눠 결제한 지출은 결제자 칸에 모두의 금액을 적는다', async () => {
+it('분할 결제한 지출은 결제자 칸에 모두의 금액을 적는다', async () => {
   const view = sampleView();
   const [base] = view.expenses;
   if (!base) throw new Error('fixture');

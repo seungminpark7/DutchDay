@@ -1,4 +1,4 @@
-/** 나눠 결제(정산 방, 빠른 N빵, 방 이관), 최근 정산 방의 방문 날짜, 정산표 이미지의 잔액 0 문구. */
+/** 분할 결제(정산 방, 빠른 정산, 방 이관), 최근 정산 방의 방문 날짜, 정산표 이미지의 잔액 0 문구. */
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import {
@@ -63,14 +63,14 @@ async function recordCanvas(page: Page): Promise<() => Promise<string[]>> {
   return () => page.evaluate(() => (window as unknown as { drawn: string[] }).drawn);
 }
 
-test('정산 방: 나눠 결제를 입력하고, 고치고, 한 명 결제로 되돌린다', async ({ page }) => {
+test('정산 방: 분할 결제를 입력하고, 고치고, 한 명 결제로 되돌린다', async ({ page }) => {
   const errors = watchErrors(page);
   const room = await createRoom(page);
   await page.getByRole('button', { name: '지출 추가' }).click();
   const add = page.getByRole('dialog', { name: '지출 추가' });
   await add.getByRole('textbox', { name: '금액', exact: true }).fill('120000');
   await add.getByRole('textbox', { name: '내용' }).fill('저녁');
-  await payerGroup(add).getByRole('button', { name: '나눠 결제' }).click();
+  await payerGroup(add).getByRole('button', { name: '분할 결제' }).click();
   await payerGroup(add).getByRole('button', { name: '민수' }).click();
   await add.getByRole('textbox', { name: '지영 결제 금액' }).fill('70000');
   await expect(payStatus(add)).toHaveText('남은 금액 50,000원');
@@ -83,7 +83,7 @@ test('정산 방: 나눠 결제를 입력하고, 고치고, 한 명 결제로 �
   await expect(payStatus(add)).toHaveText('금액이 딱 맞아요.');
   await expect(add.getByText('7만원')).toBeVisible();
   await expectAlignedAmounts(add);
-  await expectCleanLayout(page, '지출 추가 · 나눠 결제');
+  await expectCleanLayout(page, '지출 추가 · 분할 결제');
   await add.getByRole('button', { name: '추가하기' }).click();
   await expect(add).toBeHidden();
   await expect(expenseRow(page, '저녁')).toContainText('지영 70,000원 · 민수 50,000원 결제');
@@ -99,18 +99,18 @@ test('정산 방: 나눠 결제를 입력하고, 고치고, 한 명 결제로 �
   await expect(edit.getByRole('textbox', { name: '수진 결제 금액' })).toHaveValue('20,000');
   await edit.getByRole('button', { name: '저장하기' }).click();
   await expect(edit).toBeHidden();
-  await expect(expenseRow(page, '저녁')).toContainText('지영 외 2명 나눠 결제');
-  await expectCleanLayout(page, '지출 내역 · 나눠 결제');
+  await expect(expenseRow(page, '저녁')).toContainText('지영 외 2명 분할 결제');
+  await expectCleanLayout(page, '지출 내역 · 분할 결제');
   await openTab(page, '정산 현황');
   await page.getByText('항목별 산출 근거').first().click();
   await expect(
     page.getByText('지영 70,000원 · 민수 30,000원 · 수진 20,000원 결제').first(),
   ).toBeVisible();
-  await expectCleanLayout(page, '정산 현황 · 나눠 결제');
+  await expectCleanLayout(page, '정산 현황 · 분할 결제');
 
   await openTab(page, '지출 내역');
   await expenseRow(page, '저녁').click();
-  await payerGroup(edit).getByRole('button', { name: '나눠 결제' }).click();
+  await payerGroup(edit).getByRole('button', { name: '분할 결제' }).click();
   await edit.getByRole('button', { name: '저장하기' }).click();
   await expect(edit).toBeHidden();
   await expect(expenseRow(page, '저녁')).toContainText('지영 결제 · 3명');
@@ -118,31 +118,31 @@ test('정산 방: 나눠 결제를 입력하고, 고치고, 한 명 결제로 �
   expect(errors).toEqual([]);
 });
 
-test('정산 방: 외화를 고르면 나눠 결제를 끄고 이유를 알린다', async ({ page }) => {
+test('정산 방: 외화를 고르면 분할 결제를 끄고 이유를 알린다', async ({ page }) => {
   await createRoom(page);
   await page.getByRole('button', { name: '지출 추가' }).click();
   const sheet = page.getByRole('dialog', { name: '지출 추가' });
   await sheet.getByRole('button', { name: /더 보기/ }).click();
   await sheet.getByLabel('통화').selectOption('JPY');
-  await expect(payerGroup(sheet).getByRole('button', { name: '나눠 결제' })).toBeDisabled();
-  await expect(sheet.getByText('외화 지출은 나눠 결제할 수 없어요.')).toBeVisible();
+  await expect(payerGroup(sheet).getByRole('button', { name: '분할 결제' })).toBeDisabled();
+  await expect(sheet.getByText('외화 지출은 분할 결제할 수 없어요.')).toBeVisible();
   await expectCleanLayout(page, '지출 추가 · 외화');
 });
 
-test('빠른 N빵: 나눠 결제의 합계로 총액을 채우고, 고친 내역을 공유 방으로 옮긴다', async ({
+test('빠른 정산: 분할 결제의 합계로 총액을 채우고, 고친 내역을 공유 방으로 옮긴다', async ({
   page,
 }) => {
   const errors = watchErrors(page);
   await page.goto('/#/quick');
   await page.getByRole('button', { name: '바로 시작' }).click();
-  await payerGroup(page).getByRole('button', { name: '나눠 결제' }).click();
+  await payerGroup(page).getByRole('button', { name: '분할 결제' }).click();
   await payerGroup(page).getByRole('button', { name: '친구 1' }).click();
   await page.getByRole('textbox', { name: '나 결제 금액' }).fill('70000');
   await page.getByRole('textbox', { name: '친구 1 결제 금액' }).fill('30000');
   await expect(page.getByRole('textbox', { name: '금액', exact: true })).toHaveValue('100,000');
   await page.getByRole('textbox', { name: '내용' }).fill('저녁');
   await expectAlignedAmounts(page);
-  await expectCleanLayout(page, '빠른 N빵 · 나눠 결제');
+  await expectCleanLayout(page, '빠른 정산 · 분할 결제');
   await page.getByRole('button', { name: '지출 추가' }).click();
   await expect(page.getByText('나 70,000원 · 친구 1 30,000원 결제 · 4명 · 균등')).toBeVisible();
 

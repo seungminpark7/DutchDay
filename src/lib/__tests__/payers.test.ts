@@ -14,7 +14,7 @@ const start: PayerFields = { amount: '', payerId: 'a', payers: null, amountFromP
 const list = (...amounts: string[]) =>
   amounts.map((amount, index) => ({ id: 'abc'[index]!, amount }));
 
-describe('나눠 결제 입력', () => {
+describe('분할 결제 입력', () => {
   it('총액이 비어 있으면 결제 금액의 합을 계속 따라간다', () => {
     const one = { ...start, ...withPayers(start, list('70,000', '')) };
     expect(one).toMatchObject({ amount: '70,000', amountFromPayers: true, payerId: 'a' });

@@ -1,4 +1,4 @@
-/** 자주 쓰는 참여자와 그룹을 한 번 눌러 넣는다. 방 만들기와 빠른 N빵이 함께 쓴다. */
+/** 자주 쓰는 참여자와 그룹을 한 번 눌러 넣는다. 방 만들기와 빠른 정산이 함께 쓴다. */
 import { useState } from 'react';
 import { MAX_GROUPS, MAX_PEOPLE } from '../../lib/preset-limits';
 import { removeGroup, removePerson, saveGroup, savePeopleNames } from '../../lib/people';

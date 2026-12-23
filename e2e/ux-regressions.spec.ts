@@ -55,7 +55,7 @@ test('좁은 화면에서도 금액은 숫자 중간에서 줄이 바뀌지 않�
   await expectWholeAmounts(page);
 });
 
-test('빠른 N빵에서 수정을 누르면 입력 칸이 화면에 들어온다', async ({ page }) => {
+test('빠른 정산에서 수정을 누르면 입력 칸이 화면에 들어온다', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 600 });
   await openQuick(page);
   await page.getByLabel('내 닉네임 (총무)').fill('지영');

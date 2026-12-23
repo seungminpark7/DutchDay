@@ -190,13 +190,13 @@ test('정산 현황: 내가 받을 돈과 보낼 돈을 크게 보이고, 송금
   await context.close();
 });
 
-test('빠른 N빵: 인원만 고르면 바로 정산하고, 새로고침하면 이어서 한다', async ({ page }) => {
+test('빠른 정산: 인원만 고르면 바로 정산하고, 새로고침하면 이어서 한다', async ({ page }) => {
   await page.goto('/#/quick');
   const headcount = page.getByRole('group', { name: '인원' });
   await expect(headcount).toContainText('4명');
   await page.getByRole('button', { name: '인원 늘리기' }).click();
   await expect(headcount).toContainText('5명');
-  await expectCleanLayout(page, '빠른 N빵 · 인원');
+  await expectCleanLayout(page, '빠른 정산 · 인원');
   await page.getByRole('button', { name: '바로 시작' }).click();
   await expect(page.getByRole('heading', { name: '함께한 사람 5명' })).toBeVisible();
   await page.getByRole('textbox', { name: '금액' }).fill('45000');
@@ -213,7 +213,7 @@ test('빠른 N빵: 인원만 고르면 바로 정산하고, 새로고침하면 �
   await expect(headcount).toHaveCount(0);
 });
 
-test('빠른 N빵: 이름 넣기 단계에서 자주 쓰는 참여자를 한 번에 불러온다', async ({ page }) => {
+test('빠른 정산: 이름 넣기 단계에서 자주 쓰는 참여자를 한 번에 불러온다', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem(
       'dutchday:people:v1',
@@ -236,7 +236,7 @@ test('빠른 N빵: 이름 넣기 단계에서 자주 쓰는 참여자를 한 번
   }
 });
 
-test('빠른 N빵: 저장한 계좌가 있으면 QR 을 보여 주고, 표에는 고른 때만 계좌를 넣는다', async ({
+test('빠른 정산: 저장한 계좌가 있으면 QR 을 보여 주고, 표에는 고른 때만 계좌를 넣는다', async ({
   page,
 }) => {
   const errors = watchErrors(page);
@@ -258,7 +258,7 @@ test('빠른 N빵: 저장한 계좌가 있으면 QR 을 보여 주고, 표에는
   expect(await scan(qr.getByRole('img', { name: '토스 송금 QR 코드' }))).toBe(
     tossUrl('국민', FAKE_ACCOUNT, 10_000),
   );
-  await expectCleanLayout(page, '빠른 N빵 · QR');
+  await expectCleanLayout(page, '빠른 정산 · QR');
   await qr.getByRole('button', { name: '닫기' }).click();
   await expect(qr).toBeHidden();
 

@@ -20,7 +20,7 @@ export interface SummaryInput {
 
 export type SummaryExpense = SummaryInput['expenses'][number];
 
-/** '지영 결제', 환불이면 '지영 환불 수령'. 단톡방·개인 메시지와 빠른 N빵이 함께 쓴다. */
+/** '지영 결제', 환불이면 '지영 환불 수령'. 단톡방·개인 메시지와 빠른 정산이 함께 쓴다. */
 export const payerLabel = (payerName: string, amountKrw: number): string =>
   `${payerName} ${amountKrw < 0 ? '환불 수령' : '결제'}`;
 

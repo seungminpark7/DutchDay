@@ -154,7 +154,7 @@ describe('환불과 승인 대기', () => {
   const base = view.expenses[0];
   if (!base) throw new Error('fixture');
 
-  it('환불은 단톡방, 개인, 빠른 N빵 글에서 모두 환불 수령으로 적는다', () => {
+  it('환불은 단톡방, 개인, 빠른 정산 글에서 모두 환불 수령으로 적는다', () => {
     const refund = sampleView({ expenses: [{ ...base, amount_krw: -30000 }] });
     expect(buildGroupMessage(refund, { includeItems: true, payInfo: null })).toContain(
       '- 저녁 환불 30,000원 (지영 환불 수령, 3명)',

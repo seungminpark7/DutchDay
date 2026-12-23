@@ -203,8 +203,8 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - 사용 코드는 해시끼리 상수 시간으로 비교한다. 틀린 코드는 본문을 읽기 전에 거부하므로 D1 기록과 Gemini 한도를 쓰지 않는다.
 - 모델 폴백은 `src/worker/gemini.ts`다. 요청 본문(base64)은 한 번만 만들어 모든 시도가 같이 쓰고, 호출 상한도 한 번만 센다. 규칙과 설정은 `docs/DEPLOY_0C.md` §5.3.
 - 오류: 403 `OCR_CODE_INVALID`, 422 `OCR_NO_RECEIPT`, 429 `OCR_QUOTA`(Google 한도), 502 `OCR_FAILED`.
-- **방 없는 인식**(빠른 N빵): `POST /api/ocr/scan`은 방 확인·키·확정 여부만 빼고 `receipt-ocr`과 같은 함수(`routes/receipt.ts`의 `recognize`)를 거친다. 본문과 응답 형식도 같다. 화면은 내용과 원화 금액만 채우며 외화 영수증은 금액을 비워 두고 알린다.
-- `GET /api/ocr/status`는 `{ ocr_enabled, ocr_requires_code }`만 돌려준다. 빠른 N빵이 버튼을 보일지 정하며 D1과 Gemini를 쓰지 않는다.
+- **방 없는 인식**(빠른 정산): `POST /api/ocr/scan`은 방 확인·키·확정 여부만 빼고 `receipt-ocr`과 같은 함수(`routes/receipt.ts`의 `recognize`)를 거친다. 본문과 응답 형식도 같다. 화면은 내용과 원화 금액만 채우며 외화 영수증은 금액을 비워 두고 알린다.
+- `GET /api/ocr/status`는 `{ ocr_enabled, ocr_requires_code }`만 돌려준다. 빠른 정산이 버튼을 보일지 정하며 D1과 Gemini를 쓰지 않는다.
 
 ### 10.2 호출 상한
 

@@ -92,7 +92,7 @@ describe('영수증 초안을 지출 입력값으로', () => {
   });
 });
 
-describe('영수증 초안을 빠른 N빵 입력값으로', () => {
+describe('영수증 초안을 빠른 정산 입력값으로', () => {
   const draft = { total: '45000', currency: 'KRW', merchant: '식당', date: null, items: [] };
 
   it('내용과 금액만 채운다', () => {

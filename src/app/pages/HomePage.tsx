@@ -309,7 +309,7 @@ export function HomePage() {
       <Link to="/quick" className={MENU_CLASS}>
         <Zap aria-hidden className="shrink-0 text-accent" />
         <MenuLabel
-          title="빠른 N빵"
+          title="빠른 정산"
           description={hasDraft ? '하던 계산 이어서 하기' : '식사·회식·모임 바로 나누기'}
         />
         <ChevronRight aria-hidden className="shrink-0 text-sub" />
