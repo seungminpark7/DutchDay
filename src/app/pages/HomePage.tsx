@@ -296,7 +296,10 @@ function ResumeQuickSheet({ onClose }: { onClose: () => void }) {
       }
     >
       <p className="font-semibold">
-        {draft.members.length}명 · 지출 {draft.expenses.length}건 · 총 {formatWon(total)}
+        {draft.members.length}명 ·{' '}
+        {draft.expenses.length === 0
+          ? '아직 지출 없음'
+          : `지출 ${draft.expenses.length}건 · 총 ${formatWon(total)}`}
       </p>
       <p className="text-sm text-sub">이어서 계산할까요, 새로 시작할까요?</p>
     </Sheet>
@@ -304,13 +307,13 @@ function ResumeQuickSheet({ onClose }: { onClose: () => void }) {
 }
 
 export function HomePage() {
+  // 지출을 적었거나 함께할 사람을 넣었으면 하던 계산이 있다. 카드 문구와 시트가 같은 조건을 쓴다.
   const hasDraft = useQuickStore(
-    ({ draft }) => draft.expenses.length > 0 || draft.pending !== null,
+    ({ draft }) => draft.expenses.length > 0 || draft.members.length > 1 || draft.pending !== null,
   );
   // 방으로 옮기던 중(pending)에는 지울 수 없으므로 묻지 않고 그 화면으로 보낸다.
-  const askResume = useQuickStore(
-    ({ draft }) => draft.expenses.length > 0 && draft.pending === null,
-  );
+  const pending = useQuickStore(({ draft }) => draft.pending !== null);
+  const askResume = hasDraft && !pending;
   const [resuming, setResuming] = useState(false);
   const openQuick = (event: MouseEvent): void => {
     // 새 탭으로 여는 클릭은 브라우저에 맡긴다.
