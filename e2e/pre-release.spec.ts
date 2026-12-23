@@ -84,7 +84,7 @@ test('확정 → 나눠 보내기 → 받음 확인 → 새로고침: 전체 잔
   await expect(page.getByText('송금한 뒤 내용이 바뀌었어요', { exact: false })).toHaveCount(0);
   await page.getByRole('button', { name: '민수 개인 메시지 복사' }).click();
   await expect.poll(() => copied(page)).toContain('이미 보낸 돈 10,000원');
-  expect(await copied(page)).toContain('■ 주고받을 돈이 없어요');
+  expect(await copied(page)).toContain('■ 정산 결과\n- 주고받을 돈이 없어요');
 
   // 확인한 기록의 취소는 확인 대기로 돌아가는 것이 아니라 무효다.
   const first = page.getByRole('listitem', { name: '민수 → 지영 4,000원' });
@@ -108,7 +108,7 @@ async function openOcr(page: Page, room: Room): Promise<void> {
   );
 }
 
-test('영수증 사용 코드: 카메라보다 먼저 묻고, 틀리면 비우고 다시 묻고, 맞으면 다시 묻지 않는다', async ({
+test('영수증 사용 코드: 카메라보다 먼저 서버에 확인하고, 틀리면 시트에 바로 알리고, 맞으면 다시 묻지 않는다', async ({
   page,
 }) => {
   const room = await createRoom(page);
@@ -126,6 +126,22 @@ test('영수증 사용 코드: 카메라보다 먼저 묻고, 틀리면 비우�
       : route.fulfill({
           status: 403,
           json: { error: { code: 'OCR_CODE_INVALID', message: '코드가 맞지 않아요.' } },
+        }));
+  });
+  const checked: string[] = [];
+  await page.route('**/api/ocr/verify', async (route) => {
+    const code = route.request().headers()['x-ocr-passcode'] ?? '';
+    checked.push(`${route.request().method()} ${code}`);
+    await (code === 'right-code'
+      ? route.fulfill({ json: { ok: true } })
+      : route.fulfill({
+          status: 403,
+          json: {
+            error: {
+              code: 'OCR_CODE_INVALID',
+              message: '코드가 맞지 않아요. 다시 확인해 주세요.',
+            },
+          },
         }));
   });
   const photo = { name: 'r.png', mimeType: 'image/png', buffer: await page.screenshot() };
@@ -151,20 +167,22 @@ test('영수증 사용 코드: 카메라보다 먼저 묻고, 틀리면 비우�
 
   await sheet.getByRole('button', { name: '영수증 촬영' }).click();
   await input.fill('wrong-code');
-  let chooser = page.waitForEvent('filechooser');
   await ask.getByRole('button', { name: '확인' }).click();
-  await (await chooser).setFiles(photo);
   await expect(ask.getByRole('alert')).toHaveText('코드가 맞지 않아요. 다시 확인해 주세요.');
   await expect(input).toHaveValue('');
   expect(await stored()).toBeNull();
+  // 틀린 코드로는 카메라도, 인식 요청도 없다.
+  expect(choosers).toBe(0);
+  expect(codes).toEqual([]);
 
   await input.fill(' right-code ');
-  chooser = page.waitForEvent('filechooser');
+  let chooser = page.waitForEvent('filechooser');
   await input.press('Enter');
   await (await chooser).setFiles(photo);
   await expect(sheet.getByRole('textbox', { name: '금액', exact: true })).toHaveValue('45,000');
   expect(await stored()).toBe('"right-code"');
-  expect(codes).toEqual(['wrong-code', 'right-code']);
+  expect(codes).toEqual(['right-code']);
+  expect(checked).toEqual(['POST wrong-code', 'POST right-code']);
 
   // 새로고침해도 이 기기에서는 다시 묻지 않는다.
   await page.reload();
@@ -172,6 +190,19 @@ test('영수증 사용 코드: 카메라보다 먼저 묻고, 틀리면 비우�
   await sheet.getByRole('button', { name: '영수증 촬영' }).click();
   await chooser;
   await expect(ask).toBeHidden();
+
+  // 사진 선택은 카메라를 부르지 않는 입력을 쓴다.
+  chooser = page.waitForEvent('filechooser');
+  await sheet.getByRole('button', { name: '사진 선택' }).click();
+  const picker = (await chooser).element();
+  expect(await picker.getAttribute('capture')).toBeNull();
+  expect(await picker.getAttribute('accept')).toBe('image/*');
+
+  // 저장한 코드를 서버가 나중에 거부하면 지우고 다시 묻는다.
+  await page.evaluate(() => localStorage.setItem('dutchday:ocr-code:v1', '"old-code"'));
+  await (await chooser).setFiles(photo);
+  await expect(ask.getByRole('alert')).toHaveText('코드가 맞지 않아요. 다시 확인해 주세요.');
+  expect(await stored()).toBeNull();
 });
 
 test('회비: 안내는 스스로 닫히고, 총무 본인의 회비는 회비 입금으로 적힌다', async ({ page }) => {

@@ -16,6 +16,13 @@ export interface RoomSession {
   readonly reload: () => void;
 }
 
+/**
+ * 그 사람의 송금을 적을 수 있는지. 참여자는 내 것만, 총무는 모두.
+ * 참여자들은 초대키 하나를 함께 쓰므로 서버는 누구인지 모른다. 잘못 누르지 않게 하는 화면의 규칙이다.
+ */
+export const canSend = ({ isHost, me }: RoomSession, from: string): boolean =>
+  isHost || (me !== '' && from === me);
+
 /** 버튼 하나짜리 쓰기: 중복 실행을 막고, 끝나면(충돌 포함) 최신 상태를 다시 읽는다. */
 export function useWrite({ refresh, reload }: RoomSession) {
   const running = useRef(false);

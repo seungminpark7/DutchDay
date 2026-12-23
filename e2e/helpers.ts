@@ -76,7 +76,7 @@ export const storedRoom = (page: Page, roomId: string) =>
 /** 홈의 2필드(방 이름, 닉네임) 폼으로 방을 만든다. 첫 닉네임이 총무다. */
 export async function createRoom(page: Page, names = ['지영', '민수', '수진']): Promise<Room> {
   await page.goto('/');
-  await page.getByRole('button', { name: /여러 날 함께 기록/ }).click();
+  await page.getByRole('button', { name: /여행·모임 정산 방/ }).click();
   await page.getByLabel('방 이름').fill('제주 여행');
   for (const name of names) {
     await page.getByLabel('참여자 닉네임').fill(name);

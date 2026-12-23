@@ -16,6 +16,17 @@ export const OCR_LIMITS = {
   room: { minute: 5, day: 30 },
   client: { minute: 5, day: 40 },
 } as const;
+/** 로그인 유지 기간. 쓰지 않아도 이 날이 지나면 다시 로그인해야 한다. */
+export const SESSION_TTL_MS = 90 * DAY_MS;
+/** 한 계정의 로그인된 기기 수. 넘으면 오래된 것부터 로그아웃된다. */
+export const MAX_SESSIONS = 20;
+/** 한 계정에 동기화하는 방 수. 화면의 최근 목록(30개)보다 넉넉하다. */
+export const MAX_USER_ROOMS = 100;
+/**
+ * 로그인 시도 상한. 아이디마다, 접속 주소(IP)마다 센다. 넘으면 첫 시도부터 15분이 지날 때까지 막는다.
+ * 성공하면 아이디의 기록은 지우고, 주소의 기록은 그 한 번만 뺀다(자기 계정으로 상한을 되돌릴 수 없다).
+ */
+export const LOGIN_LIMITS = { username: 10, client: 30, windowMs: 15 * 60 * 1000 } as const;
 export const MAX_ACTIVE_MEMBERS = 50;
 /** 삭제 표시된 멤버까지 포함한 행 수 상한. */
 export const MAX_MEMBER_ROWS = 100;
@@ -35,7 +46,7 @@ export const MAX_DEFAULT_WEIGHT = 100;
  * 받아 주는 가장 낮은 클라이언트 버전(X-Client-Version). 헤더가 없으면 Phase 1 화면으로 보고 426 이다.
  * 옛 화면이 잘못 해석하거나 보낼 수 없는 변경을 할 때만 올린다. src/lib/api.ts 의 CLIENT_VERSION 이하여야 한다.
  */
-export const MIN_CLIENT_VERSION = 3;
+export const MIN_CLIENT_VERSION = 4;
 
 /** docs/RULES.md 의 문서 버전. 스냅샷에 함께 저장한다. */
 export const RULES_VERSION = 'RULES-1.1.0';

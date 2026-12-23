@@ -2,7 +2,10 @@
 import { strFromU8, unzipSync } from 'fflate';
 import readXlsxFile from 'read-excel-file/universal';
 import { describe, expect, it } from 'vitest';
-import { buildSheets, workbookName, writeWorkbook } from '../export-xlsx';
+import { buildSheets, buildTemplate, workbookName, writeWorkbook } from '../export-xlsx';
+import type { Cell, TextCell } from '../export-xlsx';
+import { readTable } from '../import-file';
+import { detectLayout, parseRows } from '../import-rows';
 import type { RoomView } from '../api-types';
 import type { PayInfo } from '../messages';
 import { FAKE_ACCOUNT, KAKAO, PAY_INFO, sampleView } from './view-fixture';
@@ -37,14 +40,18 @@ describe('엑셀 내보내기', () => {
     expect(book.names).toEqual(['정산 요약', '지출 상세', '멤버별 분담']);
     expect(rowOf(book.summary, '방 이름')).toEqual(['방 이름', '제주 여행']);
     expect(rowOf(book.summary, '확정 상태')).toEqual(['확정 상태', '확정 전']);
-    expect(rowOf(book.summary, '반올림')).toEqual(['반올림', '1원 단위 반올림']);
+    expect(rowOf(book.summary, '금액 맞춤')).toEqual(['금액 맞춤', '1원 단위 반올림']);
+    expect(rowOf(book.summary, '반올림')).toEqual([]);
     expect(rowOf(book.summary, '총 지출(원)')).toEqual(['총 지출(원)', 39000]);
     expect(rowOf(book.summary, '지영')).toEqual(['지영', 39000, 14500, 0, 0, 24500]);
     expect(rowOf(book.summary, '민수')).toEqual(['민수', 0, 14500, 0, 0, -14500]);
     expect(book.summary).toContainEqual(
       expect.arrayContaining(['수진', '지영', 10000, 0, 0, 10000]),
     );
-    expect(book.expenses[1]?.slice(0, 9)).toEqual([
+    expect(rowOf(book.summary, '합계')).toEqual(['합계', 39000, 39000, 0, 0, 0]);
+    expect(book.summary[0]?.[0]).toBe('DutchDay 정산 요약 · 제주 여행');
+    expect(book.expenses[0]?.[0]).toBe('DutchDay 지출 상세 · 제주 여행');
+    expect(book.expenses[2]?.slice(0, 9)).toEqual([
       '2026-12-21',
       null,
       '저녁',
@@ -55,9 +62,9 @@ describe('엑셀 내보내기', () => {
       30000,
       '지출',
     ]);
-    expect(book.shares[0]).toEqual(['날짜', '내용', '원화 금액', '지영', '민수', '수진']);
-    expect(book.shares[2]).toEqual(['2026-12-21', '택시', 9000, 4500, 4500, null]);
-    expect(book.shares[3]).toEqual(['합계', null, 39000, 14500, 14500, 10000]);
+    expect(book.shares[1]).toEqual(['날짜', '내용', '원화 금액', '지영', '민수', '수진']);
+    expect(book.shares[3]).toEqual(['2026-12-21', '택시', 9000, 4500, 4500, null]);
+    expect(book.shares[4]).toEqual(['합계', null, 39000, 14500, 14500, 10000]);
   });
 
   it('외화, 환율, 회비 환불, 확정 상태', async () => {
@@ -87,8 +94,8 @@ describe('엑셀 내보내기', () => {
       null,
     );
     expect(rowOf(book.summary, '확정 상태')).toEqual(['확정 상태', '확정 (2026-12-22)']);
-    expect(rowOf(book.summary, '반올림')[1]).toContain('10원 단위로 적용');
-    expect(book.expenses[1]?.slice(4, 9)).toEqual(['USD', -12.5, 1350, -16875, '회비 환불']);
+    expect(rowOf(book.summary, '금액 맞춤')[1]).toContain('10원 단위로 적용');
+    expect(book.expenses[2]?.slice(4, 9)).toEqual(['USD', -12.5, 1350, -16875, '회비 환불']);
   });
 
   it('모든 글자 칸의 수식을 무력화하고 수식 칸을 만들지 않는다', async () => {
@@ -145,5 +152,84 @@ describe('엑셀 내보내기', () => {
     expect(workbookName('../a\\b:c*?"<>|d', '2026-01-02')).toBe('DutchDay_a_b_c_d_20260102.xlsx');
     expect(workbookName('...', '2026-01-02')).toBe('DutchDay_정산_20260102.xlsx');
     expect([...workbookName('가'.repeat(60), '2026-01-02')]).toHaveLength(9 + 40 + 1 + 8 + 5);
+  });
+
+  it('보고서 서식: 배너, 라벨, 표 머리, 줄무늬, 순잔액 색, 합계', () => {
+    const [summary, expenses, shares] = buildSheets(sampleView(), null).map((sheet) => sheet.data);
+    const find = (rows: Cell[][] | undefined, first: string): Cell[] =>
+      rows?.find((row) => (row[0] as TextCell | null)?.value === first) ?? [];
+    for (const rows of [summary, expenses, shares]) {
+      expect(rows?.[0]?.[0]).toMatchObject({
+        backgroundColor: '#1E3A8A',
+        textColor: '#FFFFFF',
+        fontWeight: 'bold',
+      });
+      expect(find(rows, '합계')[0]).toMatchObject({
+        fontWeight: 'bold',
+        topBorderStyle: 'medium',
+        backgroundColor: '#EFF6FF',
+      });
+    }
+    expect(find(summary, '금액 맞춤')[0]).toMatchObject({
+      backgroundColor: '#F1F5F9',
+      fontWeight: 'bold',
+    });
+    for (const header of [find(summary, '멤버'), find(expenses, '날짜'), find(shares, '날짜')]) {
+      expect(header[0]).toMatchObject({
+        backgroundColor: '#DBEAFE',
+        fontWeight: 'bold',
+        borderColor: '#E2E8F0',
+        borderStyle: 'thin',
+      });
+    }
+    // 지영 +24,500 / 민수 -14,500 / 수진 -10,000
+    expect(find(summary, '지영')[5]).toMatchObject({ value: 24500, textColor: '#2563EB' });
+    expect(find(summary, '민수')[5]).toMatchObject({ value: -14500, textColor: '#DC2626' });
+    expect(find(summary, '합계')[5]).toMatchObject({ value: 0, textColor: '#64748B' });
+    expect(find(summary, '지영')[0]).not.toHaveProperty('backgroundColor');
+    expect(find(summary, '민수')[0]).toMatchObject({ backgroundColor: '#F8FAFC' });
+    expect(find(summary, '지영')[1]).toMatchObject({ format: '#,##0' });
+  });
+
+  it('승인 대기 지출은 표와 합계에서 빼고 요약에 건수를 적는다', async () => {
+    const view = sampleView();
+    const base = view.expenses[0];
+    if (!base) throw new Error('fixture');
+    const book = await roundTrip(
+      sampleView({
+        expenses: [...view.expenses, { ...base, title: '대기', approval_status: 'pending' }],
+      }),
+      null,
+    );
+    expect(rowOf(book.summary, '총 지출(원)')).toEqual(['총 지출(원)', 39000]);
+    expect(rowOf(book.summary, '승인 대기')).toEqual([
+      '승인 대기',
+      '1건 30,000원 (정산에 넣지 않음)',
+    ]);
+    expect(book.expenses).toHaveLength(5);
+    expect(book.shares.flat()).not.toContain('대기');
+    expect(rowOf((await roundTrip(view, null)).summary, '승인 대기')).toEqual([]);
+  });
+});
+
+describe('일괄 등록 양식', () => {
+  const TODAY = '2026-12-22';
+
+  it('만든 파일을 가져오기가 그대로 읽는다', async () => {
+    const blob = await writeWorkbook(buildTemplate(['지영', '민수'], TODAY));
+    const read = await readTable(blob);
+    if (!read.ok) throw new Error(read.message);
+    expect(read.value[0]).toEqual(['날짜', '내용', '금액', '결제자']);
+    const layout = detectLayout(read.value);
+    expect(layout).toEqual({ header: 0, mapping: { date: 0, title: 1, amount: 2, payer: 3 } });
+    expect(parseRows(read.value, layout, { today: TODAY, existing: [] })).toMatchObject([
+      { date: TODAY, title: '(예시) 저녁 식사', amountKrw: 48000, payer: '지영', problem: null },
+      { date: TODAY, title: '(예시) 택시', amountKrw: 12500, payer: '민수', problem: null },
+    ]);
+  });
+
+  it('멤버가 한 명이면 두 줄 모두 그 사람이고, 이름의 수식은 무력화한다', () => {
+    const rows = buildTemplate(['=이름'], TODAY)[0]?.data ?? [];
+    expect(rows.slice(1).map((row) => (row[3] as TextCell).value)).toEqual(["'=이름", "'=이름"]);
   });
 });

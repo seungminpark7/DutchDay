@@ -581,3 +581,59 @@ it('사진·인식 결과·접속 주소를 저장하지 않고 방의 내용도
   expect((await client.call('DELETE', '', { key: 'host' })).status).toBe(200);
   expect(await ocrRows(client)).toBe(0);
 });
+
+describe('사용 코드 사전 확인 (POST /api/ocr/verify)', () => {
+  const PASSCODE = 'test-code';
+  const verify = async (
+    code: string | undefined,
+    target: Env = { ...env, OCR_ACCESS_CODE: PASSCODE },
+    init: { method?: string; version?: string } = {},
+  ): Promise<Reply> => {
+    const response = await worker.fetch(
+      new Request('https://dutchday.test/api/ocr/verify', {
+        method: init.method ?? 'POST',
+        headers: {
+          'X-Client-Version': init.version ?? String(CLIENT_VERSION),
+          ...(code !== undefined && { 'X-OCR-Passcode': encodeURIComponent(code) }),
+        },
+      }),
+      target,
+    );
+    return { status: response.status, headers: response.headers, body: await response.json() };
+  };
+
+  /** D1 을 건드리면 실패하는 환경. */
+  const noDb = new Proxy({} as D1Database, {
+    get() {
+      throw new Error('D1 을 쓰면 안 된다');
+    },
+  });
+
+  it('맞으면 200, 틀리거나 없으면 403 이고 D1 과 Gemini 를 쓰지 않는다', async () => {
+    const target: Env = { ...env, DB: noDb, OCR_ACCESS_CODE: PASSCODE };
+    const ok = await verify(PASSCODE, target);
+    expect([ok.status, ok.body]).toEqual([200, { ok: true }]);
+    for (const wrong of ['틀린 코드', `${PASSCODE}x`, '', undefined]) {
+      const reply = await verify(wrong, target);
+      expect(reply.status).toBe(403);
+      expect(reply.body.error).toMatchObject({
+        code: 'OCR_CODE_INVALID',
+        message: '코드가 맞지 않아요. 다시 확인해 주세요.',
+      });
+      expect(JSON.stringify(reply.body)).not.toContain(PASSCODE);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('인식이 꺼진 서버는 503, 코드를 쓰지 않는 서버는 200', async () => {
+    const off = await verify(PASSCODE, { ...h.env, OCR_ACCESS_CODE: PASSCODE });
+    expect([off.status, off.body.error.code]).toEqual([503, 'OCR_DISABLED']);
+    expect((await verify(undefined, env)).status).toBe(200);
+  });
+
+  it('POST 만 받고 옛 화면은 426', async () => {
+    const get = await verify(PASSCODE, undefined, { method: 'GET' });
+    expect([get.status, get.headers.get('Allow')]).toEqual([405, 'POST']);
+    expect((await verify(PASSCODE, undefined, { version: '3' })).status).toBe(426);
+  });
+});

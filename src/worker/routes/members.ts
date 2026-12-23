@@ -120,7 +120,7 @@ export async function patchMember(
 
 /**
  * 멤버 삭제. 과거 지출·이체 계산에 필요하므로 행은 남기고 삭제 표시만 한다.
- * 순잔액이 0원이 아니거나 확인 대기 이체가 있으면 거부한다.
+ * 순잔액이 0원이 아니거나 확인 대기 이체, 승인 대기 지출이 있으면 거부한다.
  */
 export async function removeMember(
   context: WriteContext,
@@ -143,11 +143,20 @@ export async function removeMember(
     ({ status, from_member_id, to_member_id }) =>
       status === 'pending' && (from_member_id === memberId || to_member_id === memberId),
   );
-  if (net !== 0 || hasPending) {
+  // 승인 대기 지출은 순잔액에 없다. 지운 뒤에 승인하면 없는 멤버에게 분담이 생긴다.
+  const waiting = new Set(
+    state.expenses
+      .filter((expense) => expense.approval_status === 'pending')
+      .map((expense) => expense.expense_id),
+  );
+  const inWaiting =
+    state.expenses.some((item) => waiting.has(item.expense_id) && item.payer_id === memberId) ||
+    state.shares.some((share) => waiting.has(share.expense_id) && share.member_id === memberId);
+  if (net !== 0 || hasPending || inWaiting) {
     throw new HttpError(
       409,
       'MEMBER_NOT_SETTLED',
-      '정산이 끝나지 않았거나 확인 대기 이체가 있는 멤버는 삭제할 수 없습니다.',
+      '정산이 끝나지 않았거나 확인 대기 이체, 승인 대기 지출이 있는 멤버는 삭제할 수 없습니다.',
     );
   }
   return commitWrite(context, {

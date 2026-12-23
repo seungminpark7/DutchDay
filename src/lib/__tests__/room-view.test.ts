@@ -6,6 +6,7 @@ import {
   groupExpenses,
   poolOf,
   progressTotals,
+  totalOf,
   transferGap,
   transferLabel,
 } from '../room-view';
@@ -195,4 +196,17 @@ it("총무 본인의 회비는 '지영 → 지영' 대신 회비 입금으로 �
     transferLabel(members, { from_member_id: from, to_member_id: to });
   expect(label(host, host)).toBe('지영 · 회비 입금');
   expect(label(amy, host)).toBe('민수 → 지영');
+});
+
+it('승인 대기 지출은 총액·날짜 합계·회비·산출 근거에서 빠지고 목록에는 남는다', () => {
+  const list = [
+    expense({ payer_id: amy }),
+    expense({ payer_id: amy, amount_krw: 5000, paid_from_pool: true, approval_status: 'pending' }),
+  ];
+  expect(totalOf(list)).toBe(3000);
+  const [group] = groupExpenses(list);
+  expect(group?.total).toBe(3000);
+  expect(group?.rounds[0]?.expenses).toHaveLength(2);
+  expect(poolOf({ transfers: [], expenses: list }).spent).toBe(0);
+  expect(breakdownOf(list, amy)).toHaveLength(1);
 });

@@ -1,8 +1,8 @@
 /**
  * 멤버와 계좌 관리. 총무만 고칠 수 있고, 참여자는 읽기만 한다.
- * 계좌번호 입력값은 컴포넌트 상태에만 두고 저장하지 않는다.
+ * 계좌번호 입력값은 컴포넌트 상태에만 둔다. '이 기기에 내 계좌 기억하기'를 켜고 저장한 때만 기기에 적는다.
  */
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import type { PatchMemberBody, RoomMember } from '../../../lib/api-types';
 import { accountProblem, BANKS, HOLDER_MAX } from '../../../lib/banks';
 import { formatWon } from '../../../lib/format';
@@ -10,12 +10,14 @@ import { createToken } from '../../../lib/ids';
 import { nameProblem } from '../../../lib/quick';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { ONE_PORTION, portionLabel, PORTIONS } from '../../../lib/expense-form';
-import { activeMembers, poolOf } from '../../../lib/room-view';
+import { activeMembers, isPending, poolOf } from '../../../lib/room-view';
 import { NameAdder } from '../../components/NameAdder';
 import { Button, ErrorText, SelectInput, TextInput, Won } from '../../components/ui';
-import { api } from '../../services';
+import { account as signIn, api, savedAccount } from '../../services';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
+
+const KAKAO_PROBLEM = 'https://qr.kakaopay.com/ 으로 시작하는 링크만 넣을 수 있어요.';
 
 function AccountForm({
   session,
@@ -33,8 +35,12 @@ function AccountForm({
   const [bank, setBank] = useState(member.bank?.bank_name ?? '');
   const [accountNo, setAccountNo] = useState('');
   const [holder, setHolder] = useState(member.bank?.account_holder ?? '');
+  const [link, setLink] = useState('');
+  const [remember, setRemember] = useState(false);
+  const [saved, setSaved] = useState(() => savedAccount.get());
+  const signedIn = useSyncExternalStore(signIn.subscribe, signIn.getSnapshot).username !== null;
 
-  const patch = (value: Parameters<typeof api.patchMember>[4]): void => {
+  const patch = (value: PatchMemberBody, onSaved?: () => void): void => {
     void run(() =>
       api.patchMember(
         roomId,
@@ -44,20 +50,67 @@ function AccountForm({
         value,
       ),
     ).then((ok) => {
-      if (ok) onDone();
+      if (!ok) return;
+      onSaved?.();
+      onDone();
     });
   };
 
   const save = (): void => {
     const problem = accountProblem({ bank, accountNo, holder });
     if (problem) return setError(problem);
-    patch({
-      bank: { bank_name: bank, account_no: accountNo.trim(), account_holder: holder.trim() },
-    });
+    const account = {
+      bank,
+      accountNo: accountNo.trim(),
+      holder: holder.trim(),
+      kakaopayLink: link.trim(),
+    };
+    if (account.kakaopayLink !== '' && !isKakaoPayLink(account.kakaopayLink)) {
+      return setError(KAKAO_PROBLEM);
+    }
+    patch(
+      {
+        bank: { bank_name: bank, account_no: account.accountNo, account_holder: account.holder },
+        ...(account.kakaopayLink !== '' && { kakaopay_link: account.kakaopayLink }),
+      },
+      // 방에 저장된 뒤에만, 켠 사람만 기기에 남긴다.
+      remember ? () => savedAccount.save(account) : undefined,
+    );
+  };
+
+  /** 폼만 채운다. 저장은 확인하고 직접 누른다. */
+  const load = (): void => {
+    if (!saved) return;
+    setError(null);
+    setBank(saved.bank);
+    setAccountNo(saved.accountNo);
+    setHolder(saved.holder);
+    setLink(saved.kakaopayLink);
   };
 
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+      {saved && (
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy} onClick={load}>
+            저장한 계좌 불러오기
+          </Button>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              const question = signedIn
+                ? '이 기기와 내 계정에 저장한 계좌를 지울까요? 방에 등록한 계좌는 남아요.'
+                : '이 기기에 기억한 계좌를 지울까요? 방에 등록한 계좌는 남아요.';
+              if (!window.confirm(question)) return;
+              savedAccount.clear();
+              setSaved(null);
+            }}
+          >
+            기기에서 삭제
+          </Button>
+        </div>
+      )}
       <SelectInput label="은행" value={bank} onChange={(event) => setBank(event.target.value)}>
         <option value="">골라 주세요</option>
         {BANKS.map((name) => (
@@ -79,6 +132,34 @@ function AccountForm({
         value={holder}
         onChange={(event) => setHolder(event.target.value)}
       />
+      <TextInput
+        label="카카오페이 송금 링크 (선택)"
+        type="url"
+        inputMode="url"
+        placeholder={
+          member.has_kakaopay ? '바꾸려면 새 링크 붙여넣기' : 'https://qr.kakaopay.com/…'
+        }
+        value={link}
+        onChange={(event) => {
+          setError(null);
+          setLink(event.target.value);
+        }}
+      />
+      <label className="flex min-h-11 items-center gap-3">
+        <input
+          type="checkbox"
+          aria-describedby="remember-account-hint"
+          className="size-6 shrink-0"
+          checked={remember}
+          onChange={(event) => setRemember(event.target.checked)}
+        />
+        <span className="font-semibold">이 기기에 내 계좌 기억하기</span>
+      </label>
+      <p id="remember-account-hint" className="text-sm text-sub">
+        켜고 저장하면 계좌번호와 카카오페이 링크를 이 기기의 브라우저에 저장해요. 내 계좌이고 나만
+        쓰는 기기일 때만 켜 주세요.
+        {signedIn && ' 로그인한 계정에도 저장해 다른 기기에서 불러올 수 있어요.'}
+      </p>
       <ErrorText>{error}</ErrorText>
       <Button disabled={busy} onClick={save}>
         계좌 저장
@@ -130,7 +211,7 @@ function ExtraForm({
   const save = (): void => {
     const text = link.trim();
     if (text !== '' && !isKakaoPayLink(text)) {
-      return setError('https://qr.kakaopay.com/ 으로 시작하는 링크만 넣을 수 있어요.');
+      return setError(KAKAO_PROBLEM);
     }
     patch({
       ...(text !== '' && { kakaopay_link: text }),
@@ -200,6 +281,7 @@ function ExtraForm({
 export function MemberSettings({ session }: { session: RoomSession }) {
   const { roomId, view, keys, isHost, me } = session;
   const { room, members, transfers, settlement } = view;
+  const waiting = view.expenses.filter(isPending);
   const { busy, error, run } = useWrite(session);
   const account = useWrite(session);
   const [editing, setEditing] = useState<{ id: string; form: 'account' | 'extra' } | null>(null);
@@ -238,6 +320,11 @@ export function MemberSettings({ session }: { session: RoomSession }) {
             (item) =>
               item.status === 'pending' &&
               (item.from_member_id === member.member_id || item.to_member_id === member.member_id),
+          );
+          const inWaiting = waiting.some(
+            ({ payer_id, shares }) =>
+              payer_id === member.member_id ||
+              shares.some((share) => share.member_id === member.member_id),
           );
           return (
             <li
@@ -308,7 +395,7 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                       </Button>
                       <Button
                         variant="danger"
-                        disabled={busy || locked || net !== 0 || pending}
+                        disabled={busy || locked || net !== 0 || pending || inWaiting}
                         onClick={() => {
                           if (!window.confirm(`${member.name} 님을 방에서 뺄까요?`)) return;
                           void run(() =>
@@ -325,7 +412,7 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                   )}
                 </div>
               )}
-              {isHost && !member.is_host && (net !== 0 || pending) && (
+              {isHost && !member.is_host && (net !== 0 || pending || inWaiting) && (
                 <p className="text-sm text-sub">
                   {net !== 0 ? (
                     <>
@@ -333,8 +420,10 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                       <Won amount={Math.abs(net)} />
                       )이 남아 있어 삭제할 수 없어요.
                     </>
-                  ) : (
+                  ) : pending ? (
                     '확인 대기 송금이 있어 삭제할 수 없어요.'
+                  ) : (
+                    '승인 대기 지출이 있어 삭제할 수 없어요.'
                   )}
                 </p>
               )}

@@ -45,6 +45,7 @@ export interface SettlementView {
 /**
  * DB 상태를 엔진 입력으로 바꿔 계산한다.
  *
+ * - approved 지출만 넘긴다. 총무의 승인을 기다리는 지출(pending)은 정산에 들어가지 않는다.
  * - confirmed 이체만 active 로 넘긴다. pending 과 cancelled 는 제외한다(RULES.md DD-3).
  * - 방장 본인 회비(from = to 인 pool_deposit)는 순잔액에 영향이 없고 엔진이 거부하므로 제외한다.
  * - 분담액은 저장된 값이 사실이므로 split_type 과 무관하게 exact 로 넘긴다. 선차감·인분·환불·환율은
@@ -69,11 +70,13 @@ export function calculateLive({
       memberId: member.member_id,
       isHost: member.is_host === 1,
     })),
-    expenses: expenses.map((expense) => ({
-      payerId: expense.payer_id,
-      amountKrw: expense.amount_krw,
-      split: { method: 'exact', shares: sharesByExpense.get(expense.expense_id) ?? [] },
-    })),
+    expenses: expenses
+      .filter((expense) => expense.approval_status === 'approved')
+      .map((expense) => ({
+        payerId: expense.payer_id,
+        amountKrw: expense.amount_krw,
+        split: { method: 'exact', shares: sharesByExpense.get(expense.expense_id) ?? [] },
+      })),
     transfers: transfers
       .filter(
         (transfer) =>

@@ -9,14 +9,16 @@ import { formatWon, localDate } from './format';
 import { isKakaoPayLink } from './kakaopay';
 import {
   activeMembers,
+  approvedOf,
   breakdownOf,
   dateLabel,
   expenseLabel,
+  isPending,
   memberName,
   totalOf,
 } from './room-view';
 import type { BreakdownItem } from './room-view';
-import { expenseLine } from './summary';
+import { expenseLine, payerLabel } from './summary';
 
 /** 송금 시트 응답 중 글에 넣는 부분. */
 export type PayInfo = Pick<TransferSheetView, 'accounts' | 'kakaopay'>;
@@ -57,8 +59,10 @@ function header({ room, settlement }: RoomView): string[] {
   ];
 }
 
-function footer({ settlement }: RoomView): string[] {
+function footer({ expenses, settlement }: RoomView): string[] {
+  const waiting = expenses.filter(isPending).length;
   return [
+    ...(waiting > 0 ? [`※ 총무 승인을 기다리는 지출 ${waiting}건은 넣지 않았어요`] : []),
     ...(settlement.applied_unit > 1 ? [`※ ${settlement.applied_unit}원 단위로 맞췄어요`] : []),
     ...(settlement.basis === 'live' ? ['※ 확정 전이라 지출이 바뀌면 금액도 바뀔 수 있어요'] : []),
   ];
@@ -75,7 +79,8 @@ export function buildGroupMessage(
   view: RoomView,
   { includeItems, payInfo }: { includeItems: boolean; payInfo: PayInfo | null },
 ): string {
-  const { members, expenses, settlement } = view;
+  const { members, settlement } = view;
+  const expenses = approvedOf(view.expenses);
   const name = (id: string): string => memberName(members, id);
   const lines = openLines(settlement.transfers);
   const recipients = [
@@ -97,18 +102,18 @@ export function buildGroupMessage(
     ],
     payInfo && recipients.length > 0
       ? [
-          '■ 받는 곳',
+          '■ 입금 안내',
           ...recipients.flatMap((id) => {
             const [first, ...rest] = payLines(payInfo, id);
             return first === undefined
-              ? [`- ${name(id)}: 등록한 계좌가 없어요`]
+              ? [`- ${name(id)}: 계좌 미등록`]
               : [`- ${name(id)}: ${first}`, ...rest.map((line) => `  ${line}`)];
           }),
         ]
       : [],
     includeItems && expenses.length > 0
       ? [
-          '■ 지출',
+          '■ 지출 내역',
           ...expenses.map((expense) =>
             expenseLine({
               label: expenseLabel(expense),
@@ -128,12 +133,8 @@ const shortDate = ({ expense_date }: RoomExpense): string => {
   return `${month}/${day}`;
 };
 
-/** 한 지출에서 내 몫이 나온 근거. */
-function basisLine(
-  view: RoomView,
-  memberId: string,
-  { expense, shareKrw, paid }: BreakdownItem,
-): string {
+/** 한 지출에서 부담액이 나온 근거. */
+function basisLine(view: RoomView, memberId: string, { expense, shareKrw }: BreakdownItem): string {
   const share = expense.shares.find((item) => item.member_id === memberId);
   const details = [
     foreignLabel(expense),
@@ -142,14 +143,14 @@ function basisLine(
       ? portionLabel(share.weight)
       : null,
     share && share.deducted_amount !== 0
-      ? `혼자 먹은 ${formatWon(Math.abs(share.deducted_amount))} 포함`
+      ? `개인 부담 ${formatWon(Math.abs(share.deducted_amount))} 포함`
       : null,
-    paid ? '내가 결제' : `${memberName(view.members, expense.payer_id)} 결제`,
+    payerLabel(memberName(view.members, expense.payer_id), expense.amount_krw),
   ].filter((detail) => detail !== null);
   const amount = `${expense.amount_krw < 0 ? '환불 ' : ''}${formatWon(Math.abs(expense.amount_krw))}`;
   return [
     `- ${shortDate(expense)} ${expenseLabel(expense)}: ${amount} · ${expense.shares.length}명`,
-    `  → ${shareKrw === null ? '내 분담 없음' : `내 몫 ${formatWon(shareKrw)}`} (${details.join(', ')})`,
+    `  → ${shareKrw === null ? '부담 없음' : `부담 ${formatWon(shareKrw)}`} (${details.join(', ')})`,
   ].join('\n');
 }
 
@@ -174,14 +175,17 @@ export function buildPersonalMessage(
 
   return join([
     [...header(view), `${name(memberId)} 님 정산 내역`],
-    items.length > 0
-      ? ['■ 함께한 지출', ...items.map((item) => basisLine(view, memberId, item))]
-      : ['■ 함께한 지출이 없어요'],
+    [
+      '■ 함께한 지출',
+      ...(items.length > 0
+        ? items.map((item) => basisLine(view, memberId, item))
+        : ['- 참여한 지출이 없어요']),
+    ],
     balance
       ? [
-          '■ 계산',
-          `- 내가 낸 돈 ${formatWon(balance.paid_krw)}`,
-          `- 내 분담 ${formatWon(balance.share_krw)}`,
+          '■ 정산 요약',
+          `- 결제한 돈 ${formatWon(balance.paid_krw)}`,
+          `- 총 부담 ${formatWon(balance.share_krw)}`,
           ...(balance.sent_krw > 0 ? [`- 이미 보낸 돈 ${formatWon(balance.sent_krw)}`] : []),
           ...(balance.received_krw > 0
             ? [`- 이미 받은 돈 ${formatWon(balance.received_krw)}`]
@@ -193,7 +197,7 @@ export function buildPersonalMessage(
       ? [
           total('보낼 돈', outgoing),
           ...outgoing.flatMap((line) => [
-            `- ${name(line.to_member_id)}에게 ${lineAmount(line)}`,
+            `- ${name(line.to_member_id)} 님: ${lineAmount(line)}`,
             ...(payInfo && line.remaining_krw > 0
               ? payLines(payInfo, line.to_member_id).map((text) => `  ${text}`)
               : []),
@@ -203,10 +207,10 @@ export function buildPersonalMessage(
     incoming.length > 0
       ? [
           total('받을 돈', incoming),
-          ...incoming.map((line) => `- ${name(line.from_member_id)}에게서 ${lineAmount(line)}`),
+          ...incoming.map((line) => `- ${name(line.from_member_id)} 님: ${lineAmount(line)}`),
         ]
       : [],
-    outgoing.length === 0 && incoming.length === 0 ? ['■ 주고받을 돈이 없어요'] : [],
+    outgoing.length === 0 && incoming.length === 0 ? ['■ 정산 결과', '- 주고받을 돈이 없어요'] : [],
     footer(view),
   ]);
 }

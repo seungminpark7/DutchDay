@@ -25,6 +25,8 @@ export function MembersCard() {
     <Card title={`함께한 사람 ${members.length}명`}>
       <TextInput
         label="내 닉네임 (총무)"
+        placeholder="단톡방에 표시될 이름"
+        aria-describedby="my-name-hint"
         maxLength={NAME_MAX}
         value={myName ?? me.name}
         onChange={(event) => {
@@ -37,6 +39,9 @@ export function MembersCard() {
           setError(null);
         }}
       />
+      <p id="my-name-hint" className="text-sm text-sub">
+        단톡방에 보내는 정산 글에 이 이름으로 표시돼요.
+      </p>
       {others.length > 0 && (
         <ul className="flex flex-wrap gap-2">
           {others.map((member) => (

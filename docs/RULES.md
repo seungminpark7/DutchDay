@@ -42,7 +42,7 @@
 
 - `settlement`, `pool_deposit`, `advance` 세 종류 모두 같은 공식을 쓴다. 종류는 계산에 영향을 주지 않는다.
 - `cancelled` 이체는 계산에서 뺀다. 단, 금액·멤버 등의 형식 검증은 똑같이 한다.
-- 엔진이 받는 이체 상태는 `active`와 `cancelled` 두 가지다. 그 밖의 상태는 `TRANSFER_STATUS_INVALID`이므로 pending 이체는 호출하는 쪽이 걸러서 넘긴다. **[확정 DD-3]**
+- 엔진이 받는 이체 상태는 `active`와 `cancelled` 두 가지다. 그 밖의 상태는 `TRANSFER_STATUS_INVALID`이므로 pending 이체는 호출하는 쪽이 걸러서 넘긴다. **[확정 DD-3]** 총무 승인을 기다리는 지출도 같은 방식으로 호출하는 쪽이 뺀다.
 - 보낸 사람과 받는 사람이 같으면 `TRANSFER_SELF`.
 - 지출 1건의 결제자는 1명이다. 결제자가 분담자에 포함되지 않아도 된다. **[확정 DD-4]**
 - 분담액 합계가 항상 지출액과 같으므로 전체 순잔액의 합은 항상 0이다.

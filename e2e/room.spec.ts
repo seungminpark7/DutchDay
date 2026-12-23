@@ -223,7 +223,7 @@ test('5) 틀린 초대 링크를 붙여넣어도 기존 초대 키는 남는다'
 
   const wrong = `/#/room/${room.roomId}?key=${room.hostKey.split('').reverse().join('')}`;
   await guest.goto('/');
-  await guest.getByLabel('받은 링크').fill(`https://dutchday.example${wrong}`);
+  await guest.getByLabel('초대 링크', { exact: true }).fill(`https://dutchday.example${wrong}`);
   await guest.getByRole('button', { name: '들어가기' }).click();
   await expect(guest.getByRole('alert')).toContainText('저장해 둔 키로 열었어요');
   await expect(guest.getByRole('tablist')).toBeVisible();

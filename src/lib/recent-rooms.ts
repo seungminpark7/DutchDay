@@ -32,6 +32,17 @@ function toRecord(value: unknown): RecentRoom | null {
   };
 }
 
+/** 계정에 보낼 만한 변경인지. 같은 방을 다시 여는 것은 한 시간에 한 번만 센다. */
+const REVISIT_MS = 60 * 60 * 1000;
+const worthSyncing = (before: RecentRoom | undefined, after: RecentRoom): boolean =>
+  !before ||
+  after.visitedAt - before.visitedAt > REVISIT_MS ||
+  (['title', 'inviteKey', 'hostKey', 'myMemberId'] as const).some(
+    (name) => before[name] !== after[name],
+  );
+
+export type RoomChange = 'saved' | 'removed';
+
 export function createRecentRooms(storage: JsonStorage, now: () => number = Date.now) {
   const list = (): RecentRoom[] => {
     const value = storage.read(STORAGE_KEYS.rooms);
@@ -50,12 +61,20 @@ export function createRecentRooms(storage: JsonStorage, now: () => number = Date
     storage.write(STORAGE_KEYS.rooms, kept.map(toRecord));
   };
 
+  let onChange: (roomId: string, change: RoomChange) => void = () => {};
+
   const get = (roomId: string): RecentRoom | undefined =>
     list().find((room) => room.roomId === roomId);
 
   return {
     list,
     get,
+    /** 사용자가 바꾼 것만 알린다. replace 는 알리지 않는다. */
+    onChange(listener: (roomId: string, change: RoomChange) => void): void {
+      onChange = listener;
+    },
+    /** 계정에서 받은 목록으로 통째로 바꾼다. */
+    replace: save,
     /** 링크에 없는 키와 값은 저장된 것을 유지한다. */
     remember(
       room: RoomLink & { title?: string; showKeyGuide?: boolean; myMemberId?: string },
@@ -63,9 +82,11 @@ export function createRecentRooms(storage: JsonStorage, now: () => number = Date
       const previous = get(room.roomId);
       const merged = { title: '', ...previous, ...room, visitedAt: now() };
       save([merged, ...list().filter((item) => item.roomId !== room.roomId)]);
+      if (worthSyncing(previous, merged)) onChange(room.roomId, 'saved');
     },
     remove(roomId: string): void {
       save(list().filter((room) => room.roomId !== roomId));
+      onChange(roomId, 'removed');
     },
   };
 }

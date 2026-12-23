@@ -2,7 +2,7 @@
 
 2026-12-23 기준 상태:
 
-- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`, `0002_phase2.sql`을 적용했다. Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. 시크릿은 아직 등록하지 않아 영수증 인식은 꺼져 있다.
+- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0004_accounts.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. 시크릿은 아직 등록하지 않아 영수증 인식은 꺼져 있다.
 - **Production**: D1을 만들지 않았고 배포도 하지 않았다. `database_id`는 형식만 맞는 플레이스홀더다.
 
 | 환경 | Worker | D1 | database_id | Cron |
@@ -54,7 +54,18 @@ npx wrangler deploy --env preview
 - 방 생성 → 조회 → 잠금 → 해제 → 삭제
 - 확정 → 송금 신고 → 받음 확인 → 새로고침 뒤 전체 잔액이 0원
 - 같은 요청을 분당 한도보다 많이 보내면 429
+- 방 설정에서 승인을 켜고 초대키로 지출 추가 → `approval_status`가 `pending`, 총 지출 그대로, 확정은 409 `PENDING_EXPENSES_EXIST` → 방장키로 승인하면 반영
+- `POST /api/ocr/verify`: 키가 없으면 503 `OCR_DISABLED`, 틀린 코드는 403 `OCR_CODE_INVALID`
+- 가입 → 다른 세션에서 로그인 → 방 목록·계좌 조회 → 로그아웃 → 탈퇴. 로그인 요청의 CPU 시간이 10ms 안인지 Dashboard에서 본다(§3.1)
 - Dashboard에서 Preview Worker에 Cron이 없음
+- 휴대폰 브라우저: 메인 화면 맨 아래 '홈 화면에 앱처럼 추가하기'가 보이고, 추가한 앱으로 열면 사라짐. 강제 다크모드에서 로고 글자가 읽힘
+
+### 3.1 마이그레이션 0003·0004와 로그인
+
+- 0003은 컬럼만 더한다. 기존 방은 승인 꺼짐, 기존 지출은 `approved`다. 0004는 새 테이블만 만든다. 둘 다 옛 Worker와 함께 있어도 문제가 없다.
+- 확인: `npx wrangler d1 migrations list DB --env preview --remote`에 남은 것이 없어야 한다.
+- 로그인에는 시크릿이나 `wrangler.toml` 설정이 필요 없다. 비밀번호 해싱은 `src/worker/vault.ts`의 `PASSWORD_ITERATIONS`(25,000회)이며 무료 플랜의 CPU 10ms에 맞춘 값이다. OWASP 권고(600,000회)보다 훨씬 낮으므로 유료 플랜으로 바꾸면 올린다. 계정마다 횟수를 저장하므로 기존 계정은 그대로 로그인된다.
+- 비밀번호 찾기는 없다. 운영자도 비밀번호나 동기화한 방 키를 되돌려 줄 수 없다.
 
 ## 4. Production 배포
 
@@ -65,8 +76,8 @@ npx wrangler deploy --env production
 ```
 
 - 순서는 항상 마이그레이션 → Worker다.
-- 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
-- `MIN_CLIENT_VERSION`을 올린 Worker를 배포하면 옛 화면은 426을 받고 스스로 새로고침한다. 지금 값은 3이다(확정한 방의 순잔액에 확인된 송금을 반영).
+- 새 DB에는 0001부터 0004까지 한 번에 적용된다. 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
+- `MIN_CLIENT_VERSION`을 올린 Worker를 배포하면 옛 화면은 426을 받고 스스로 새로고침한다. 지금 값은 4다(총무 승인을 기다리는 지출).
 - `--env` 없이 배포하지 않는다. 최상위 설정은 로컬 전용이다.
 - 정적 자산 폴더는 빌드 결과인 `dist/`다. Phase 0-A 시험 페이지(`public/spike.html`)는 저장소에만 두고 빌드에서 뺀다. 실기기 시험은 `Deploy Spike (manual)` 워크플로로 한다.
 - 화면을 고치며 볼 때는 `npx wrangler dev`를 띄운 채 `npm run dev`를 쓴다(`/api`는 8787로 넘긴다).
@@ -97,7 +108,7 @@ npx wrangler secret put GEMINI_API_KEY --env production
 
 ### 5.2 사용 코드 (`OCR_ACCESS_CODE`)
 
-값이 있으면 코드를 아는 사람만 인식을 쓸 수 있다. 화면은 첫 촬영 전에 한 번 묻고 그 기기에 저장한다.
+값이 있으면 코드를 아는 사람만 인식을 쓸 수 있다. 화면은 첫 촬영 전에 한 번 묻고, `POST /api/ocr/verify`로 확인된 코드만 그 기기에 저장한다.
 
 ```
 npx wrangler secret put OCR_ACCESS_CODE --env preview
@@ -112,13 +123,13 @@ npx wrangler secret put OCR_ACCESS_CODE --env production
 
 ```
 BASE=https://dutchday-preview.aroli77.workers.dev/api/rooms/<방 ID>
-curl -s "$BASE" -H 'X-Client-Version: 3' -H 'X-Invite-Key: <초대키>' | grep -o '"ocr_[a-z_]*":[a-z]*'
-curl -s -X POST "$BASE/receipt-ocr" -H 'X-Client-Version: 3' -H 'X-Invite-Key: <초대키>' \
+curl -s "$BASE" -H 'X-Client-Version: 4' -H 'X-Invite-Key: <초대키>' | grep -o '"ocr_[a-z_]*":[a-z]*'
+curl -s -X POST "$BASE/receipt-ocr" -H 'X-Client-Version: 4' -H 'X-Invite-Key: <초대키>' \
   -H 'X-OCR-Passcode: wrong' -H 'Content-Type: image/jpeg' --data-binary @receipt.jpg
 ```
 
 - 첫 명령은 `"ocr_enabled":true`와 `"ocr_requires_code":true`, 둘째는 403 `OCR_CODE_INVALID`다. 맞는 코드를 넣으면 `draft`가 온다. 한글이나 `%`가 든 코드는 퍼센트 인코딩해서 보낸다.
-- 화면: "영수증 촬영" → 틀린 코드 → 사진 선택 → 오류와 함께 다시 물음 → 맞는 코드 → 인식 → 새로고침 뒤에는 묻지 않음.
+- 화면: "영수증 촬영"이나 "사진 선택" → 틀린 코드 → 시트가 열린 채 오류 → 맞는 코드 → 사진 고르기 → 인식 → 새로고침 뒤에는 묻지 않음.
 
 ### 5.3 모델과 폴백 (`GEMINI_MODELS`)
 

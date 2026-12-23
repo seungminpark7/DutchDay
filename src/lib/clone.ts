@@ -1,12 +1,13 @@
 /**
  * 새 방으로 복제. 계좌·카카오페이 링크·송금 기록(회비 포함)은 옮기지 않는다.
+ * 총무의 승인을 기다리는 지출도 옮기지 않는다. 새 방은 총무 키로 만들어 바로 승인된 지출이 되기 때문이다.
  * 회비로 낸 지출은 걷은 회비가 새 방에 없으므로 총무가 낸 보통 지출이 된다.
  */
 import type { CreateExpenseBody, RoomExpense, RoomView, SplitBody } from './api-types';
 import { createToken } from './ids';
 import { buildPublishPlan } from './publish';
 import type { PublishPlan } from './publish';
-import { activeMembers } from './room-view';
+import { activeMembers, approvedOf } from './room-view';
 import { NAME_MAX } from './text';
 
 function splitBody(expense: RoomExpense, rename: (id: string) => string): SplitBody {
@@ -37,7 +38,7 @@ export function buildClonePlan(
   { title, includeExpenses }: { title: string; includeExpenses: boolean },
 ): PublishPlan {
   const { room, members, expenses } = view;
-  const copied = includeExpenses ? expenses : [];
+  const copied = includeExpenses ? approvedOf(expenses) : [];
   const referenced = new Set(
     copied.flatMap((expense) => [expense.payer_id, ...expense.shares.map((s) => s.member_id)]),
   );
@@ -101,6 +102,7 @@ export function buildClonePlan(
       rounding_unit: room.rounding_unit,
       rounding_mode: room.rounding_mode,
       transfer_mode: room.transfer_mode,
+      require_expense_approval: room.require_expense_approval,
     },
     bodies,
   );

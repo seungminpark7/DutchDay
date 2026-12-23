@@ -54,7 +54,7 @@ export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
           variant="plain"
           onClick={() => {
             const warning =
-              '저장을 그만두고 다시 고칠까요? 일부가 저장된 방은 최근 방에 남을 수 있어요.';
+              '저장을 그만두고 다시 고칠까요? 일부가 저장된 방은 최근 정산 방에 남을 수 있어요.';
             if (window.confirm(warning)) cancelPublish();
           }}
         >

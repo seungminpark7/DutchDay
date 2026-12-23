@@ -9,6 +9,7 @@ import { formatWon, localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { buildGroupMessage, buildPersonalMessage } from '../../../lib/messages';
 import {
+  approvedOf,
   breakdownOf,
   dateLabel,
   expenseLabel,
@@ -23,7 +24,7 @@ import { CopyButton } from '../../components/CopyButton';
 import { Button, Card, ErrorText, Switch, Won } from '../../components/ui';
 import { api } from '../../services';
 import { ExportCard } from './ExportCard';
-import { useWrite } from './session';
+import { canSend, useWrite } from './session';
 import type { RoomSession } from './session';
 import { usePayInfo } from './usePayInfo';
 
@@ -115,7 +116,7 @@ function MyShare({ session, onPickName }: { session: RoomSession; onPickName: ()
                 {dateLabel(expense.expense_date)} {expenseLabel(expense)}
                 <span className="block text-sub">
                   총 <Won amount={expense.amount_krw} />
-                  {paid && ' · 내가 결제'}
+                  {paid && (expense.amount_krw < 0 ? ' · 내가 환불받음' : ' · 내가 결제')}
                 </span>
               </span>
               <span className="shrink-0 font-semibold">
@@ -136,7 +137,7 @@ function MyShare({ session, onPickName }: { session: RoomSession; onPickName: ()
 }
 
 function PlanLine({
-  session: { view },
+  session,
   line,
   onSend,
 }: {
@@ -144,6 +145,7 @@ function PlanLine({
   line: PlanLineView;
   onSend: (from: string, to: string) => void;
 }) {
+  const { view } = session;
   const from = memberName(view.members, line.from_member_id);
   const to = memberName(view.members, line.to_member_id);
   const snapshot = view.settlement.basis === 'snapshot';
@@ -168,7 +170,7 @@ function PlanLine({
           <Won amount={line.remaining_krw} />
         </p>
       )}
-      {line.remaining_krw > 0 && (
+      {line.remaining_krw > 0 && canSend(session, line.from_member_id) && (
         <Button
           aria-label={`${from} → ${to} 송금하기`}
           onClick={() => onSend(line.from_member_id, line.to_member_id)}
@@ -294,7 +296,7 @@ function TransferRecords({ session }: { session: RoomSession }) {
 
 /** 단톡방 전체용 글과, 잔액 목록의 한 사람용 글. 계좌를 넣는 설정은 여기서 함께 정한다. */
 function ShareMessages({ session }: { session: RoomSession }) {
-  const { view } = session;
+  const { view, isHost, me } = session;
   const { members, settlement } = view;
   const [withAccounts, setWithAccounts] = useState(false);
   const [withItems, setWithItems] = useState(true);
@@ -321,7 +323,10 @@ function ShareMessages({ session }: { session: RoomSession }) {
           checked={withItems}
           onChange={setWithItems}
         />
-        {pending && !error && <p role="status">계좌 정보를 불러오는 중…</p>}
+        {/* 문단을 넣었다 빼면 아래 버튼이 출렁인다. 기다리는 동안은 복사 버튼이 흐려지고, 말로만 알린다. */}
+        <p role="status" className="sr-only">
+          {pending && !error && '계좌 정보를 불러오는 중…'}
+        </p>
         <ErrorText>{error}</ErrorText>
         {error && <Button onClick={retry}>다시 불러오기</Button>}
         <CopyButton
@@ -341,12 +346,15 @@ function ShareMessages({ session }: { session: RoomSession }) {
                   <span className="min-w-0">{name}</span>
                   <Net net={row.net_krw} />
                 </p>
-                <CopyButton
-                  label="개인 메시지 복사"
-                  ariaLabel={`${name} 개인 메시지 복사`}
-                  disabled={pending}
-                  text={buildPersonalMessage(view, row.member_id, { payInfo })}
-                />
+                {/* 다른 사람에게 보내는 글은 총무만 복사한다. */}
+                {(isHost || row.member_id === me) && (
+                  <CopyButton
+                    label="개인 메시지 복사"
+                    ariaLabel={`${name} 개인 메시지 복사`}
+                    disabled={pending}
+                    text={buildPersonalMessage(view, row.member_id, { payInfo })}
+                  />
+                )}
               </li>
             );
           })}
@@ -370,7 +378,9 @@ export function SettlementTab({
 }) {
   const { roomId, view, keys, isHost } = session;
   const { busy, error, run } = useWrite(session);
-  const { room, expenses, settlement } = view;
+  const { room, settlement } = view;
+  const expenses = approvedOf(view.expenses);
+  const waiting = view.expenses.length - expenses.length;
   const gap = transferGap(view);
   const totals = progressTotals(settlement.transfers);
   // 확정 전에는 확인된 송금이 이미 순잔액에 반영돼 있다. 확정한 계획은 끝난 줄도 보여 준다.
@@ -384,10 +394,15 @@ export function SettlementTab({
           <span className="block text-sm font-semibold">아래 송금 목록을 다시 확인해 주세요.</span>
         </p>
       )}
+      {waiting > 0 && (
+        <p role="status" className="rounded-2xl bg-card p-4 font-semibold text-accent">
+          총무 승인을 기다리는 지출 {waiting}건은 아직 정산에 넣지 않았어요.
+        </p>
+      )}
       {expenses.length === 0 && view.transfers.length === 0 ? (
         <>
           <Card>
-            <p>아직 지출이 없어요.</p>
+            <p>{waiting > 0 ? '아직 승인된 지출이 없어요.' : '아직 지출이 없어요.'}</p>
           </Card>
           <PoolCard session={session} onRecord={onRecord} />
         </>
@@ -448,6 +463,13 @@ export function SettlementTab({
               </p>
             )}
             <ErrorText>{error}</ErrorText>
+            {!isHost && lines.some((line) => line.remaining_krw > 0) && (
+              <p className="text-sm text-sub">
+                {session.me === ''
+                  ? '송금하려면 먼저 위에서 내 이름을 골라 주세요.'
+                  : '송금하기는 내가 보낼 줄에만 보여요.'}
+              </p>
+            )}
             {lines.length === 0 ? (
               <p className="text-sub">보낼 돈이 없어요.</p>
             ) : (

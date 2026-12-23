@@ -48,6 +48,7 @@ export type AuditAction =
   | 'expense.create'
   | 'expense.update'
   | 'expense.delete'
+  | 'expense.approve'
   | 'transfer.create'
   | 'transfer.confirm'
   | 'transfer.cancel';

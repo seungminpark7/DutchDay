@@ -85,7 +85,7 @@ async function seedPhase1(): Promise<{ roomId: string; inviteKey: string }> {
 
 describe('0002_phase2 마이그레이션', () => {
   it('빈 DB 에 적용된다', async () => {
-    await migrate(h.db, 2);
+    await migrate(h.db, 2, 2);
     expect(await rows('PRAGMA foreign_key_check')).toEqual([]);
     const tables = await rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
     const names = tables.map((row) => row.name);
@@ -105,7 +105,7 @@ describe('0002_phase2 마이그레이션', () => {
       transfers: await rows('SELECT * FROM transfers ORDER BY transfer_id'),
     });
     const before = await read();
-    await migrate(h.db, 2);
+    await migrate(h.db, 2, 2);
 
     expect(await read()).toEqual(before);
     expect((await rows('SELECT * FROM expense_shares')).length).toBe(7);
@@ -130,7 +130,8 @@ describe('0002_phase2 마이그레이션', () => {
       })),
     );
 
-    // 옮긴 방을 API 로 읽고 이어서 쓸 수 있다.
+    // 나머지 마이그레이션까지 적용하면 옮긴 방을 API 로 읽고 이어서 쓸 수 있다.
+    await migrate(h.db, 3);
     const headers = { 'X-Invite-Key': inviteKey };
     const view = await send(h.env, 'GET', `/api/rooms/${roomId}`, { headers });
     expect(view.status).toBe(200);
@@ -145,7 +146,7 @@ describe('0002_phase2 마이그레이션', () => {
 
   it('방을 지우면 새 테이블의 하위 데이터도 함께 지워진다', async () => {
     const { roomId } = await seedPhase1();
-    await migrate(h.db, 2);
+    await migrate(h.db, 2, 2);
     await h.db
       .prepare("INSERT INTO audit_logs VALUES (?, 1, 'expense.create', 'x', 'invite', 1)")
       .bind(roomId)
@@ -154,5 +155,32 @@ describe('0002_phase2 마이그레이션', () => {
     for (const table of ['members', 'expenses', 'expense_shares', 'transfers', 'audit_logs']) {
       expect(await rows(`SELECT * FROM ${table}`), table).toEqual([]);
     }
+  });
+});
+
+describe('0003_expense_approval 마이그레이션', () => {
+  it('기존 방은 승인 꺼짐, 기존 지출은 모두 승인됨이 되고 다른 값은 그대로다', async () => {
+    await seedPhase1();
+    await migrate(h.db, 2, 2);
+    const read = async (): Promise<Record<string, unknown>[][]> => [
+      await rows('SELECT * FROM rooms'),
+      await rows('SELECT * FROM expenses ORDER BY expense_id'),
+      await rows('SELECT * FROM expense_shares ORDER BY expense_id, member_id'),
+    ];
+    const [rooms = [], expenses = [], shares = []] = await read();
+    expect(expenses).toHaveLength(4);
+    await migrate(h.db, 3, 3);
+
+    expect(await read()).toEqual([
+      rooms.map((row) => ({ ...row, require_expense_approval: 0 })),
+      expenses.map((row) => ({ ...row, approval_status: 'approved' })),
+      shares,
+    ]);
+    await expect(
+      h.db.prepare('UPDATE rooms SET require_expense_approval = 2').run(),
+    ).rejects.toThrow();
+    await expect(
+      h.db.prepare("UPDATE expenses SET approval_status = 'rejected'").run(),
+    ).rejects.toThrow();
   });
 });

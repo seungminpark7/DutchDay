@@ -1,7 +1,8 @@
 /**
  * localStorage 에는 최근 방 목록, 빠른 N빵 임시 저장, 작성 중 폼, 진행 중인 키 재발급,
- * 영수증 인식 사용 코드만 둔다.
+ * 영수증 인식 사용 코드, 사용자가 기억하기로 고른 내 계좌, 계정에 아직 못 보낸 변경의 표시만 둔다.
  * 서버 응답은 저장하지 않으며, 글자 값은 계좌번호 꼴을 가린 뒤 쓴다.
+ * 계좌번호를 가리지 않는 것은 사용자가 직접 켠 savedAccount 하나뿐이다(saved-account.ts).
  */
 import { redactAccountNumbers } from './text';
 
@@ -63,6 +64,8 @@ export const STORAGE_KEYS = {
   expenseDraft: 'dutchday:expense-draft:v1',
   reissue: 'dutchday:reissue:v1',
   ocrCode: 'dutchday:ocr-code:v1',
+  savedAccount: 'dutchday:saved-account:v1',
+  accountSync: 'dutchday:account-sync:v1',
   /** sessionStorage 전용: 아직 확인하지 않은 링크의 키. */
   pendingLinks: 'dutchday:pending-links:v1',
 } as const;

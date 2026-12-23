@@ -192,6 +192,10 @@ function sentCode(request: Request): string {
   }
 }
 
+/** 인식이 꺼진 서버는 사용 코드와 관계없이 503 이다. */
+const ocrDisabled = (): HttpError =>
+  new HttpError(503, 'OCR_DISABLED', '영수증 인식을 쓰지 않는 서버입니다.');
+
 /** 코드의 길이가 비교 시간에 드러나지 않게 해시끼리 비교한다. */
 async function requireAccessCode(request: Request, env: Env): Promise<void> {
   if (!ocrRequiresCode(env)) return;
@@ -200,6 +204,16 @@ async function requireAccessCode(request: Request, env: Env): Promise<void> {
     sha256Hex(accessCode(env)),
   ]);
   if (!constantTimeEqual(sent, expected)) throw codeInvalid();
+}
+
+/**
+ * POST /api/ocr/verify. 화면이 카메라를 열기 전에 사용 코드를 확인한다.
+ * 코드는 방과 관계없는 서버 설정이라 방 키를 받지 않는다. D1 과 Gemini 를 쓰지 않는다.
+ */
+export async function verifyAccessCode(request: Request, env: Env): Promise<Response> {
+  if (!env.GEMINI_API_KEY) throw ocrDisabled();
+  await requireAccessCode(request, env);
+  return json({ ok: true });
 }
 
 /** POST /api/rooms/:roomId/receipt-ocr. 본문은 압축한 사진 바이트 그대로다. */
@@ -217,9 +231,7 @@ export async function scanReceipt(
     .first<RoomRow>();
   if (!room || room.expires_at <= now) throw roomNotFound();
   await authenticate(request, room, 'member');
-  if (!env.GEMINI_API_KEY) {
-    throw new HttpError(503, 'OCR_DISABLED', '영수증 인식을 쓰지 않는 서버입니다.');
-  }
+  if (!env.GEMINI_API_KEY) throw ocrDisabled();
   // 확정한 방에는 지출을 넣을 수 없으므로 외부 API 를 부르지 않는다.
   if (room.is_locked === 1) {
     throw new HttpError(409, 'ROOM_LOCKED', '정산이 확정돼 바꿀 수 없어요.');

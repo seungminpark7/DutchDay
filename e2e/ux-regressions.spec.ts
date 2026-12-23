@@ -128,7 +128,7 @@ test('확정한 방의 지출 줄은 흐려지지 않는다', async ({ page }) =
 
 test('방 이름 없이 만들기를 누르면 무엇을 할지 알려 준다', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /여러 날 함께 기록/ }).click();
+  await page.getByRole('button', { name: /여행·모임 정산 방/ }).click();
   await page.getByRole('button', { name: '방 만들기' }).click();
   await expect(page.getByRole('alert')).toContainText('방 이름을 입력해 주세요.');
 });

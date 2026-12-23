@@ -48,8 +48,15 @@ export function dateLabel(date: string): string {
   return `${month}월 ${day}일 (${weekday})`;
 }
 
+export const isPending = (expense: RoomExpense): boolean => expense.approval_status === 'pending';
+
+/** 정산에 들어간 지출. 총무의 승인을 기다리는 지출은 합계, 메시지, 엑셀에서 뺀다. */
+export const approvedOf = (expenses: readonly RoomExpense[]): RoomExpense[] =>
+  expenses.filter((expense) => !isPending(expense));
+
+/** 승인된 지출의 합. */
 export const totalOf = (expenses: readonly RoomExpense[]): number =>
-  expenses.reduce((sum, expense) => sum + expense.amount_krw, 0);
+  approvedOf(expenses).reduce((sum, expense) => sum + expense.amount_krw, 0);
 
 /** 모아둔 회비. 확인된 회비에서 회비로 낸 지출을 뺀다. 표시용이며 정산 계산에는 쓰지 않는다. */
 export function poolOf({ transfers, expenses }: Pick<RoomView, 'transfers' | 'expenses'>) {
@@ -139,7 +146,7 @@ export function transferGap({ room, members, expenses, transfers, settlement }: 
       settlement.basis === 'live' &&
       !(sent && value > 0) &&
       !(received && value < 0) &&
-      !expenses.some((expense) => expense.updated_at > at);
+      !approvedOf(expenses).some((expense) => expense.updated_at > at);
     if (!partial) gap += Math.abs(value);
   }
   return gap;
@@ -154,7 +161,7 @@ export interface BreakdownItem {
 
 /** 항목별 산출 근거: 내가 냈거나 나눠 낸 지출. */
 export function breakdownOf(expenses: readonly RoomExpense[], memberId: string): BreakdownItem[] {
-  return expenses.flatMap((expense) => {
+  return approvedOf(expenses).flatMap((expense) => {
     const share = expense.shares.find((item) => item.member_id === memberId);
     const paid = expense.payer_id === memberId;
     return share || paid ? [{ expense, shareKrw: share?.amount_krw ?? null, paid }] : [];

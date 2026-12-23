@@ -69,14 +69,14 @@ test('홈과 빠른 N빵', async ({ page }) => {
   page.on('dialog', (dialog) => void dialog.accept());
 
   await page.goto('/');
-  await expect(page.getByRole('img', { name: 'DutchDay' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'DutchDay' })).toBeVisible();
   await expectCleanLayout(page, '홈');
-  await page.getByRole('button', { name: /여러 날 함께 기록/ }).click();
+  await page.getByRole('button', { name: /여행·모임 정산 방/ }).click();
   await page.getByLabel('참여자 닉네임').fill(`지영, ${LONG_NAME}`);
   await page.getByRole('button', { name: '추가', exact: true }).click();
   await expectCleanLayout(page, '홈 · 방 만들기');
 
-  await page.getByRole('link', { name: /오늘 한 번 계산/ }).click();
+  await page.getByRole('link', { name: /빠른 N빵/ }).click();
   await expect(page.getByRole('heading', { name: '빠른 N빵' })).toBeVisible();
   for (const name of ['민수', LONG_NAME]) {
     await page.getByLabel('사람 추가').fill(name);

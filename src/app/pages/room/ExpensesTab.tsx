@@ -1,17 +1,59 @@
 import { Plus } from 'lucide-react';
+import type { RoomExpense } from '../../../lib/api-types';
+import { createToken } from '../../../lib/ids';
 import {
   activeMembers,
   dateLabel,
   expenseTags,
   groupExpenses,
+  isPending,
   memberName,
   totalOf,
 } from '../../../lib/room-view';
-import { Card, Won } from '../../components/ui';
+import { Button, Card, ErrorText, Won } from '../../components/ui';
+import { api } from '../../services';
+import { useWrite } from './session';
 import type { RoomSession } from './session';
 
+/** 승인 대기 지출 아래의 총무 전용 버튼. 반려하면 지출을 지운다. */
+function ApprovalButtons({ session, expense }: { session: RoomSession; expense: RoomExpense }) {
+  const { roomId, keys } = session;
+  const { busy, error, run } = useWrite(session);
+  const title = expense.title ?? '지출';
+  const options = () => ({ opId: createToken(), version: expense.version });
+  return (
+    <div className="flex flex-col gap-1 pb-2">
+      <div className="flex gap-2">
+        <Button
+          className="flex-1"
+          aria-label={`승인: ${title}`}
+          disabled={busy}
+          onClick={() =>
+            void run(() => api.approveExpense(roomId, expense.expense_id, keys, options()))
+          }
+        >
+          승인
+        </Button>
+        <Button
+          variant="danger"
+          className="flex-1 border border-line"
+          aria-label={`반려: ${title}`}
+          disabled={busy}
+          onClick={() => {
+            if (!window.confirm('이 지출을 반려할까요? 목록에서 지워져요.')) return;
+            void run(() => api.deleteExpense(roomId, expense.expense_id, keys, options()));
+          }}
+        >
+          반려
+        </Button>
+      </div>
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}
+
 export function ExpensesTab({
-  session: { view, isHost },
+  session,
   onAdd,
   onEdit,
 }: {
@@ -19,7 +61,9 @@ export function ExpensesTab({
   onAdd: () => void;
   onEdit: (expenseId: string) => void;
 }) {
+  const { view, isHost } = session;
   const { room, members, expenses } = view;
+  const waiting = expenses.filter(isPending).length;
   const locked = room.is_locked;
 
   return (
@@ -29,8 +73,14 @@ export function ExpensesTab({
           <Won amount={totalOf(expenses)} />
         </p>
         <p className="text-sm text-sub">
-          {expenses.length}건 · {activeMembers(members).length}명
+          {expenses.length - waiting}건 · {activeMembers(members).length}명
         </p>
+        {waiting > 0 && (
+          <p role="status" className="text-sm font-semibold text-accent">
+            승인 대기 {waiting}건은 넣지 않았어요.
+            {isHost ? ' 아래에서 승인하거나 반려해 주세요.' : ' 총무가 승인하면 더해져요.'}
+          </p>
+        )}
       </Card>
       {locked && (
         <p role="status" className="rounded-2xl bg-card p-4 font-semibold text-accent">
@@ -67,6 +117,11 @@ export function ExpensesTab({
                     >
                       <span className="min-w-0">
                         {expense.title ?? (expense.amount_krw < 0 ? '환불' : '지출')}
+                        {isPending(expense) && (
+                          <span className="ml-2 inline-block rounded-full bg-accent px-2 py-0.5 text-xs font-bold whitespace-nowrap text-white">
+                            승인 대기
+                          </span>
+                        )}
                         <span className="block text-sm text-sub">
                           {memberName(members, expense.payer_id)}{' '}
                           {expense.amount_krw < 0 ? '환불받음' : '결제'} · {expense.shares.length}명
@@ -74,10 +129,15 @@ export function ExpensesTab({
                           {expense.memo !== null && ` · ${expense.memo}`}
                         </span>
                       </span>
-                      <span className="shrink-0 font-bold">
+                      <span
+                        className={`shrink-0 font-bold ${isPending(expense) ? 'text-sub' : ''}`}
+                      >
                         <Won amount={expense.amount_krw} />
                       </span>
                     </button>
+                    {isHost && !locked && isPending(expense) && (
+                      <ApprovalButtons session={session} expense={expense} />
+                    )}
                   </li>
                 ))}
               </ul>

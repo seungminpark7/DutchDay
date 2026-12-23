@@ -69,6 +69,7 @@ export function sampleView(patch: Partial<RoomView> = {}): RoomView {
       rounding_unit: 1,
       rounding_mode: 'nearest',
       transfer_mode: 'hub',
+      require_expense_approval: false,
       version: 1,
       revision: 3,
       is_locked: false,

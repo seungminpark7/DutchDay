@@ -27,7 +27,8 @@ export async function loadState(db: D1Database, roomId: string): Promise<RoomSta
       .prepare(
         `SELECT expense_id, payer_id, amount_krw, split_type, paid_from_pool, currency,
                 original_amount, original_minor_digits, fx_rate_snapshot, billed_krw_amount,
-                memo, expense_date, round_label, title, version, created_at, updated_at
+                memo, expense_date, round_label, title, approval_status, version,
+                created_at, updated_at
          FROM expenses WHERE room_id = ? ORDER BY expense_date, created_at, expense_id`,
       )
       .bind(roomId),

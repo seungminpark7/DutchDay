@@ -8,7 +8,8 @@ import type { RoomRow, WriteOpRow } from './rows';
 import { createExpense, deleteExpense, patchExpense } from './routes/expenses';
 import { lockRoom, unlockRoom } from './routes/lock';
 import { addMember, patchMember, removeMember } from './routes/members';
-import { scanReceipt } from './routes/receipt';
+import { handleAccount } from './routes/account';
+import { scanReceipt, verifyAccessCode } from './routes/receipt';
 import {
   createRoom,
   deleteRoom,
@@ -143,6 +144,22 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
     requireSupportedClient(request);
     await limit(env.CREATE_RATE_LIMITER, client);
     return createRoom(request, env, now);
+  }
+
+  if (pathname === '/api/ocr/verify') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    requireSupportedClient(request);
+    return verifyAccessCode(request, env);
+  }
+
+  // 전용 헤더(X-Client-Version)를 요구하므로 다른 사이트가 쿠키를 실어 보내는 요청은 여기서 막힌다.
+  if (pathname === '/api/account' || pathname.startsWith('/api/account/')) {
+    requireSupportedClient(request);
+    if (pathname === '/api/account/signup') await limit(env.CREATE_RATE_LIMITER, client);
+    const reply = await handleAccount(request, env.DB, now, client);
+    if (reply instanceof Response) return reply;
+    if (reply.length === 0) throw notFound();
+    return methodNotAllowed(reply);
   }
 
   const match = ROOM_PATH.exec(pathname);
