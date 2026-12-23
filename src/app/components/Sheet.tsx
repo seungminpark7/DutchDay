@@ -84,7 +84,7 @@ export function Sheet({
           onClose();
         }}
       >
-        <header className="flex items-center justify-between gap-3 px-4 pt-3 pb-1">
+        <header className="sheet-gutter flex shrink-0 items-center justify-between gap-3 overflow-hidden px-4 pt-3 pb-1">
           <h2 className="text-lg font-bold">{title}</h2>
           <button
             type="button"
@@ -95,9 +95,11 @@ export function Sheet({
             <X aria-hidden />
           </button>
         </header>
-        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 pt-2 pb-4">{children}</div>
+        <div className="sheet-gutter flex min-h-0 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-4">
+          {children}
+        </div>
         {footer && (
-          <div className="flex flex-col gap-2 border-t border-line px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+          <div className="sheet-gutter flex shrink-0 flex-col gap-2 overflow-hidden border-t border-line px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
             {footer}
           </div>
         )}

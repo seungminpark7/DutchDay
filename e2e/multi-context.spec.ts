@@ -542,7 +542,7 @@ test('7) 총무가 방을 지우면 참여자는 다시 볼 수 없다', async (
 
   const settings = await openSettings(host);
   await settings.getByRole('button', { name: '방 즉시 삭제' }).click();
-  await expect(host.getByRole('heading', { name: '초대링크 붙여넣기' })).toBeVisible();
+  await expect(host.getByRole('heading', { name: '초대 링크로 들어가기' })).toBeVisible();
 
   // A 는 보던 화면으로 돌아오고, B 는 새로고침한다.
   const gone = guestA.waitForResponse((r) => r.url().endsWith(`/api/rooms/${room.roomId}`));

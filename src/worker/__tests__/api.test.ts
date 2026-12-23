@@ -199,6 +199,7 @@ describe('방장키 권한', () => {
     ['PATCH', '/members/:member', { bank: BANK }],
     ['PATCH', '/members/:member', { kakaopay_link: null }],
     ['PATCH', '', { host_member_id: 'x' }],
+    ['PATCH', '', { require_expense_approval: true }],
     ['DELETE', '', undefined],
     ['POST', '/lock', {}],
     ['POST', '/unlock', {}],

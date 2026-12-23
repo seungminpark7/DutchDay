@@ -6,6 +6,7 @@ import {
   splitExpense,
 } from '../../core/calc';
 import type { FxCurrency, Share, Split } from '../../core/calc';
+import { hostKeyRequired, isHostCredential } from '../auth';
 import { badRequest, HttpError } from '../http';
 import {
   MAX_ACTIVE_MEMBERS,
@@ -269,6 +270,17 @@ function poolPayerAfter(
 const OLD_SHARE_COUNT =
   '(SELECT COUNT(*) FROM expense_shares s WHERE s.room_id = rooms.room_id AND s.expense_id = ?)';
 
+/**
+ * 저장할 approval_status. 방 설정을 커밋 시점의 값으로 읽어, 총무가 설정을 켜는 순간과 겹쳐도 어긋나지 않는다.
+ * 초대키로 적거나 고친 지출은 설정이 켜져 있으면 승인 대기가 된다. 승인받은 지출을 고쳐 승인을 피할 수 없다.
+ * keep 은 바꾸지 않을 때의 값이다.
+ */
+const approvalSql = (isHost: boolean, keep: string): string =>
+  isHost
+    ? keep
+    : `(SELECT CASE WHEN r.require_expense_approval = 1 THEN 'pending' ELSE ${keep} END
+        FROM rooms r WHERE r.room_id = ?)`;
+
 export async function createExpense(context: WriteContext, body: unknown): Promise<Response> {
   const { db, now, room } = context;
   const fields = asFields(body, '본문', [
@@ -290,6 +302,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
   const expenseDate = asDate(fields.expense_date, 'expense_date');
   const texts = TEXT_FIELDS.map(([name, max]) => optionalText(fields[name], name, max));
   if (shares.length > MAX_ACTIVE_MEMBERS) throw badRequest('분담자가 너무 많습니다.');
+  const isHost = isHostCredential(context.credential);
 
   return commitWrite(context, {
     action: 'expense.create',
@@ -313,8 +326,9 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
         .prepare(
           `INSERT INTO expenses (expense_id, room_id, payer_id, amount_krw, split_type,
              paid_from_pool, ${FX_COLUMNS.join(', ')}, expense_date, title, round_label, memo,
-             created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             created_at, updated_at, approval_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+             ${approvalSql(isHost, "'approved'")})`,
         )
         .bind(
           expenseId,
@@ -328,6 +342,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
           ...texts,
           now,
           now,
+          ...(isHost ? [] : [room.room_id]),
         ),
       insertShares(context, expenseId, shares),
     ],
@@ -337,6 +352,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
 /**
  * 지출 수정. 금액이 바뀌면 분담도 바뀌므로 amount_krw 와 split 은 함께 보내야 한다.
  * fx 도 같은 묶음이다. amount_krw 를 보내면서 fx 를 빼면 원화 지출이 된다.
+ * approval_status: 'approved' 는 승인 대기 지출의 승인이며 방장키가 필요하다. 반려는 삭제다.
  */
 export async function patchExpense(
   context: WriteContext,
@@ -354,6 +370,7 @@ export async function patchExpense(
     'title',
     'round_label',
     'memo',
+    'approval_status',
   ]);
   if (Object.keys(fields).length === 0) throw badRequest('수정할 필드가 없습니다.');
   if ('amount_krw' in fields !== 'split' in fields) {
@@ -362,10 +379,21 @@ export async function patchExpense(
   if ('fx' in fields && !('split' in fields)) {
     throw badRequest('fx 는 amount_krw, split 과 함께 보내야 합니다.');
   }
+  const isHost = isHostCredential(context.credential);
+  const approve = 'approval_status' in fields;
+  if (approve) {
+    asOneOf(fields.approval_status, 'approval_status', ['approved']);
+    if (!isHost) throw hostKeyRequired();
+  }
   const baseVersion = readCounter(headers, BASE_VERSION_HEADER);
 
   const sets = ['version = version + 1', 'updated_at = ?'];
   const params: unknown[] = [now];
+  if (approve) sets.push("approval_status = 'approved'");
+  else if (!isHost) {
+    sets.push(`approval_status = ${approvalSql(isHost, 'approval_status')}`);
+    params.push(context.room.room_id);
+  }
   const memberIds: string[] = [];
   let shares: readonly ShareValue[] | null = null;
   let payerId: string | null = null;
@@ -399,7 +427,7 @@ export async function patchExpense(
   }
 
   return commitWrite(context, {
-    action: 'expense.update',
+    action: approve ? 'expense.approve' : 'expense.update',
     entityId: expenseId,
     baseVersion,
     conditions: [

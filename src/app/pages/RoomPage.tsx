@@ -16,6 +16,7 @@ import { ImportSheet } from './room/ImportSheet';
 import { KakaoBanner } from './room/KakaoBanner';
 import { NamePicker } from './room/NamePicker';
 import { RecordSheet } from './room/RecordSheet';
+import { canSend } from './room/session';
 import type { RoomSession } from './room/session';
 import { SettingsSheet } from './room/SettingsSheet';
 import { SettlementTab } from './room/SettlementTab';
@@ -84,7 +85,10 @@ function Room({ roomId }: { roomId: string }) {
 
   const ready = state.status === 'ready' ? state : null;
   const members = ready?.view.members ?? [];
-  const chosen = activeMembers(members).find((member) => member.member_id === myId);
+  // 초대 링크로 들어온 사람은 총무일 수 없다. 총무가 넘어간 방에 남은 옛 선택도 쓰지 않는다.
+  const chosen = activeMembers(members).find(
+    (member) => member.member_id === myId && (ready?.isHost || !member.is_host),
+  );
   // 고르지 않은 총무는 방장 본인으로 본다.
   const me = chosen?.member_id ?? (ready?.isHost && !myId ? hostId(members) : '');
   const session: RoomSession | null = ready && {
@@ -224,6 +228,7 @@ function Room({ roomId }: { roomId: string }) {
       {session && open?.type === 'name' && (
         <NamePicker
           members={activeMembers(session.view.members)}
+          isHost={session.isHost}
           selected={session.me}
           onPick={pickName}
           onSkip={() => {
@@ -241,7 +246,7 @@ function Room({ roomId }: { roomId: string }) {
           onNotice={notify}
         />
       )}
-      {session && open?.type === 'transfer' && (
+      {session && open?.type === 'transfer' && canSend(session, open.from) && (
         <TransferSheet
           session={session}
           from={open.from}

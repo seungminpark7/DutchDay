@@ -26,8 +26,8 @@ import { isSubmitEnter } from '../../../lib/ime';
 import { ROUND_LABEL_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
 import {
-  INPUT_CLASS,
   Segmented,
+  SelectBox,
   SelectInput,
   Switch,
   TextInput,
@@ -166,10 +166,10 @@ export function ExpenseOptions({
             return (
               <label key={member.member_id} className="flex items-center justify-between gap-3">
                 <span className="min-w-0 font-semibold">{member.name}</span>
-                <select
+                <SelectBox
                   aria-label={`${member.name} 인분`}
                   value={portion}
-                  className={`${INPUT_CLASS} max-w-36`}
+                  className="max-w-36"
                   onChange={(event) =>
                     change({
                       portions: {
@@ -184,7 +184,7 @@ export function ExpenseOptions({
                       {label}
                     </option>
                   ))}
-                </select>
+                </SelectBox>
               </label>
             );
           })}

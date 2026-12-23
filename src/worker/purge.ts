@@ -48,7 +48,8 @@ export async function purgeExpired(db: D1Database, now: number): Promise<PurgeRe
          + (SELECT COUNT(*) FROM transfers t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM settlement_snapshots t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM audit_logs t WHERE t.room_id = r.room_id)
-         + (SELECT COUNT(*) FROM write_ops t WHERE t.room_id = r.room_id) AS row_count
+         + (SELECT COUNT(*) FROM write_ops t WHERE t.room_id = r.room_id)
+         + (SELECT COUNT(*) FROM user_rooms t WHERE t.room_id = r.room_id) AS row_count
        FROM rooms r WHERE r.expires_at <= ? ORDER BY r.expires_at, r.room_id LIMIT ?`,
     )
     .bind(now - PURGE_GRACE_MS, PURGE_ROOM_SCAN)
@@ -82,6 +83,8 @@ export async function purgeExpired(db: D1Database, now: number): Promise<PurgeRe
     rowsWritten += written;
   }
 
+  rowsWritten += await purgeAccounts(db, now);
+
   await db
     .prepare(
       `UPDATE system_meta SET last_success_at = ?, last_deleted_rooms = ?, last_deleted_rows = ?,
@@ -90,6 +93,25 @@ export async function purgeExpired(db: D1Database, now: number): Promise<PurgeRe
     .bind(now, whole.length, deletedRows, rowsWritten)
     .run();
   return { acquired: true, deletedRooms: whole.length, deletedRows, rowsWritten };
+}
+
+/** 끝난 로그인 세션과 지난 로그인 시도 기록. 계정 자체는 탈퇴할 때만 지운다. */
+async function purgeAccounts(db: D1Database, now: number): Promise<number> {
+  const results = await db.batch([
+    db
+      .prepare(
+        `DELETE FROM user_sessions WHERE token_hash IN
+           (SELECT token_hash FROM user_sessions WHERE expires_at <= ? LIMIT ?)`,
+      )
+      .bind(now, PURGE_ROOM_SCAN),
+    db
+      .prepare(
+        `DELETE FROM login_attempts WHERE subject IN
+           (SELECT subject FROM login_attempts WHERE reset_at <= ? LIMIT ?)`,
+      )
+      .bind(now, PURGE_ROOM_SCAN),
+  ]);
+  return results.reduce((total, { meta }) => total + meta.rows_written, 0);
 }
 
 /** 외래 키를 어기지 않는 순서로 하위 행을 budget 만큼만 지운다. 방과 멤버, 유효 스냅샷은 남긴다. */

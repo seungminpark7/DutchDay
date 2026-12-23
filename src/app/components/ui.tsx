@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -85,6 +86,23 @@ export function TextInput({
   );
 }
 
+/** 브라우저마다 다른 기본 화살표 대신 오른쪽 여백이 일정한 화살표를 그린다. */
+export function SelectBox({ className = '', ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <span className={`relative block w-full min-w-0 ${className}`}>
+      <select
+        className={`${INPUT_CLASS} appearance-none truncate pr-10 font-normal text-ink`}
+        {...props}
+      />
+      <ChevronDown
+        aria-hidden
+        size={20}
+        className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sub"
+      />
+    </span>
+  );
+}
+
 export function SelectInput({
   label,
   ...props
@@ -92,7 +110,7 @@ export function SelectInput({
   return (
     <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-semibold text-sub">
       {label}
-      <select aria-label={label} className={`${INPUT_CLASS} font-normal text-ink`} {...props} />
+      <SelectBox aria-label={label} {...props} />
     </label>
   );
 }

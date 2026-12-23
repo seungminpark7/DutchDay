@@ -8,6 +8,7 @@ import { buildSettlement } from '../settlement';
 import type { RoomState } from '../state';
 import {
   asArray,
+  asBoolean,
   asDefaultWeight,
   asFields,
   asOneOf,
@@ -53,6 +54,7 @@ export async function createRoom(
     'rounding_unit',
     'rounding_mode',
     'transfer_mode',
+    'require_expense_approval',
     'members',
   ]);
   const roomId = asToken(fields.room_id, 'room_id');
@@ -66,6 +68,7 @@ export async function createRoom(
   const roundingUnit = asOneOf(fields.rounding_unit ?? 1, 'rounding_unit', ROUNDING_UNITS);
   const roundingMode = asOneOf(fields.rounding_mode ?? 'nearest', 'rounding_mode', ROUNDING_MODES);
   const transferMode = asOneOf(fields.transfer_mode ?? 'hub', 'transfer_mode', TRANSFER_MODES);
+  const approval = asBoolean(fields.require_expense_approval ?? false, 'require_expense_approval');
   // 첫 번째 멤버가 방장이다(v1.5: 첫 닉네임 = 나(총무)).
   const members = asArray(fields.members, 'members', MAX_ACTIVE_MEMBERS).map((item) => {
     const member = asFields(item, 'members[]', ['member_id', 'name', 'default_weight']);
@@ -97,8 +100,9 @@ export async function createRoom(
       db
         .prepare(
           `INSERT INTO rooms (room_id, title, mode, invite_key_hash, host_key_hash, rounding_unit,
-             rounding_mode, transfer_mode, host_member_id, created_at, updated_at, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             rounding_mode, transfer_mode, require_expense_approval, host_member_id, created_at,
+             updated_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           roomId,
@@ -109,6 +113,7 @@ export async function createRoom(
           roundingUnit,
           roundingMode,
           transferMode,
+          approval ? 1 : 0,
           members[0]?.id,
           now,
           now,
@@ -192,6 +197,7 @@ export function getRoom(state: RoomState, env: Env): Response {
       rounding_unit: room.rounding_unit,
       rounding_mode: room.rounding_mode,
       transfer_mode: room.transfer_mode,
+      require_expense_approval: room.require_expense_approval === 1,
       version: room.version,
       revision: room.revision,
       share_row_count: room.share_row_count,
@@ -262,7 +268,7 @@ export function getTransferSheet(state: RoomState): Response {
 
 /**
  * 방 설정 수정과 방장 위임(host_member_id).
- * 정산 결과를 바꾸는 항목은 확정된 방에서 거부한다. 제목과 mode 는 확정 뒤에도 고칠 수 있다.
+ * 정산 결과를 바꾸는 항목과 지출 승인 설정은 확정된 방에서 거부한다. 제목과 mode 는 확정 뒤에도 고칠 수 있다.
  */
 export async function patchRoom(context: WriteContext, body: unknown): Promise<Response> {
   const { db, room, headers } = context;
@@ -272,6 +278,7 @@ export async function patchRoom(context: WriteContext, body: unknown): Promise<R
     'rounding_unit',
     'rounding_mode',
     'transfer_mode',
+    'require_expense_approval',
     'host_member_id',
   ]);
   if (Object.keys(fields).length === 0) throw badRequest('수정할 필드가 없습니다.');
@@ -299,6 +306,12 @@ export async function patchRoom(context: WriteContext, body: unknown): Promise<R
   }
   if ('transfer_mode' in fields) {
     set('transfer_mode', asOneOf(fields.transfer_mode, 'transfer_mode', TRANSFER_MODES));
+    affectsSettlement = true;
+  }
+  // 켜고 꺼도 이미 적힌 지출의 상태는 그대로다. 확정된 방에서는 지출을 바꿀 수 없으므로 함께 막는다.
+  if ('require_expense_approval' in fields) {
+    const on = asBoolean(fields.require_expense_approval, 'require_expense_approval');
+    set('require_expense_approval', on ? 1 : 0);
     affectsSettlement = true;
   }
   if ('host_member_id' in fields) {

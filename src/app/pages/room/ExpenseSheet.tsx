@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { ApiError } from '../../../lib/api';
@@ -22,7 +23,7 @@ import { localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
 import { fillFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
-import { activeMembers, hostId, poolOf } from '../../../lib/room-view';
+import { activeMembers, hostId, isPending, poolOf } from '../../../lib/room-view';
 import { TITLE_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
 import { Sheet } from '../../components/Sheet';
@@ -83,7 +84,7 @@ function ForeignAmount({
 
 /** target 은 NEW_EXPENSE 또는 고치는 지출의 ID. */
 export function ExpenseSheet({
-  session: { roomId, view, keys, me, refresh },
+  session: { roomId, view, keys, isHost, me, refresh },
   target,
   onClose,
   onNotice,
@@ -126,9 +127,9 @@ export function ExpenseSheet({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
-  /** 영수증에서 채웠으면 덧붙일 안내. null 이면 채운 적이 없다. */
   /** 금액에 '-' 를 적었다. 환불은 따로 켜야 한다. */
   const [minus, setMinus] = useState(false);
+  /** 영수증에서 채웠으면 덧붙일 안내. null 이면 채운 적이 없다. */
   const [scanned, setScanned] = useState<readonly string[] | null>(null);
 
   const close = (): void => {
@@ -151,6 +152,8 @@ export function ExpenseSheet({
   const participants = participantsOf(form, members);
   const applied = more ? [] : appliedOptions(form, members);
   const locked = view.room.is_locked;
+  /** 내가 저장하면 총무의 승인을 기다리는 지출이 된다. */
+  const needsApproval = !isHost && view.room.require_expense_approval;
   const payerLabel = form.refund ? '환불받은 사람' : '결제한 사람';
 
   const change = (patch: Partial<SheetForm>): void => {
@@ -213,7 +216,7 @@ export function ExpenseSheet({
     }
   };
 
-  const perform = async (work: () => Promise<unknown>): Promise<void> => {
+  const perform = async (work: () => Promise<unknown>, saved?: string): Promise<void> => {
     running.current = true;
     setBusy(true);
     setError(null);
@@ -221,6 +224,7 @@ export function ExpenseSheet({
       await work();
       drafts.close(target, false);
       await refresh();
+      if (saved) onNotice(saved);
       onClose();
     } catch (caught) {
       await fail(caught);
@@ -238,19 +242,21 @@ export function ExpenseSheet({
     const sending = markSent(draft, built.value);
     setDraft(sending);
     drafts.put(target, sending);
-    void perform(() =>
-      isNew
-        ? api.createExpense(roomId, keys, sending.opId, {
-            expense_id: sending.expenseId,
-            ...built.value,
-          })
-        : api.patchExpense(
-            roomId,
-            target,
-            keys,
-            { opId: sending.opId, version: sending.baseVersion },
-            built.value,
-          ),
+    void perform(
+      () =>
+        isNew
+          ? api.createExpense(roomId, keys, sending.opId, {
+              expense_id: sending.expenseId,
+              ...built.value,
+            })
+          : api.patchExpense(
+              roomId,
+              target,
+              keys,
+              { opId: sending.opId, version: sending.baseVersion },
+              built.value,
+            ),
+      needsApproval ? '저장했어요. 총무가 승인하면 정산에 들어가요.' : undefined,
     );
   };
 
@@ -290,6 +296,13 @@ export function ExpenseSheet({
       {locked && (
         <p role="status" className="font-semibold text-accent">
           정산이 확정돼 바꿀 수 없어요.
+        </p>
+      )}
+      {!locked && (needsApproval || (expense && isPending(expense))) && (
+        <p role="status" className="rounded-xl bg-page p-3 text-sm font-semibold text-accent">
+          {needsApproval
+            ? '이 방은 총무가 승인한 지출만 정산에 넣어요. 저장하면 승인 대기로 올라가요.'
+            : '승인 대기 지출이에요. 내용을 고쳐도 승인은 지출 내역에서 따로 해 주세요.'}
         </p>
       )}
       {isNew && !locked && view.ocr_enabled === true && (
@@ -383,9 +396,19 @@ export function ExpenseSheet({
           })}
         </div>
       </div>
-      <Button variant="plain" aria-expanded={more} onClick={() => setMore(!more)}>
+      <button
+        type="button"
+        aria-expanded={more}
+        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-xl border border-line bg-page px-4 text-left font-semibold text-accent"
+        onClick={() => setMore(!more)}
+      >
         외화 · 인분 · 환불 · 날짜 {more ? '접기' : '더 보기'}
-      </Button>
+        {more ? (
+          <ChevronUp aria-hidden size={20} className="shrink-0" />
+        ) : (
+          <ChevronDown aria-hidden size={20} className="shrink-0" />
+        )}
+      </button>
       {applied.length > 0 && (
         <p role="status" className="text-center text-sm font-semibold text-accent">
           적용 중: {applied.join(' · ')}

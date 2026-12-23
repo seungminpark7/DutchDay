@@ -17,6 +17,8 @@ export interface RoomRow {
   rounding_unit: RoundingUnit;
   rounding_mode: RoundingMode;
   transfer_mode: PlanMode;
+  /** 1 이면 초대키로 적은 지출은 총무가 승인해야 정산에 들어간다. */
+  require_expense_approval: 0 | 1;
   host_member_id: string;
   version: number;
   revision: number;
@@ -46,6 +48,8 @@ export interface MemberRow {
   deleted_at: number | null;
 }
 
+export type ApprovalStatus = 'approved' | 'pending';
+
 export interface ExpenseRow {
   expense_id: string;
   payer_id: string;
@@ -61,6 +65,7 @@ export interface ExpenseRow {
   expense_date: string;
   round_label: string | null;
   title: string | null;
+  approval_status: ApprovalStatus;
   version: number;
   created_at: number;
   updated_at: number;

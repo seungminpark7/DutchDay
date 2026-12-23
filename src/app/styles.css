@@ -17,6 +17,10 @@
 }
 
 @layer base {
+  /* 내용이 길어지거나 시트가 열려 스크롤바가 나타나고 사라져도 화면의 폭이 바뀌지 않게 한다. */
+  html {
+    scrollbar-gutter: stable;
+  }
   body {
     background: var(--color-page);
     color: var(--color-ink);
@@ -31,4 +35,10 @@
     cursor: default;
     opacity: 0.5;
   }
+}
+
+/* 시트의 제목, 본문, 아래 버튼이 스크롤바 자리만큼 같은 폭을 비워 양 끝선을 맞춘다.
+   overflow 가 visible 이 아닌 요소에만 적용된다. */
+@utility sheet-gutter {
+  scrollbar-gutter: stable both-edges;
 }

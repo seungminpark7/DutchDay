@@ -31,7 +31,10 @@ SELECT
   (SELECT COUNT(*) FROM transfers) AS transfers,
   (SELECT COUNT(*) FROM settlement_snapshots) AS snapshots,
   (SELECT COUNT(*) FROM write_ops) AS write_ops,
-  (SELECT COUNT(*) FROM audit_logs) AS audit_logs;
+  (SELECT COUNT(*) FROM audit_logs) AS audit_logs,
+  (SELECT COUNT(*) FROM users) AS accounts,
+  (SELECT COUNT(*) FROM user_sessions) AS account_sessions,
+  (SELECT COUNT(*) FROM user_rooms) AS account_rooms;
 
 -- 4. 만료 정리 상태. oldest_waiting_hours 가 48 을 넘으면 Cron 이상으로 본다.
 SELECT

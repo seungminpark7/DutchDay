@@ -1,5 +1,5 @@
-import { CalendarDays, ChevronRight, Trash2, Zap } from 'lucide-react';
-import { useState } from 'react';
+import { CalendarDays, ChevronRight, CircleUserRound, Trash2, Zap } from 'lucide-react';
+import { useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import {
@@ -15,9 +15,11 @@ import { isSubmitEnter } from '../../lib/ime';
 import { parseRoomLink } from '../../lib/links';
 import { TITLE_MAX } from '../../lib/text';
 import { NameAdder } from '../components/NameAdder';
-import { Button, Card, ErrorText, TextInput } from '../components/ui';
-import { api, pendingLinks, rooms, storage } from '../services';
+import { Button, Card, ErrorText, INPUT_CLASS, TextInput } from '../components/ui';
+import { account, api, pendingLinks, rooms, storage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
+import { AccountSheet } from './AccountSheet';
+import { InstallGuide } from './InstallGuide';
 
 function CreateRoomForm() {
   const navigate = useNavigate();
@@ -120,11 +122,14 @@ function PasteLink() {
   };
 
   return (
-    <Card title="초대링크 붙여넣기">
+    <Card title="초대 링크로 들어가기">
       <div className="flex items-end gap-2">
-        <TextInput
-          label="받은 링크"
-          placeholder="https://…"
+        <input
+          type="text"
+          aria-label="초대 링크"
+          placeholder="공유받은 링크를 붙여 넣어 주세요"
+          autoComplete="off"
+          className={`${INPUT_CLASS} flex-1 placeholder:text-[13px] placeholder:tracking-tight`}
           value={text}
           enterKeyHint="go"
           onChange={(event) => setText(event.target.value)}
@@ -140,10 +145,12 @@ function PasteLink() {
 }
 
 function RecentRoomList() {
-  const [list, setList] = useState(() => rooms.list());
+  // 계정에서 새 목록을 받으면 HomePage 가 다시 그린다.
+  const [, redraw] = useState(0);
+  const list = rooms.list();
   if (list.length === 0) return null;
   return (
-    <Card title="최근 방">
+    <Card title="최근 정산 방">
       <ul className="flex flex-col gap-1">
         {list.map((room) => (
           <li key={room.roomId} className="flex items-center gap-2">
@@ -162,12 +169,16 @@ function RecentRoomList() {
               variant="plain"
               aria-label={`${room.title || '방'} 목록에서 지우기`}
               onClick={() => {
-                const warning = room.hostKey
-                  ? '총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요. 목록에서 지울까요?'
-                  : '이 기기의 목록에서 지울까요?';
+                const warning = [
+                  '최근 목록에서만 지워지고 방은 그대로 남아요.',
+                  room.hostKey
+                    ? '총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.'
+                    : '다시 들어오려면 초대 링크가 필요해요.',
+                  '목록에서 지울까요?',
+                ].join('\n');
                 if (!window.confirm(warning)) return;
                 rooms.remove(room.roomId);
-                setList(rooms.list());
+                redraw((count) => count + 1);
               }}
             >
               <Trash2 aria-hidden size={18} />
@@ -198,24 +209,34 @@ export function HomePage() {
     const form = loadCreateForm(storage);
     return form.title !== '' || form.names.length > 0 || form.input !== '';
   });
+  const signedIn = useSyncExternalStore(account.subscribe, account.getSnapshot);
+  const [accountOpen, setAccountOpen] = useState(false);
   return (
     <main className="flex flex-col gap-3">
       <header className="py-5">
-        <h1>
-          <img
-            src="/dutchday-logo-header.png"
-            alt="DutchDay"
-            width={2000}
-            height={443}
-            className="h-9 w-auto"
-          />
-        </h1>
+        <div className="flex items-center justify-between gap-3">
+          {/* 그림과 SVG 도형은 브라우저의 강제 다크모드가 색을 바꾸지 않을 때가 있어 어두운 바탕에 묻힌다. */}
+          <h1 className="shrink-0 text-[32px] leading-9 font-extrabold tracking-tight">
+            Dutch<span className="text-accent">Day</span>
+          </h1>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={signedIn.username === null ? '로그인' : `내 계정 ${signedIn.username}`}
+            className="flex min-h-11 min-w-0 items-center gap-1.5 text-sm font-semibold text-sub"
+            onClick={() => setAccountOpen(true)}
+          >
+            <CircleUserRound aria-hidden size={20} className="shrink-0" />
+            <span className="truncate">{signedIn.username ?? '로그인'}</span>
+          </button>
+        </div>
+        <p className="mt-2 text-sm text-sub">로그인 없이 바로 쓰는 모임 정산</p>
       </header>
       <Link to="/quick" className={MENU_CLASS}>
         <Zap aria-hidden className="shrink-0 text-accent" />
         <MenuLabel
-          title="오늘 한 번 계산"
-          description={hasDraft ? '하던 계산 이어서 하기' : '저장 없이 바로 N빵'}
+          title="빠른 N빵"
+          description={hasDraft ? '하던 계산 이어서 하기' : '식사·회식·모임 바로 나누기'}
         />
         <ChevronRight aria-hidden className="shrink-0 text-sub" />
       </Link>
@@ -227,7 +248,7 @@ export function HomePage() {
           onClick={() => setCreating(!creating)}
         >
           <CalendarDays aria-hidden className="shrink-0 text-accent" />
-          <MenuLabel title="여러 날 함께 기록" description="방을 만들어 링크로 함께 보기" />
+          <MenuLabel title="여행·모임 정산 방" description="링크로 초대해 함께 기록·정산하기" />
           <ChevronRight
             aria-hidden
             className={`shrink-0 text-sub ${creating ? 'rotate-90' : ''}`}
@@ -241,6 +262,8 @@ export function HomePage() {
       </div>
       <PasteLink />
       <RecentRoomList />
+      <InstallGuide />
+      {accountOpen && <AccountSheet account={signedIn} onClose={() => setAccountOpen(false)} />}
     </main>
   );
 }

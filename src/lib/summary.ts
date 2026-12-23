@@ -20,15 +20,17 @@ export interface SummaryInput {
 
 export type SummaryExpense = SummaryInput['expenses'][number];
 
+/** '지영 결제', 환불이면 '지영 환불 수령'. 단톡방·개인 메시지와 빠른 N빵이 함께 쓴다. */
+export const payerLabel = (payerName: string, amountKrw: number): string =>
+  `${payerName} ${amountKrw < 0 ? '환불 수령' : '결제'}`;
+
 export const expenseLine = ({
   label,
   amountKrw,
   payerName,
   participantCount,
 }: SummaryExpense): string =>
-  amountKrw < 0
-    ? `- ${label} 환불 ${formatWon(-amountKrw)} (${payerName} 받음, ${participantCount}명)`
-    : `- ${label} ${formatWon(amountKrw)} (${payerName} 결제, ${participantCount}명)`;
+  `- ${label} ${amountKrw < 0 ? '환불 ' : ''}${formatWon(Math.abs(amountKrw))} (${payerLabel(payerName, amountKrw)}, ${participantCount}명)`;
 
 export function buildSummaryText({
   title,
@@ -49,7 +51,7 @@ export function buildSummaryText({
           (line) => `- ${line.fromName} → ${line.toName}: ${formatWon(line.amountKrw)}`,
         )),
     '',
-    '■ 지출',
+    '■ 지출 내역',
     ...expenses.map(expenseLine),
     ...(appliedUnit > 1 ? ['', `※ ${appliedUnit}원 단위로 맞췄어요`] : []),
   ].join('\n');

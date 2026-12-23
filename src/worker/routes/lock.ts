@@ -40,6 +40,15 @@ export async function lockRoom(
     );
   }
 
+  // 승인 대기 지출도 계산에서 빠져 있다. 빠진 채로 확정하지 않게 먼저 승인하거나 반려하게 한다.
+  if (state.expenses.some((expense) => expense.approval_status === 'pending')) {
+    throw new HttpError(
+      409,
+      'PENDING_EXPENSES_EXIST',
+      '승인 대기 중인 지출을 승인하거나 반려한 뒤 확정하세요.',
+    );
+  }
+
   const result = calculateLive(state);
   const snapshotId = crypto.randomUUID();
   return commitWrite(context, {

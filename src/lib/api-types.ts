@@ -15,6 +15,7 @@ export interface CreateRoomBody {
   rounding_unit?: RoundingUnit;
   rounding_mode?: RoundingMode;
   transfer_mode?: TransferMode;
+  require_expense_approval?: boolean;
 }
 
 export interface MemberAmount {
@@ -66,6 +67,7 @@ export interface PatchRoomBody {
   rounding_unit?: RoundingUnit;
   rounding_mode?: RoundingMode;
   transfer_mode?: TransferMode;
+  require_expense_approval?: boolean;
   host_member_id?: string;
 }
 
@@ -140,6 +142,8 @@ export interface RoomExpense {
   expense_date: string;
   title: string | null;
   round_label: string | null;
+  /** pending 은 총무의 승인을 기다리며 정산과 총 지출에 들어가지 않는다. */
+  approval_status: 'approved' | 'pending';
   version: number;
   created_at: number;
   updated_at: number;
@@ -204,6 +208,8 @@ export interface RoomView {
     rounding_unit: RoundingUnit;
     rounding_mode: RoundingMode;
     transfer_mode: TransferMode;
+    /** 켜져 있으면 참여자가 적은 지출은 총무가 승인해야 정산에 들어간다. */
+    require_expense_approval: boolean;
     version: number;
     revision: number;
     is_locked: boolean;
@@ -250,4 +256,30 @@ export interface TransferSheetView {
     account_updated_at: number | null;
   }[];
   kakaopay: { member_id: string; link: string; updated_at: number | null }[];
+}
+
+// ─── 선택형 로그인과 동기화 ─────────────────────────────────
+
+export interface SyncedRoom {
+  readonly room_id: string;
+  readonly title: string;
+  readonly invite_key?: string;
+  readonly host_key?: string;
+  /** 빈 값은 '건너뛰기'. */
+  readonly my_member_id?: string;
+  readonly visited_at: number;
+}
+
+export interface SyncedAccount {
+  readonly bank_name: string;
+  readonly account_no: string;
+  readonly account_holder: string;
+  readonly kakaopay_link: string | null;
+  readonly saved_at: number;
+}
+
+export interface AccountView {
+  readonly username: string;
+  readonly rooms: readonly SyncedRoom[];
+  readonly saved_account: SyncedAccount | null;
 }

@@ -1,10 +1,14 @@
+import { SIGNED_IN_COOKIE } from '../lib/account';
+import { createAccountSync } from '../lib/account-sync';
 import { createApiClient } from '../lib/api';
 import { createOcrCode } from '../lib/ocr-code';
 import { createRecentRooms } from '../lib/recent-rooms';
 import { createReissueStore } from '../lib/reissue';
 import { createPendingLinks } from '../lib/room-access';
+import { createSavedAccount } from '../lib/saved-account';
 import { createJsonStorage } from '../lib/storage';
 import type { KeyValueStore } from '../lib/storage';
+import { createInstallFlow } from './install';
 import { browserUpgradeFlow } from './upgrade';
 
 function browserStore(pick: () => KeyValueStore): KeyValueStore | null {
@@ -19,6 +23,7 @@ function browserStore(pick: () => KeyValueStore): KeyValueStore | null {
 export const storage = createJsonStorage(browserStore(() => window.localStorage));
 export const rooms = createRecentRooms(storage);
 export const ocrCode = createOcrCode(storage);
+export const savedAccount = createSavedAccount(storage);
 export const reissues = createReissueStore(storage);
 /** 확인 전의 링크 키는 이 탭에만 둔다. */
 export const pendingLinks = createPendingLinks(
@@ -28,6 +33,17 @@ export const pendingLinks = createPendingLinks(
 const upgrade = browserUpgradeFlow(() => storage.isPersistent());
 export const api = createApiClient(undefined, { onUpgradeRequired: () => void upgrade() });
 
+export const account = createAccountSync({
+  api,
+  storage,
+  rooms,
+  savedAccount,
+  hasSession: () => document.cookie.split('; ').includes(`${SIGNED_IN_COOKIE}=1`),
+});
+
 export const accessDependencies = { api, rooms, pending: pendingLinks, reissues };
+
+/** 이벤트가 화면보다 먼저 올 수 있어 앱을 읽자마자 듣는다. */
+export const install = createInstallFlow(window);
 
 export const appUrl = (): string => `${window.location.origin}${window.location.pathname}`;

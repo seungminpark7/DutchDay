@@ -14,7 +14,7 @@ import type { PublishPlan } from '../../../lib/publish';
 import { publishSteps } from '../../../lib/publish';
 import { reissueKeys } from '../../../lib/reissue';
 import type { ReissueTarget } from '../../../lib/reissue';
-import { dateLabel } from '../../../lib/room-view';
+import { dateLabel, isPending } from '../../../lib/room-view';
 import { textProblem, textProblemMessage, TITLE_MAX } from '../../../lib/text';
 import { CopyButton } from '../../components/CopyButton';
 import { Sheet } from '../../components/Sheet';
@@ -52,6 +52,8 @@ function RoomForm({
   const [unit, setUnit] = useState(room.rounding_unit);
   const [mode, setMode] = useState(room.rounding_mode);
   const [transfer, setTransfer] = useState(room.transfer_mode);
+  const [approval, setApproval] = useState(room.require_expense_approval);
+  const waiting = view.expenses.some(isPending);
   const locked = room.is_locked;
 
   const changes: PatchRoomBody = {
@@ -59,6 +61,7 @@ function RoomForm({
     ...(unit !== room.rounding_unit && { rounding_unit: unit }),
     ...(mode !== room.rounding_mode && { rounding_mode: mode }),
     ...(transfer !== room.transfer_mode && { transfer_mode: transfer }),
+    ...(approval !== room.require_expense_approval && { require_expense_approval: approval }),
   };
 
   const save = (): void => {
@@ -110,6 +113,17 @@ function RoomForm({
           checked={transfer === 'min'}
           onChange={(merge) => setTransfer(merge ? 'min' : 'hub')}
         />
+        <Switch
+          label="참여자 지출 총무 승인"
+          description="켜면 참여자가 적거나 고친 지출은 총무가 승인한 뒤 정산에 들어가요."
+          checked={approval}
+          onChange={setApproval}
+        />
+        {!approval && waiting && (
+          <p className="text-sm text-sub">
+            이미 승인을 기다리는 지출은 그대로 남아요. 지출 내역에서 승인하거나 반려해 주세요.
+          </p>
+        )}
       </fieldset>
       {locked && <p className="text-sm text-sub">확정된 방은 방 이름만 바꿀 수 있어요.</p>}
       <ErrorText>{error}</ErrorText>
@@ -127,8 +141,9 @@ function RoomForm({
 
 function LockSection({ session }: { session: RoomSession }) {
   const { roomId, view, keys } = session;
-  const { room, transfers } = view;
+  const { room, transfers, expenses } = view;
   const { busy, error, run } = useWrite(session);
+  const waiting = expenses.filter(isPending).length;
   const pending = transfers.filter((item) => item.status === 'pending').length;
 
   if (room.is_locked) {
@@ -164,9 +179,14 @@ function LockSection({ session }: { session: RoomSession }) {
           확인 대기 송금 {pending}건을 먼저 확인하거나 취소해 주세요.
         </p>
       )}
+      {waiting > 0 && (
+        <p role="status" className="text-sm font-semibold text-send">
+          승인 대기 지출 {waiting}건을 지출 내역에서 먼저 승인하거나 반려해 주세요.
+        </p>
+      )}
       <ErrorText>{error}</ErrorText>
       <Button
-        disabled={busy || pending > 0}
+        disabled={busy || pending > 0 || waiting > 0}
         onClick={() => {
           if (!window.confirm('지금 내용으로 정산을 확정할까요? 30일 뒤 방이 삭제돼요.')) return;
           void run(() =>
@@ -312,8 +332,8 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
   return (
     <>
       <p className="text-sm text-sub">
-        같은 멤버와 설정으로 새 방을 만들어요. 계좌, 카카오페이 링크, 회비와 송금 기록은 옮기지
-        않아요.
+        같은 멤버와 설정으로 새 방을 만들어요. 계좌, 카카오페이 링크, 회비와 송금 기록, 승인 대기
+        지출은 옮기지 않아요.
       </p>
       {plan === null ? (
         <>
@@ -446,6 +466,14 @@ export function SettingsSheet({
           <li>
             초대 링크를 가진 사람은 송금 화면에서 받는 사람의 전체 계좌번호와 카카오페이 링크를 볼
             수 있어요.
+          </li>
+          <li>
+            &lsquo;이 기기에 내 계좌 기억하기&rsquo;를 켜고 저장하면 그 계좌와 카카오페이 링크를 이
+            기기의 브라우저에도 저장해요. 계좌 등록 화면에서 언제든 지울 수 있어요.
+          </li>
+          <li>
+            로그인(선택)하면 최근 방 목록과 기억한 계좌를 계정에도 암호화해 저장해요. 탈퇴하면
+            지워져요.
           </li>
           <li>
             문제를 확인할 수 있게 변경 시각과 종류만 남겨요. 이름, 금액, 계좌는 남기지 않아요.

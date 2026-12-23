@@ -1,8 +1,9 @@
 /**
- * 영수증 사진 줄이기(Phase 3 준비). 아직 화면에 연결하지 않았다.
+ * 영수증 사진 줄이기.
  *
  * - 사진은 메모리에서만 다룬다. localStorage, IndexedDB, D1 어디에도 저장하지 않는다.
  * - capture 를 붙인 입력은 카메라를 바로 열며, 찍은 사진을 갤러리에 남기지 않는다(기기 동작).
+ *   이미 찍은 사진은 capture 가 없는 입력으로 갤러리나 파일에서 고른다.
  * - 원본의 위치 정보(EXIF)는 Canvas 로 다시 그리면서 사라진다.
  * - Canvas 를 쓰는 부분은 src/app/image-tools.ts 에 있다. 여기에는 DOM 을 쓰지 않는다.
  */
@@ -13,6 +14,8 @@ export const RECEIPT_INPUT = {
   accept: 'image/*',
   capture: 'environment',
 } as const;
+/** 갤러리·파일에서 고르는 입력. capture 가 있으면 휴대전화가 카메라만 연다. */
+export const PHOTO_INPUT = { type: 'file', accept: 'image/*' } as const;
 
 /** 긴 변의 픽셀. 영수증 글자를 읽을 수 있으면서 작은 크기다. */
 export const RECEIPT_MAX_EDGE = 1600;

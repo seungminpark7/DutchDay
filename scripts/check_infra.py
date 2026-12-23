@@ -24,6 +24,7 @@ PRIVATE_COLUMNS = (
     "bank_name account_no account_holder account_updated_at round_label "
     "kakaopay_link kakaopay_updated_at "
     "invite_key_hash host_key_hash request_hash "
+    "user_id username password_salt password_verifier data_key token_hash sealed subject "
     "host_member_id from_member_id to_member_id payer_id balances_json plan_json"
 ).split()
 

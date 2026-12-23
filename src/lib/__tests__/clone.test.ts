@@ -3,6 +3,7 @@ import type { RoomExpense, RoomMember, RoomView } from '../api-types';
 import { buildClonePlan } from '../clone';
 import { buildSummaryText } from '../summary';
 import { PLAIN_EXPENSE, token } from './memory';
+import { sampleView } from './view-fixture';
 
 const [a, b] = [token('a'), token('b')];
 
@@ -89,5 +90,21 @@ it('요약에는 환불을 받은 사람과 양수 금액으로 적는다', () =
     appliedUnit: 1,
   });
   expect(text).toContain('총 지출 40,000원');
-  expect(text).toContain('- 보증금 환불 10,000원 (가영 받음, 2명)');
+  expect(text).toContain('- 보증금 환불 10,000원 (가영 환불 수령, 2명)');
+});
+
+it('승인 설정은 옮기고 승인 대기 지출은 옮기지 않는다', () => {
+  const view = sampleView();
+  const [first, second] = view.expenses;
+  if (!first || !second) throw new Error('fixture');
+  const plan = buildClonePlan(
+    {
+      ...view,
+      room: { ...view.room, require_expense_approval: true },
+      expenses: [first, { ...second, approval_status: 'pending' }],
+    },
+    { title: '복사', includeExpenses: true },
+  );
+  expect(plan.room.body.require_expense_approval).toBe(true);
+  expect(plan.expenses.map((item) => item.body.title)).toEqual([first.title]);
 });

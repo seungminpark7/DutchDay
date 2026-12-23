@@ -1,16 +1,26 @@
-/** 영수증 촬영 → 압축 → 인식. 사진은 이 함수 안의 메모리에만 있고 갤러리에도 남기지 않는다. */
-import { Camera } from 'lucide-react';
+/**
+ * 영수증 촬영이나 사진 선택 → 압축 → 인식. 사진은 이 함수 안의 메모리에만 있고, 찍은 사진은 갤러리에도
+ * 남기지 않는다.
+ */
+import { Camera, Image } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../../lib/api';
 import type { RoomKeys } from '../../../lib/api';
 import type { ReceiptDraft } from '../../../lib/api-types';
-import { compressReceipt, RECEIPT_INPUT, ReceiptError } from '../../../lib/receipt-image';
+import {
+  compressReceipt,
+  PHOTO_INPUT,
+  RECEIPT_INPUT,
+  ReceiptError,
+} from '../../../lib/receipt-image';
 import { canvasImageTools } from '../../image-tools';
 import { Button, ErrorText } from '../../components/ui';
 import { api, ocrCode } from '../../services';
 import { OcrCodeSheet } from './OcrCodeSheet';
 
-const IMAGE_MESSAGE = '사진을 읽지 못했어요. 다시 찍어 주세요.';
+const IMAGE_MESSAGE = '사진을 읽지 못했어요. 다시 찍거나 다른 사진을 골라 주세요.';
+
+type Source = 'camera' | 'photo';
 
 export function ReceiptScan({
   roomId,
@@ -23,17 +33,20 @@ export function ReceiptScan({
   keys: RoomKeys;
   /** 이 서버는 사용 코드를 아는 사람에게만 인식을 연다. */
   requiresCode: boolean;
-  /** 카메라를 열기 직전. 돌아왔을 때 화면이 새로 열려도 시트가 남게 한다. */
+  /** 카메라나 사진 목록을 열기 직전. 돌아왔을 때 화면이 새로 열려도 시트가 남게 한다. */
   onStart: () => void;
   onDraft: (draft: ReceiptDraft) => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
+  const photo = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
   const [disabled, setDisabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** 사용 코드를 묻는 중. rejected 면 서버가 거부해 다시 묻는다. */
-  const [asking, setAsking] = useState<'first' | 'rejected' | null>(null);
+  /** 사용 코드를 묻는 중. 확인되면 source 를 연다. rejected 면 저장한 코드를 서버가 거부했다. */
+  const [asking, setAsking] = useState<{ source: Source; rejected: boolean } | null>(null);
+  /** 코드를 확인하는 사이 브라우저가 '누른 동작'으로 보지 않으면 카메라가 열리지 않을 수 있다. */
+  const [verified, setVerified] = useState(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -42,8 +55,9 @@ export function ReceiptScan({
     };
   }, []);
 
-  const scan = async (file: File): Promise<void> => {
+  const scan = async (file: File, source: Source): Promise<void> => {
     setBusy(true);
+    setVerified(false);
     setError(null);
     try {
       const { blob } = await compressReceipt(file, canvasImageTools);
@@ -54,7 +68,7 @@ export function ReceiptScan({
       if (caught instanceof ApiError && caught.code === 'OCR_DISABLED') setDisabled(true);
       else if (caught instanceof ApiError && caught.code === 'OCR_CODE_INVALID') {
         ocrCode.clear();
-        setAsking('rejected');
+        setAsking({ source, rejected: true });
       } else if (caught instanceof ApiError) setError(caught.message);
       else setError(caught instanceof ReceiptError ? IMAGE_MESSAGE : '영수증을 읽지 못했어요.');
     } finally {
@@ -63,38 +77,69 @@ export function ReceiptScan({
   };
 
   /** 누른 동작 안에서 바로 불러야 브라우저가 카메라를 연다. */
-  const openCamera = (): void => {
+  const open = (source: Source): void => {
     onStart();
-    input.current?.click();
+    (source === 'camera' ? camera : photo).current?.click();
+  };
+
+  const start = (source: Source): void => {
+    setError(null);
+    setVerified(false);
+    if (requiresCode && ocrCode.get() === null) setAsking({ source, rejected: false });
+    else open(source);
   };
 
   if (disabled) return null;
   return (
     <div className="flex flex-col gap-1">
-      <input
-        ref={input}
-        {...RECEIPT_INPUT}
-        aria-label="영수증 사진"
-        className="hidden"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          // 같은 사진을 다시 고를 수 있게 비운다.
-          event.target.value = '';
-          if (file) void scan(file);
-        }}
-      />
-      <Button
-        className="flex items-center justify-center gap-2"
-        disabled={busy}
-        onClick={() => {
-          setError(null);
-          if (requiresCode && ocrCode.get() === null) setAsking('first');
-          else openCamera();
-        }}
-      >
-        <Camera aria-hidden size={20} />
-        {busy ? '영수증을 읽는 중…' : '영수증 촬영'}
-      </Button>
+      {(
+        [
+          ['camera', '영수증 사진', camera, RECEIPT_INPUT],
+          ['photo', '갤러리나 파일의 영수증', photo, PHOTO_INPUT],
+        ] as const
+      ).map(([source, label, ref, props]) => (
+        <input
+          key={source}
+          ref={ref}
+          {...props}
+          aria-label={label}
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            // 같은 사진을 다시 고를 수 있게 비운다.
+            event.target.value = '';
+            if (file) void scan(file, source);
+          }}
+        />
+      ))}
+      <div className="flex gap-2">
+        {(
+          [
+            ['camera', '영수증 촬영', Camera],
+            ['photo', '사진 선택', Image],
+          ] as const
+        ).map(([source, label, Icon]) => (
+          <Button
+            key={source}
+            className="flex flex-1 items-center justify-center gap-2 px-2!"
+            disabled={busy}
+            onClick={() => start(source)}
+          >
+            <Icon aria-hidden size={20} className="shrink-0" />
+            {label}
+          </Button>
+        ))}
+      </div>
+      {busy && (
+        <p role="status" className="font-semibold">
+          영수증을 읽는 중…
+        </p>
+      )}
+      {verified && !busy && (
+        <p role="status" className="text-sm font-semibold text-receive">
+          코드를 확인했어요. 화면이 열리지 않으면 버튼을 다시 눌러 주세요.
+        </p>
+      )}
       <p className="text-sm text-sub">
         사진은 인식을 위해 Google AI로 전송되며 저장되지 않습니다. 카드번호 등 개인정보가 가려지도록
         촬영해 주세요.
@@ -102,12 +147,13 @@ export function ReceiptScan({
       <ErrorText>{error}</ErrorText>
       {asking && (
         <OcrCodeSheet
-          rejected={asking === 'rejected'}
+          rejected={asking.rejected}
           onClose={() => setAsking(null)}
-          onSubmit={(code) => {
-            if (!ocrCode.save(code)) return;
+          onVerified={(code) => {
+            ocrCode.save(code);
             setAsking(null);
-            openCamera();
+            setVerified(true);
+            open(asking.source);
           }}
         />
       )}

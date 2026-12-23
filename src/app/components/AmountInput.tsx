@@ -2,6 +2,8 @@ import { formatAmountInput, isMinusTyped } from '../../lib/amount';
 import { isSubmitEnter } from '../../lib/ime';
 import { INPUT_CLASS } from './ui';
 
+/** '원'은 입력칸 안에 둔다. 밖에 두면 아래의 입력칸·버튼과 오른쪽 끝선이 어긋난다. */
+
 export function AmountInput({
   label,
   value,
@@ -23,7 +25,7 @@ export function AmountInput({
   return (
     <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-semibold text-sub">
       {label}
-      <span className="flex items-center gap-2">
+      <span className="relative block">
         <input
           type="text"
           autoFocus={autoFocus}
@@ -33,7 +35,7 @@ export function AmountInput({
           enterKeyHint="done"
           placeholder="0"
           value={value}
-          className={`${INPUT_CLASS} text-right text-ink ${large ? 'min-h-14 text-2xl font-bold' : 'font-normal'}`}
+          className={`${INPUT_CLASS} text-right text-ink ${large ? 'min-h-14 pr-11! text-2xl font-bold' : 'pr-9! font-normal'}`}
           onChange={(event) => {
             const input = event.currentTarget;
             const { inputType } = event.nativeEvent as InputEvent;
@@ -57,7 +59,10 @@ export function AmountInput({
             }
           }}
         />
-        <span aria-hidden className="text-base text-ink">
+        <span
+          aria-hidden
+          className={`pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink ${large ? 'text-xl font-bold' : 'text-base font-normal'}`}
+        >
           원
         </span>
       </span>

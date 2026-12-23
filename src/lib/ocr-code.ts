@@ -4,6 +4,9 @@ import type { JsonStorage } from './storage';
 
 export const OCR_CODE_MAX = 100;
 
+/** 확인할 때와 저장할 때 같은 값을 쓴다. */
+export const cleanOcrCode = (text: string): string => text.trim().slice(0, OCR_CODE_MAX);
+
 export function createOcrCode(storage: JsonStorage) {
   return {
     get(): string | null {
@@ -12,7 +15,7 @@ export function createOcrCode(storage: JsonStorage) {
     },
     /** 빈 칸이면 저장하지 않고 false. */
     save(text: string): boolean {
-      const code = text.trim().slice(0, OCR_CODE_MAX);
+      const code = cleanOcrCode(text);
       if (code !== '') storage.write(STORAGE_KEYS.ocrCode, code);
       return code !== '';
     },

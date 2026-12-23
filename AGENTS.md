@@ -21,16 +21,22 @@
 - 규칙 변경 순서: `docs/RULES.md` 수정 → 골든 테스트 갱신 → 구현 수정.
 - fast-check 5의 `fc.assert`는 비동기입니다. 반드시 `await`를 붙입니다. 빠뜨리면 속성이 깨져도 해당 테스트는 통과로 표시됩니다(ESLint `no-floating-promises`가 차단).
 - DB 쓰기는 `src/worker/write.ts`의 `commitWrite`만 거칩니다(방 생성·삭제 제외). `write_ops` guard 없이 테이블을 바꾸지 않습니다.
-- 위 규칙의 예외는 receipt-ocr 호출 횟수(분당·일일 상한) 기록뿐입니다. 방 내용을 바꾸지 않으므로 `commitWrite` 대신 `write.ts`의 `reserveOcrCall`이 `write_ops`에 한 행을 적습니다.
+- 위 규칙의 예외는 방 내용을 바꾸지 않는 두 가지뿐입니다.
+  - receipt-ocr 호출 횟수(분당·일일 상한): `write.ts`의 `reserveOcrCall`이 `write_ops`에 한 행을 적습니다.
+  - 로그인 계정 테이블(`users`, `user_sessions`, `user_rooms`, `user_saved_accounts`, `login_attempts`): `src/worker/routes/account.ts`만 씁니다(끝난 세션과 지난 시도 기록의 정리는 `purge.ts`).
+- 로그인은 선택 사항입니다. 로그인하지 않은 사용자의 기능을 줄이거나 계정 API를 부르게 만들지 않습니다.
 - 옛 화면과 섞이면 안 되는 API 변경은 `src/lib/api.ts`의 `CLIENT_VERSION`과 `src/worker/limits.ts`의 `MIN_CLIENT_VERSION`을 함께 올립니다.
-- 정산 엔진에는 `confirmed` 이체만 넘깁니다. 확정(잠금)된 방은 재계산하지 않고 스냅샷을 씁니다.
+- 정산 엔진에는 `confirmed` 이체와 `approved` 지출만 넘깁니다. 확정(잠금)된 방은 재계산하지 않고 스냅샷을 씁니다.
 
 ## 3. 보안
 
 - 시크릿과 실계좌번호를 코드·문서·테스트에 넣지 않습니다. 테스트용 계좌번호는 숫자를 모두 0으로 씁니다.
 - `python3 scripts/scan_secrets.py`는 Git이 추적하는 파일만 검사합니다. 새 파일은 스테이징한 뒤 검사합니다.
 - 계좌번호와 서버 응답은 localStorage 에 저장하지 않습니다. 저장은 `src/lib/storage.ts` 를 거칩니다. PWA 는 `prompt` 방식이며 `/api/*` 를 캐시하지 않습니다.
-- 방 키는 헤더로만 받고 DB에는 SHA-256 해시만 저장합니다. 전체 계좌번호와 카카오페이 링크는 `transfer-sheet` API만 반환합니다.
+  - 예외는 사용자가 '이 기기에 내 계좌 기억하기'를 켜고 저장한 계좌(`src/lib/saved-account.ts`의 전용 키)와 로그인한 계정의 최근 방 목록뿐입니다. 계정에서 받은 계좌는 기억하기를 켠 적 없는 기기에서 메모리에만 둡니다.
+- 방 키는 헤더로만 받고 DB에는 SHA-256 해시만 저장합니다. 방의 전체 계좌번호와 카카오페이 링크는 `transfer-sheet` API만 반환합니다.
+  - 예외는 로그인한 사용자가 자기 계정에 동기화한 방 키와 내 계좌뿐입니다. `src/worker/vault.ts`로 암호화한 값만 DB에 넣고 본인 세션의 `GET /api/account`만 반환합니다.
+- 비밀번호는 `vault.ts`의 PBKDF2로만 확인합니다. 세션은 HttpOnly 쿠키이며 DB에는 토큰의 해시만 둡니다. 이메일·전화번호·실명은 받지 않습니다.
 - 카카오페이 링크는 `src/lib/kakaopay.ts`의 검사를 거친 `https://qr.kakaopay.com/` 주소만 저장하고 엽니다.
 - 가져온 표의 글자는 `src/lib/import-rows.ts`의 `neutralizeFormula`를 거칩니다. 파일은 서버로 보내지 않습니다.
 - `audit_logs`에는 정해진 코드와 무작위 ID만 남기고 이름·금액·계좌·메모를 남기지 않습니다.
