@@ -3,9 +3,10 @@ import {
   convertToKrw,
   formatFxRate,
   FX_MINOR_DIGITS,
+  resolvePayers,
   splitExpense,
 } from '../../core/calc';
-import type { FxCurrency, Share, Split } from '../../core/calc';
+import type { FxCurrency, Payer, Share, Split } from '../../core/calc';
 import { authorHash, hostKeyRequired, isHostCredential } from '../auth';
 import { badRequest, HttpError } from '../http';
 import {
@@ -155,12 +156,36 @@ interface ShareValue extends Share {
   readonly deducted: number;
 }
 
-/** 금액·분담·외화는 서로 맞물리므로 한 묶음으로 읽고 저장한다. */
+/** 금액·분담·외화·복수 결제자는 서로 맞물리므로 한 묶음으로 읽고 저장한다. */
 interface Money {
   readonly amountKrw: number;
   readonly splitType: Split['method'];
   readonly fx: readonly (string | number | null)[];
   readonly shares: readonly ShareValue[];
+  /** 한 명이 냈으면 비어 있다. */
+  readonly payers: readonly Payer[];
+}
+
+const payersWithPool = (status: 400 | 409): HttpError =>
+  new HttpError(status, 'PAYERS_WITH_POOL', '회비에서 낸 지출은 여러 명이 나눠 결제할 수 없어요.');
+
+/**
+ * 복수 결제자. 빼거나 null 이면 한 명이 낸 지출이다. payer_id 는 첫 번째 결제자여야 한다.
+ * 이미 회비 지출인지는 커밋 시점에 본다(payersNotFromPool).
+ */
+function parsePayers(fields: Fields, amountKrw: number, isForeign: boolean): readonly Payer[] {
+  if (fields.payers == null) return [];
+  const payerId = asToken(fields.payer_id, 'payer_id');
+  const payers = parseAmounts(fields.payers, 'payers');
+  callEngine(() => resolvePayers(amountKrw, payerId, payers));
+  if (payers[0]?.memberId !== payerId) {
+    throw badRequest('payer_id 는 payers 의 첫 번째 사람이어야 합니다.', 'PAYER_NOT_FIRST');
+  }
+  if (isForeign) {
+    throw badRequest('외화 지출은 여러 명이 나눠 결제할 수 없어요.', 'PAYERS_WITH_FX');
+  }
+  if (fields.paid_from_pool === true) throw payersWithPool(400);
+  return payers;
 }
 
 function parseMoney(fields: Fields): Money {
@@ -174,10 +199,12 @@ function parseMoney(fields: Fields): Money {
       ? []
       : split.deductions?.map((item) => [item.memberId, item.amountKrw]),
   );
+  const fx = parseFx(fields.fx, amountKrw);
   return {
     amountKrw,
     splitType: split.method,
-    fx: parseFx(fields.fx, amountKrw),
+    fx,
+    payers: parsePayers(fields, amountKrw, fx[0] !== null),
     shares: callEngine(() => splitExpense(amountKrw, split)).map((share) => ({
       ...share,
       weight: weights.get(share.memberId) ?? null,
@@ -203,6 +230,18 @@ function insertShares(
     .bind(room.room_id, expenseId, JSON.stringify(shares));
 }
 
+const insertPayers = (
+  { db, room }: WriteContext,
+  expenseId: string,
+  payers: readonly Payer[],
+): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO expense_payers (room_id, expense_id, member_id, amount_krw)
+       SELECT ?, ?, value ->> 'memberId', value ->> 'amountKrw' FROM json_each(?)`,
+    )
+    .bind(room.room_id, expenseId, JSON.stringify(payers));
+
 const poolPayerNotHost = (): HttpError =>
   new HttpError(409, 'POOL_PAYER_NOT_HOST', '회비에서 낸 지출의 결제자는 총무여야 해요.');
 
@@ -217,6 +256,8 @@ function membersUsable(memberIds: readonly string[], expenseId?: string): Condit
       ? ''
       : `OR EXISTS (SELECT 1 FROM expense_shares s
                     WHERE s.room_id = r.room_id AND s.expense_id = ? AND s.member_id = m.member_id)
+         OR EXISTS (SELECT 1 FROM expense_payers p
+                    WHERE p.room_id = r.room_id AND p.expense_id = ? AND p.member_id = m.member_id)
          OR EXISTS (SELECT 1 FROM expenses e
                     WHERE e.expense_id = ? AND e.room_id = r.room_id AND e.payer_id = m.member_id)`;
   return {
@@ -225,7 +266,7 @@ function membersUsable(memberIds: readonly string[], expenseId?: string): Condit
              AND (m.deleted_at IS NULL ${alreadyIn})) = ?`,
     params: [
       JSON.stringify(unique),
-      ...(expenseId === undefined ? [] : [expenseId, expenseId]),
+      ...(expenseId === undefined ? [] : [expenseId, expenseId, expenseId]),
       unique.length,
     ],
     error: new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 참여자가 있어요.'),
@@ -273,8 +314,34 @@ function poolPayerAfter(
   };
 }
 
+/**
+ * 고친 뒤에도 회비 지출은 결제자가 한 명이어야 한다. paid_from_pool 과 payers 중 하나만 보내도
+ * 저장된 다른 쪽과 부딪치지 않게 커밋 시점의 값으로 본다. payers 가 null 이면 바꾸지 않는다.
+ */
+function payersNotFromPool(
+  expenseId: string,
+  payers: readonly Payer[] | null,
+  fromPool: 0 | 1 | null,
+): Condition {
+  const several =
+    payers === null
+      ? `EXISTS (SELECT 1 FROM expense_payers p
+                 WHERE p.room_id = r.room_id AND p.expense_id = e.expense_id)`
+      : payers.length > 0
+        ? '1'
+        : '0';
+  return {
+    sql: `EXISTS (SELECT 1 FROM expenses e WHERE e.expense_id = ? AND e.room_id = r.room_id
+            AND (COALESCE(?, e.paid_from_pool) = 0 OR NOT ${several}))`,
+    params: [expenseId, fromPool],
+    error: payersWithPool(409),
+  };
+}
+
 const OLD_SHARE_COUNT =
   '(SELECT COUNT(*) FROM expense_shares s WHERE s.room_id = rooms.room_id AND s.expense_id = ?)';
+const OLD_PAYER_COUNT =
+  '(SELECT COUNT(*) FROM expense_payers p WHERE p.room_id = rooms.room_id AND p.expense_id = ?)';
 
 /**
  * 저장할 approval_status. 방 설정을 커밋 시점의 값으로 읽어, 총무가 설정을 켜는 순간과 겹쳐도 어긋나지 않는다.
@@ -313,6 +380,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
   const fields = asFields(body, '본문', [
     'expense_id',
     'payer_id',
+    'payers',
     'amount_krw',
     'split',
     'fx',
@@ -324,7 +392,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
   ]);
   const expenseId = asToken(fields.expense_id, 'expense_id');
   const payerId = asToken(fields.payer_id, 'payer_id');
-  const { amountKrw, splitType, fx, shares } = parseMoney(fields);
+  const { amountKrw, splitType, fx, shares, payers } = parseMoney(fields);
   const fromPool = asBoolean(fields.paid_from_pool ?? false, 'paid_from_pool');
   const expenseDate = asDate(fields.expense_date, 'expense_date');
   const texts = TEXT_FIELDS.map(([name, max]) => optionalText(fields[name], name, max));
@@ -338,7 +406,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
     baseVersion: 0,
     conditions: [
       unlocked,
-      membersUsable([payerId, ...shares.map((share) => share.memberId)]),
+      membersUsable([payerId, ...[...payers, ...shares].map((item) => item.memberId)]),
       ...(fromPool
         ? [{ sql: 'r.host_member_id = ?', params: [payerId], error: poolPayerNotHost() }]
         : []),
@@ -348,7 +416,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
         error: new HttpError(409, 'EXPENSE_LIMIT', `지출은 ${MAX_EXPENSES}건까지입니다.`),
       },
     ],
-    room: { set: 'share_row_count = share_row_count + ?', params: [shares.length] },
+    room: { set: 'share_row_count = share_row_count + ?', params: [shares.length + payers.length] },
     statements: [
       db
         .prepare(
@@ -374,13 +442,15 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
           ...(isHost ? [] : [room.room_id]),
         ),
       insertShares(context, expenseId, shares),
+      ...(payers.length > 0 ? [insertPayers(context, expenseId, payers)] : []),
     ],
   });
 }
 
 /**
  * 지출 수정. 금액이 바뀌면 분담도 바뀌므로 amount_krw 와 split 은 함께 보내야 한다.
- * fx 도 같은 묶음이다. amount_krw 를 보내면서 fx 를 빼면 원화 지출이 된다.
+ * fx 와 payers 도 같은 묶음이다. amount_krw 를 보내면서 fx 를 빼면 원화 지출이, payers 를 빼면 한 명이 낸
+ * 지출이 된다. payer_id 만 바꿔도 그 사람이 전액을 낸 지출이 된다.
  * approval_status: 'approved' 는 승인 대기 지출의 승인이며 방장키가 필요하다. 반려는 삭제다.
  */
 export async function patchExpense(
@@ -391,6 +461,7 @@ export async function patchExpense(
   const { db, now, headers } = context;
   const fields = asFields(body, '본문', [
     'payer_id',
+    'payers',
     'amount_krw',
     'split',
     'fx',
@@ -407,6 +478,9 @@ export async function patchExpense(
   }
   if ('fx' in fields && !('split' in fields)) {
     throw badRequest('fx 는 amount_krw, split 과 함께 보내야 합니다.');
+  }
+  if ('payers' in fields && !('split' in fields)) {
+    throw badRequest('payers 는 payer_id, amount_krw, split 과 함께 보내야 합니다.');
   }
   const isHost = isHostCredential(context.credential);
   const approve = 'approval_status' in fields;
@@ -425,6 +499,8 @@ export async function patchExpense(
   }
   const memberIds: string[] = [];
   let shares: readonly ShareValue[] | null = null;
+  /** null 이면 결제자를 바꾸지 않는다. 빈 배열이면 한 명이 낸 지출이 된다. */
+  let payers: readonly Payer[] | null = null;
   let payerId: string | null = null;
   let fromPool: 0 | 1 | null = null;
   if ('payer_id' in fields) {
@@ -432,6 +508,7 @@ export async function patchExpense(
     sets.push('payer_id = ?');
     params.push(payerId);
     memberIds.push(payerId);
+    payers = [];
   }
   if ('paid_from_pool' in fields) {
     fromPool = asBoolean(fields.paid_from_pool, 'paid_from_pool') ? 1 : 0;
@@ -450,9 +527,10 @@ export async function patchExpense(
   if ('split' in fields) {
     const money = parseMoney(fields);
     shares = money.shares;
+    payers = money.payers;
     sets.push('amount_krw = ?', 'split_type = ?', ...FX_COLUMNS.map((name) => `${name} = ?`));
     params.push(money.amountKrw, money.splitType, ...money.fx);
-    memberIds.push(...shares.map((share) => share.memberId));
+    memberIds.push(...[...payers, ...shares].map((item) => item.memberId));
   }
 
   return commitWrite(context, {
@@ -463,15 +541,19 @@ export async function patchExpense(
       ...expenseAt(expenseId, baseVersion, await editable(context, expenseId)),
       unlocked,
       ...(memberIds.length > 0 ? [membersUsable(memberIds, expenseId)] : []),
+      ...(payers?.length || fromPool !== null
+        ? [payersNotFromPool(expenseId, payers, fromPool)]
+        : []),
       ...(payerId !== null || fromPool !== null
         ? [poolPayerAfter(expenseId, payerId, fromPool)]
         : []),
     ],
-    // 기존 분담 행을 지우기 전에 실행되므로 옛 행 수를 DB 에서 직접 뺀다.
-    ...(shares && {
+    // 기존 분담·결제자 행을 지우기 전에 실행되므로 옛 행 수를 DB 에서 직접 뺀다.
+    ...(payers && {
       room: {
-        set: `share_row_count = share_row_count - ${OLD_SHARE_COUNT} + ?`,
-        params: [expenseId, shares.length],
+        set: `share_row_count = share_row_count - ${OLD_PAYER_COUNT}
+              ${shares ? `- ${OLD_SHARE_COUNT}` : ''} + ?`,
+        params: [expenseId, ...(shares ? [expenseId] : []), payers.length + (shares?.length ?? 0)],
       },
     }),
     statements: [
@@ -486,6 +568,14 @@ export async function patchExpense(
             insertShares(context, expenseId, shares),
           ]
         : []),
+      ...(payers
+        ? [
+            db
+              .prepare('DELETE FROM expense_payers WHERE room_id = ? AND expense_id = ?')
+              .bind(context.room.room_id, expenseId),
+          ]
+        : []),
+      ...(payers?.length ? [insertPayers(context, expenseId, payers)] : []),
     ],
   });
 }
@@ -501,9 +591,12 @@ export async function deleteExpense(context: WriteContext, expenseId: string): P
       ...expenseAt(expenseId, baseVersion, await editable(context, expenseId)),
       unlocked,
     ],
-    room: { set: `share_row_count = share_row_count - ${OLD_SHARE_COUNT}`, params: [expenseId] },
+    room: {
+      set: `share_row_count = share_row_count - ${OLD_SHARE_COUNT} - ${OLD_PAYER_COUNT}`,
+      params: [expenseId, expenseId],
+    },
     statements: [
-      // 분담 행은 ON DELETE CASCADE 로 함께 지워진다.
+      // 분담·결제자 행은 ON DELETE CASCADE 로 함께 지워진다.
       db
         .prepare('DELETE FROM expenses WHERE room_id = ? AND expense_id = ?')
         .bind(room.room_id, expenseId),

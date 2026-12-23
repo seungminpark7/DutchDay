@@ -9,6 +9,7 @@ import { formatWon, localDate } from '../../../lib/format';
 import { groupByMe, heroOf } from '../../../lib/hero';
 import { createToken } from '../../../lib/ids';
 import { buildGroupMessage, buildPersonalMessage } from '../../../lib/messages';
+import { namedPayers } from '../../../lib/payers';
 import {
   approvedOf,
   breakdownOf,
@@ -28,6 +29,7 @@ import { roomShareCard } from '../../../lib/share-card-data';
 import { ConfirmButton } from '../../components/Confirm';
 import { CopyButton } from '../../components/CopyButton';
 import { HeroAmount } from '../../components/Hero';
+import { PayersLine } from '../../components/PayerPicker';
 import { ShareImageButton } from '../../components/ShareImage';
 import { Button, Card, ErrorText, Switch, Won } from '../../components/ui';
 import { api } from '../../services';
@@ -147,26 +149,37 @@ function MyShare({ session, onPickName }: { session: RoomSession; onPickName: ()
           항목별 산출 근거
         </summary>
         <ul className="flex flex-col gap-2">
-          {breakdownOf(view.expenses, me).map(({ expense, shareKrw, paid }) => (
-            <li key={expense.expense_id} className="flex justify-between gap-3 text-sm">
-              <span className="min-w-0">
-                {dateLabel(expense.expense_date)} {expenseLabel(expense)}
-                <span className="block text-sub">
-                  총 <Won amount={expense.amount_krw} />
-                  {paid && (expense.amount_krw < 0 ? ' · 내가 환불받음' : ' · 내가 결제')}
+          {breakdownOf(view.expenses, me).map(({ expense, shareKrw, paidKrw }) => {
+            const payers = namedPayers(expense, view.members);
+            const refund = expense.amount_krw < 0;
+            return (
+              <li key={expense.expense_id} className="flex justify-between gap-3 text-sm">
+                <span className="min-w-0">
+                  {dateLabel(expense.expense_date)} {expenseLabel(expense)}
+                  <span className="block text-sub">
+                    총 <Won amount={expense.amount_krw} />
+                    {payers === null &&
+                      paidKrw !== null &&
+                      (refund ? ' · 내가 환불받음' : ' · 내가 결제')}
+                  </span>
+                  {payers && (
+                    <span className="block text-sub">
+                      <PayersLine all payers={payers} refund={refund} />
+                    </span>
+                  )}
                 </span>
-              </span>
-              <span className="shrink-0 font-semibold">
-                {shareKrw === null ? (
-                  '분담 없음'
-                ) : (
-                  <>
-                    내 몫 <Won amount={shareKrw} />
-                  </>
-                )}
-              </span>
-            </li>
-          ))}
+                <span className="shrink-0 font-semibold">
+                  {shareKrw === null ? (
+                    '분담 없음'
+                  ) : (
+                    <>
+                      내 몫 <Won amount={shareKrw} />
+                    </>
+                  )}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       </details>
     </Card>

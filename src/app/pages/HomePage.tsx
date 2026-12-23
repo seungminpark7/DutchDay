@@ -15,6 +15,7 @@ import { isSubmitEnter } from '../../lib/ime';
 import { parseRoomLink } from '../../lib/links';
 import { addPeople } from '../../lib/people';
 import { MAX_MEMBERS } from '../../lib/quick';
+import { visitLabels } from '../../lib/recent-rooms';
 import type { RecentRoom } from '../../lib/recent-rooms';
 import { STORAGE_KEYS } from '../../lib/storage';
 import { TITLE_MAX } from '../../lib/text';
@@ -175,6 +176,7 @@ function removeQuestion(room: RecentRoom): string {
 function RecentRoomList({ list, onRemove }: { list: readonly RecentRoom[]; onRemove: () => void }) {
   const [asking, setAsking] = useState<string | null>(null);
   if (list.length === 0) return null;
+  const visits = visitLabels(list);
   return (
     <Card title="최근 정산 방">
       <ul className="flex flex-col gap-1">
@@ -184,7 +186,12 @@ function RecentRoomList({ list, onRemove }: { list: readonly RecentRoom[]; onRem
               to={`/room/${room.roomId}`}
               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 font-semibold"
             >
-              <span className="truncate">{room.title || '이름을 아직 못 불러온 방'}</span>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate">{room.title || '이름을 아직 못 불러온 방'}</span>
+                {visits.has(room.roomId) && (
+                  <span className="text-xs font-normal text-sub">{visits.get(room.roomId)}</span>
+                )}
+              </span>
               {room.hostKey && (
                 <span className="shrink-0 rounded-full bg-page px-2 py-1 text-xs text-accent">
                   총무

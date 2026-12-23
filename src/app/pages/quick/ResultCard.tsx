@@ -4,14 +4,16 @@ import { tossUrl } from '../../../lib/banks';
 import { formatWon, localDate } from '../../../lib/format';
 import { heroOf } from '../../../lib/hero';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
+import { shortPayers } from '../../../lib/payers';
 import { expenseShares, settleDraft } from '../../../lib/quick';
-import type { QuickDraft } from '../../../lib/quick';
+import type { QuickDraft, QuickExpense } from '../../../lib/quick';
 import { dateLabel } from '../../../lib/room-view';
 import type { SavedAccount } from '../../../lib/saved-account';
 import type { ShareCardData } from '../../../lib/share-card';
 import { buildSummaryText, payerLabel } from '../../../lib/summary';
 import { CopyButton } from '../../components/CopyButton';
 import { HeroAmount } from '../../components/Hero';
+import { PayersLine } from '../../components/PayerPicker';
 import { SettlementSummary } from '../../components/SettlementSummary';
 import { ShareImageButton } from '../../components/ShareImage';
 import { Sheet } from '../../components/Sheet';
@@ -24,6 +26,8 @@ export function quickSummary(draft: QuickDraft, title: string) {
   const { rawBalances, rounding, plan } = settleDraft(draft);
   const name = (id: string): string =>
     draft.members.find((member) => member.id === id)?.name ?? '?';
+  const payerName = ({ payerId, payers }: QuickExpense): string =>
+    shortPayers((payers?.map((payer) => payer.memberId) ?? [payerId]).map(name));
   const nets = new Map(rounding.balances.map((balance) => [balance.memberId, balance.net]));
   // 엔진 출력은 ID 순이므로 입력한 순서로 다시 늘어놓는다.
   const balances = draft.members.map((member) => {
@@ -50,13 +54,13 @@ export function quickSummary(draft: QuickDraft, title: string) {
     expenses: draft.expenses.map((expense) => ({
       label: [expense.roundLabel, expense.title].filter(Boolean).join(' '),
       amountKrw: expense.amountKrw,
-      payerName: name(expense.payerId),
+      payerName: payerName(expense),
       participantCount: expenseShares(expense).length,
     })),
     transfers,
     appliedUnit: rounding.appliedUnit,
   });
-  return { balances, transfers, rounding, text, name };
+  return { balances, transfers, rounding, text, name, payerName };
 }
 
 type QuickSummary = ReturnType<typeof quickSummary>;
@@ -65,7 +69,7 @@ type QuickSummary = ReturnType<typeof quickSummary>;
 export function quickShareCard(
   draft: QuickDraft,
   title: string,
-  { balances, transfers, rounding, name }: QuickSummary,
+  { balances, transfers, rounding, payerName }: QuickSummary,
   {
     includeItems,
     account,
@@ -100,7 +104,7 @@ export function quickShareCard(
     items: includeItems
       ? draft.expenses.map((expense) => ({
           label: [expense.roundLabel, expense.title].filter(Boolean).join(' ') || '지출',
-          detail: `${payerLabel(name(expense.payerId), expense.amountKrw)} · ${expenseShares(expense).length}명`,
+          detail: `${payerLabel(payerName(expense), expense.amountKrw)} · ${expenseShares(expense).length}명`,
           amountKrw: expense.amountKrw,
         }))
       : [],
@@ -225,6 +229,19 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
                 <Won amount={expense.amountKrw} />
               </span>
               <br />
+              {expense.payers && (
+                <>
+                  <PayersLine
+                    all
+                    payers={expense.payers.map((payer) => ({
+                      name: name(payer.memberId),
+                      amountKrw: payer.amountKrw,
+                    }))}
+                  />
+                  <br />
+                  분담:{' '}
+                </>
+              )}
               {expenseShares(expense).map((share, index) => (
                 <Fragment key={share.memberId}>
                   {index > 0 && ', '}

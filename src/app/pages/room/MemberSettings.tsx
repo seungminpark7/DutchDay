@@ -444,9 +444,9 @@ export function MemberSettings({ session }: { session: RoomSession }) {
               (item.from_member_id === member.member_id || item.to_member_id === member.member_id),
           );
           const inWaiting = waiting.some(
-            ({ payer_id, shares }) =>
+            ({ payer_id, payers = [], shares }) =>
               payer_id === member.member_id ||
-              shares.some((share) => share.member_id === member.member_id),
+              [...payers, ...shares].some((item) => item.member_id === member.member_id),
           );
           return (
             <li

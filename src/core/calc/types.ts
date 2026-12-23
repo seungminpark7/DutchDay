@@ -28,9 +28,17 @@ export type Split =
       readonly deductions?: readonly Share[];
     };
 
+export interface Payer {
+  readonly memberId: MemberId;
+  /** 이 사람이 낸 금액. 환불이면 돌려받은 금액이며 음수다. */
+  readonly amountKrw: number;
+}
+
 export interface Expense {
-  /** 환불이면 환불금을 받은 사람. */
+  /** 환불이면 환불금을 받은 사람. payers 가 있으면 그중 대표 한 명이다. */
   readonly payerId: MemberId;
+  /** 여러 명이 나눠 냈을 때만 있다(2명 이상). 합계는 지출액과 같다. */
+  readonly payers?: readonly Payer[];
   /** 음수는 환불. */
   readonly amountKrw: number;
   readonly split: Split;

@@ -14,7 +14,10 @@ import {
   submitExpense,
 } from '../quick';
 import type { ExpenseForm, QuickDraft, Result } from '../quick';
+import { loadDraft, saveDraft } from '../quick-storage';
+import { createJsonStorage } from '../storage';
 import { buildSummaryText } from '../summary';
+import { memoryStore } from './memory';
 
 const TODAY = '2026-12-22';
 
@@ -134,6 +137,90 @@ describe('빠른 N빵 로컬 계산', () => {
       expense_date: TODAY,
     });
     expect(plan.expenses[0]?.opId).not.toBe(plan.room.opId);
+  });
+});
+
+describe('빠른 N빵 나눠 결제', () => {
+  const base = withMembers('지영', '민수');
+  const [, jiyoung = '', minsu = ''] = base.members.map(({ id }) => id);
+  const split = (draft: QuickDraft = base) =>
+    spend(draft, {
+      amount: '120,000',
+      title: '저녁',
+      payers: [
+        { id: jiyoung, amount: '70,000' },
+        { id: minsu, amount: '50,000' },
+      ],
+    });
+
+  it('각자 낸 금액으로 정산하고 첫 번째 사람이 대표 결제자다', () => {
+    const draft = split();
+    expect(draft.expenses[0]).toMatchObject({
+      payerId: jiyoung,
+      payers: [
+        { memberId: jiyoung, amountKrw: 70_000 },
+        { memberId: minsu, amountKrw: 50_000 },
+      ],
+    });
+    expect(nets(draft)).toEqual([-40_000, 30_000, 10_000]);
+    expect(draft.form).toEqual(emptyForm());
+  });
+
+  it('합계가 다르거나 한 명뿐이면 추가하지 않는다', () => {
+    for (const payers of [
+      [{ id: jiyoung, amount: '10,000' }],
+      [
+        { id: jiyoung, amount: '7,000' },
+        { id: minsu, amount: '2,000' },
+      ],
+    ]) {
+      const form = { ...emptyForm(), amount: '10,000', payers };
+      expect(submitExpense({ ...base, form }, TODAY)).toMatchObject({ ok: false });
+    }
+  });
+
+  it('고칠 때 내역이 그대로 열리고, 한 명으로 되돌리면 payers 가 없어진다', () => {
+    const draft = split();
+    const editing = editExpense(draft, draft.expenses[0]?.id ?? '');
+    expect(editing.form.payers).toEqual([
+      { id: jiyoung, amount: '70,000' },
+      { id: minsu, amount: '50,000' },
+    ]);
+    const single = value(
+      submitExpense({ ...editing, form: { ...editing.form, payers: null } }, TODAY),
+    );
+    expect(single.expenses[0]).not.toHaveProperty('payers');
+    expect(nets(single)).toEqual([-40_000, 80_000, -40_000]);
+  });
+
+  it('돈을 낸 사람은 뺄 수 없고, 고르던 칸에서는 함께 빠진다', () => {
+    expect(removeMember(split(), minsu)).toMatchObject({ ok: false });
+    const form = { ...emptyForm(), payers: [{ id: minsu, amount: '1,000' }] };
+    expect(value(removeMember({ ...base, form }, minsu)).form.payers).toEqual([]);
+  });
+
+  it('임시 저장, 저장 취소, 공유 방 이관에 내역이 그대로 남는다', () => {
+    const draft = split();
+    const storage = createJsonStorage(memoryStore());
+    saveDraft(storage, editExpense(draft, draft.expenses[0]?.id ?? ''));
+    const loaded = loadDraft(storage);
+    expect(loaded?.expenses).toEqual(draft.expenses);
+    expect(loaded?.form.payers).toHaveLength(2);
+
+    const renewed = renewIdentity(draft);
+    const ids = renewed.members.map(({ id }) => id);
+    expect(nets(renewed)).toEqual(nets(draft));
+    expect(planPromotion(renewed, '송년회').expenses[0]?.body).toMatchObject({
+      payer_id: ids[1],
+      payers: [
+        { member_id: ids[1], amount_krw: 70_000 },
+        { member_id: ids[2], amount_krw: 50_000 },
+      ],
+      amount_krw: 120_000,
+    });
+    expect(
+      planPromotion(spend(base, { amount: '1,000' }), '').expenses[0]?.body,
+    ).not.toHaveProperty('payers');
   });
 });
 

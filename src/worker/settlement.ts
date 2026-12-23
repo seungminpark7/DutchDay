@@ -56,6 +56,7 @@ export function calculateLive({
   members,
   expenses,
   shares,
+  payers,
   transfers,
 }: RoomState): SettlementResult {
   const sharesByExpense = new Map<string, { memberId: string; amountKrw: number }[]>();
@@ -65,6 +66,7 @@ export function calculateLive({
     if (list) list.push(entry);
     else sharesByExpense.set(share.expense_id, [entry]);
   }
+  const payersByExpense = Map.groupBy(payers, (payer) => payer.expense_id);
   return calculateSettlement({
     members: members.map((member) => ({
       memberId: member.member_id,
@@ -72,11 +74,20 @@ export function calculateLive({
     })),
     expenses: expenses
       .filter((expense) => expense.approval_status === 'approved')
-      .map((expense) => ({
-        payerId: expense.payer_id,
-        amountKrw: expense.amount_krw,
-        split: { method: 'exact', shares: sharesByExpense.get(expense.expense_id) ?? [] },
-      })),
+      .map((expense) => {
+        const paid = payersByExpense.get(expense.expense_id);
+        return {
+          payerId: expense.payer_id,
+          ...(paid && {
+            payers: paid.map((payer) => ({
+              memberId: payer.member_id,
+              amountKrw: payer.amount_krw,
+            })),
+          }),
+          amountKrw: expense.amount_krw,
+          split: { method: 'exact', shares: sharesByExpense.get(expense.expense_id) ?? [] },
+        };
+      }),
     transfers: transfers
       .filter(
         (transfer) =>

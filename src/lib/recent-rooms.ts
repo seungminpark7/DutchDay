@@ -49,6 +49,30 @@ const worthSyncing = (before: RecentRoom | undefined, after: RecentRoom): boolea
 export const roomPriority = (a: RecentRoom, b: RecentRoom): number =>
   Number(!!b.hostKey) - Number(!!a.hostKey) || b.visitedAt - a.visitedAt;
 
+/**
+ * 최근 방 목록에서 이름이 같은 방을 구별할 방문 날짜('12월 23일'). 이름과 날짜가 모두 같은 방이 있으면
+ * 시각도 붙인다('12월 23일 16:30'). 방문 시각을 모르는 방은 넣지 않는다.
+ */
+export function visitLabels(
+  rooms: readonly Pick<RecentRoom, 'roomId' | 'title' | 'visitedAt'>[],
+): ReadonlyMap<string, string> {
+  const visited = rooms.flatMap(({ roomId, title, visitedAt }) => {
+    const at = new Date(visitedAt > 0 ? visitedAt : NaN);
+    if (Number.isNaN(at.getTime())) return [];
+    const day = `${at.getMonth() + 1}월 ${at.getDate()}일`;
+    const pad = (value: number): string => String(value).padStart(2, '0');
+    const clock = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+    return [{ roomId, day, clock, key: JSON.stringify([title, day]) }];
+  });
+  const same = Map.groupBy(visited, (room) => room.key);
+  return new Map(
+    visited.map(({ roomId, day, clock, key }) => [
+      roomId,
+      (same.get(key)?.length ?? 0) > 1 ? `${day} ${clock}` : day,
+    ]),
+  );
+}
+
 export type RoomChange = 'saved' | 'removed';
 
 export function createRecentRooms(storage: JsonStorage, now: () => number = Date.now) {

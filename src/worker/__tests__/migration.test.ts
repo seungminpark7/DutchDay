@@ -211,3 +211,35 @@ describe('0005_recovery_people 마이그레이션', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('0007_expense_payers 마이그레이션', () => {
+  it('기존 지출은 그대로 두고 빈 표만 만든다. 표가 금액과 참조를 지킨다', async () => {
+    const { roomId } = await seedPhase1();
+    await migrate(h.db, 2, 6);
+    const read = async (): Promise<Record<string, unknown>[][]> => [
+      await rows('SELECT * FROM rooms'),
+      await rows('SELECT * FROM expenses ORDER BY expense_id'),
+      await rows('SELECT * FROM expense_shares ORDER BY expense_id, member_id'),
+    ];
+    const before = await read();
+    await migrate(h.db, 7, 7);
+    expect(await read()).toEqual(before);
+    expect(await rows('SELECT * FROM expense_payers')).toEqual([]);
+
+    const [member] = await rows('SELECT member_id FROM members WHERE is_host = 1');
+    const insert = (room: string, expense: string, id: unknown, amount: number) =>
+      h.db
+        .prepare('INSERT INTO expense_payers VALUES (?, ?, ?, ?)')
+        .bind(room, expense, id, amount)
+        .run();
+    const id = member?.member_id;
+    await expect(insert(roomId, E1, id, 0)).rejects.toThrow(/CHECK/);
+    await expect(insert(roomId, E1, id, 1_000_000_000_001)).rejects.toThrow(/CHECK/);
+    await expect(insert(roomId, E1, newId('m'), 1)).rejects.toThrow(/FOREIGN KEY/);
+    await expect(insert(newId('room'), E1, id, 1)).rejects.toThrow(/FOREIGN KEY/);
+    await insert(roomId, E1, id, -500);
+    await expect(insert(roomId, E1, id, 1)).rejects.toThrow(/UNIQUE/);
+    await h.db.prepare('DELETE FROM expenses WHERE expense_id = ?').bind(E1).run();
+    expect(await rows('SELECT * FROM expense_payers')).toEqual([]);
+  });
+});

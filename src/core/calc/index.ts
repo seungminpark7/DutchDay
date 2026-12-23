@@ -3,6 +3,7 @@ export { CalcError } from './errors';
 export type { CalcErrorCode } from './errors';
 export { convertToKrw, formatFxRate, FX_MINOR_DIGITS, FX_RATE_SCALE, scaleFxRate } from './fx';
 export type { FxCurrency, FxInput } from './fx';
+export { resolvePayers } from './payers';
 export { applyRounding, roundSigned } from './rounding';
 export { calculateSettlement } from './settlement';
 export { splitExpense } from './split';

@@ -181,17 +181,22 @@ describe('방 경계와 삭제', () => {
     );
   });
 
-  it('member_id 인덱스가 있고 실제로 쓰인다', async () => {
-    const plan = await h.db
-      .prepare('EXPLAIN QUERY PLAN SELECT * FROM expense_shares WHERE member_id = ?')
-      .bind('x')
-      .all<{ detail: string }>();
-    expect(plan.results[0]?.detail).toContain('idx_expense_shares_member');
-  });
+  it.each(['expense_shares', 'expense_payers'])(
+    '%s: member_id 인덱스가 있고 실제로 쓰인다',
+    async (table) => {
+      const plan = await h.db
+        .prepare(`EXPLAIN QUERY PLAN SELECT * FROM ${table} WHERE member_id = ?`)
+        .bind('x')
+        .all<{ detail: string }>();
+      expect(plan.results[0]?.detail).toContain(`idx_${table}_member`);
+    },
+  );
 
   it('방을 지우면 모든 하위 행이 함께 지워진다', async () => {
     const client = await RoomClient.create(h.env);
     await client.addExpense(0, 30_000);
+    await client.addSplitExpense([20_000, 10_000]);
+    expect(await countRows('expense_payers', client.roomId)).toBe(2);
     await client.lock();
     await client.addTransfer(client.members[1] as string, client.members[0] as string, 10_000);
     const reply = await client.call('DELETE', '', { key: 'host' });
@@ -201,6 +206,7 @@ describe('방 경계와 삭제', () => {
       'members',
       'expenses',
       'expense_shares',
+      'expense_payers',
       'transfers',
       'settlement_snapshots',
       'write_ops',

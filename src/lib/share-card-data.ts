@@ -3,8 +3,9 @@ import type { RoomView } from './api-types';
 import { localDate } from './format';
 import { footer, lineAmount, openLines, payLines } from './messages';
 import type { PayInfo } from './messages';
-import { approvedOf, dateLabel, expenseLabel, memberName, totalOf } from './room-view';
+import { approvedOf, dateLabel, expenseLabel, isSettled, memberName, totalOf } from './room-view';
 import type { ShareCardData } from './share-card';
+import { payerNames } from './payers';
 import { payerLabel } from './summary';
 
 export function roomShareCard(
@@ -37,7 +38,13 @@ export function roomShareCard(
             row.member_id === member.member_id &&
             (member.deleted_at === null || row.share_krw !== 0 || row.net_krw !== 0),
         )
-        .map((row) => ({ name: member.name, shareKrw: row.share_krw, netKrw: row.net_krw })),
+        .map((row) => ({
+          name: member.name,
+          shareKrw: row.share_krw,
+          netKrw: row.net_krw,
+          // 정산 현황의 '전체 잔액'과 같은 기준이다.
+          settled: room.is_locked && isSettled(settlement.transfers, member.member_id),
+        })),
     ),
     transfers: lines.map((line) => ({
       fromName: name(line.from_member_id),
@@ -53,7 +60,7 @@ export function roomShareCard(
     items: includeItems
       ? expenses.map((expense) => ({
           label: expenseLabel(expense),
-          detail: `${payerLabel(name(expense.payer_id), expense.amount_krw)} · ${expense.shares.length}명`,
+          detail: `${payerLabel(payerNames(expense, members), expense.amount_krw)} · ${expense.shares.length}명`,
           amountKrw: expense.amount_krw,
         }))
       : [],

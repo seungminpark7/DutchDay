@@ -12,6 +12,8 @@ import {
   parseRate,
 } from './currency';
 import { createToken, isToken } from './ids';
+import { checkPayers, cleanPayers, NO_PAYERS } from './payers';
+import type { PayerFields, PayerInput } from './payers';
 import type { Result } from './quick';
 import { isRecord, safeText, STORAGE_KEYS } from './storage';
 import type { JsonStorage } from './storage';
@@ -36,10 +38,8 @@ export const portionLabel = (weight: number): string =>
 
 export type SplitType = Split['method'];
 
-export interface SheetForm {
-  readonly amount: string;
+export interface SheetForm extends PayerFields {
   readonly title: string;
-  readonly payerId: string;
   /** 참여자는 전원 기본 선택이므로 빠진 사람만 적는다. */
   readonly excludedIds: readonly string[];
   readonly date: string;
@@ -87,6 +87,7 @@ export function emptySheetForm(
     amount: '',
     title: '',
     payerId,
+    ...NO_PAYERS,
     excludedIds: [],
     date: today,
     roundLabel: '',
@@ -113,6 +114,7 @@ export function selectableMembers(
     (member) =>
       member.deleted_at === null ||
       expense?.payer_id === member.member_id ||
+      expense?.payers?.some((payer) => payer.member_id === member.member_id) ||
       expense?.shares.some((share) => share.member_id === member.member_id),
   );
 }
@@ -125,6 +127,13 @@ export function formFromExpense(expense: RoomExpense, members: readonly RoomMemb
     amount: digits(expense.amount_krw),
     title: expense.title ?? '',
     payerId: expense.payer_id,
+    ...NO_PAYERS,
+    ...(expense.payers && {
+      payers: expense.payers.map((payer) => ({
+        id: payer.member_id,
+        amount: digits(payer.amount_krw),
+      })),
+    }),
     excludedIds: selectableMembers(members, expense)
       .map((member) => member.member_id)
       .filter((id) => !included.has(id)),
@@ -161,6 +170,18 @@ export const participantsOf = (form: SheetForm, members: readonly RoomMember[]):
 
 export const portionOf = (form: SheetForm, member: RoomMember): number =>
   form.portions[member.member_id] ?? member.default_weight;
+
+/** 나눠 결제할 수 없는 이유. 할 수 있으면 null. 서버도 같은 규칙으로 거부한다. */
+export const splitPayBlocked = (form: SheetForm): string | null =>
+  form.currency !== ''
+    ? '외화 지출은 나눠 결제할 수 없어요.'
+    : form.fromPool
+      ? '회비에서 낸 지출은 나눠 결제할 수 없어요.'
+      : null;
+
+/** 실제로 적용되는 복수 결제자. 외화·회비를 고른 동안에는 적어 둔 값을 남기되 쓰지 않는다. */
+export const activePayers = (form: SheetForm): readonly PayerInput[] | null =>
+  splitPayBlocked(form) === null ? form.payers : null;
 
 /** 외화 칸을 원화로 바꾼 금액. 다 적지 않았으면 null. */
 export function convertedOf(form: SheetForm): number | null {
@@ -266,7 +287,12 @@ export function buildExpenseBody(
       return fail(`${label}: ${textProblemMessage(problem, max)}`);
     }
   }
-  if (!members.some((member) => member.member_id === form.payerId)) {
+  const several = activePayers(form);
+  const paid = several && checkPayers(amount, several);
+  if (paid && !paid.ok) return paid;
+  const payers = paid && paid.value;
+  const payerIds = payers?.map((payer) => payer.memberId) ?? [form.payerId];
+  if (!payerIds.every((id) => members.some((member) => member.member_id === id))) {
     return fail('결제한 사람을 골라 주세요.');
   }
   const participants = participantsOf(form, members);
@@ -291,7 +317,13 @@ export function buildExpenseBody(
   return {
     ok: true,
     value: {
-      payer_id: form.payerId,
+      payer_id: payerIds[0] ?? form.payerId,
+      ...(payers && {
+        payers: payers.map((payer) => ({
+          member_id: payer.memberId,
+          amount_krw: signed(payer.amountKrw),
+        })),
+      }),
       amount_krw: signed(amount),
       split:
         form.splitType === 'equal'
@@ -411,6 +443,9 @@ function cleanDraft(value: unknown): ExpenseDraft | null {
         currency !== '' && minor !== null ? formatForeign(minor, currency) : text(form.foreign),
       rate: text(form.rate),
       billed: text(form.billed),
+      // 복수 결제자는 그 뒤에 늘었다.
+      payers: cleanPayers(form.payers),
+      amountFromPayers: form.amountFromPayers === true,
     },
   };
 }

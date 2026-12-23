@@ -8,7 +8,7 @@ import { readTable } from '../import-file';
 import { detectLayout, parseRows } from '../import-rows';
 import type { RoomView } from '../api-types';
 import type { PayInfo } from '../messages';
-import { FAKE_ACCOUNT, KAKAO, PAY_INFO, sampleView } from './view-fixture';
+import { AMY, BOB, FAKE_ACCOUNT, HOST, KAKAO, PAY_INFO, sampleView } from './view-fixture';
 
 const FORMULAS = ['=1+1', '+82', '-cmd', '@SUM(A1)', '\t=tab', '\r=cr', '＝전각', '<b>&"\'</b>'];
 
@@ -210,6 +210,19 @@ describe('엑셀 내보내기', () => {
     expect(book.shares.flat()).not.toContain('대기');
     expect(rowOf((await roundTrip(view, null)).summary, '승인 대기')).toEqual([]);
   });
+});
+
+it('나눠 결제한 지출은 결제자 칸에 모두의 금액을 적는다', async () => {
+  const view = sampleView();
+  const [base] = view.expenses;
+  if (!base) throw new Error('fixture');
+  const payers = [
+    { member_id: HOST, amount_krw: 15_000 },
+    { member_id: AMY, amount_krw: 10_000 },
+    { member_id: BOB, amount_krw: 5_000 },
+  ];
+  const book = await roundTrip(sampleView({ expenses: [{ ...base, payers }] }), null);
+  expect(book.expenses.flat()).toContain('지영 15,000원 · 민수 10,000원 · 수진 5,000원');
 });
 
 describe('시트 구성', () => {

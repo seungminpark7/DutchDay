@@ -174,6 +174,26 @@ export class RoomClient {
     return expenseId;
   }
 
+  /** 앞에서부터 amounts 의 금액만큼 나눠 낸 균등 분할 지출. */
+  async addSplitExpense(amounts: readonly number[]): Promise<string> {
+    const expenseId = newId('expense');
+    const reply = await this.call('POST', '/expenses', {
+      body: {
+        expense_id: expenseId,
+        payer_id: this.members[0],
+        payers: amounts.map((amount, index) => ({
+          member_id: this.members[index],
+          amount_krw: amount,
+        })),
+        amount_krw: amounts.reduce((sum, amount) => sum + amount, 0),
+        expense_date: TEST_DATE,
+        split: { type: 'equal', member_ids: this.members },
+      },
+    });
+    if (reply.status !== 201) throw new Error(JSON.stringify(reply.body));
+    return expenseId;
+  }
+
   async setAccount(member: number, accountNo: string | null, version = 1): Promise<Reply> {
     return this.call('PATCH', `/members/${this.members[member]}`, {
       key: 'host',

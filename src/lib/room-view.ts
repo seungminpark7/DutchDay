@@ -184,14 +184,25 @@ export interface BreakdownItem {
   readonly expense: RoomExpense;
   /** 내가 분담한 금액. 분담자가 아니면 null. */
   readonly shareKrw: number | null;
-  readonly paid: boolean;
+  /** 내가 결제한 금액(환불은 음수). 결제하지 않았으면 null. */
+  readonly paidKrw: number | null;
 }
 
-/** 항목별 산출 근거: 내가 냈거나 나눠 낸 지출. */
+/** 그 사람이 결제한 금액. 결제하지 않았으면 null. */
+export function paidBy(expense: RoomExpense, memberId: string): number | null {
+  if (expense.payers) {
+    return expense.payers.find((payer) => payer.member_id === memberId)?.amount_krw ?? null;
+  }
+  return expense.payer_id === memberId ? expense.amount_krw : null;
+}
+
+/** 항목별 산출 근거: 내가 결제했거나 분담한 지출. */
 export function breakdownOf(expenses: readonly RoomExpense[], memberId: string): BreakdownItem[] {
   return approvedOf(expenses).flatMap((expense) => {
     const share = expense.shares.find((item) => item.member_id === memberId);
-    const paid = expense.payer_id === memberId;
-    return share || paid ? [{ expense, shareKrw: share?.amount_krw ?? null, paid }] : [];
+    const paidKrw = paidBy(expense, memberId);
+    return share || paidKrw !== null
+      ? [{ expense, shareKrw: share?.amount_krw ?? null, paidKrw }]
+      : [];
   });
 }

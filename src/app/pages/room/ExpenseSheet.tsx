@@ -17,18 +17,21 @@ import {
   previewShares,
   resumeDraft,
   selectableMembers,
+  splitPayBlocked,
 } from '../../../lib/expense-form';
 import type { ExpenseDraft, SheetForm } from '../../../lib/expense-form';
 import { formatForeign, parseForeign } from '../../../lib/currency';
 import { localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
+import { NO_PAYERS } from '../../../lib/payers';
 import { perPersonLabel } from '../../../lib/per-person';
 import { fillFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
 import { activeMembers, canEditExpense, hostId, isPending, poolOf } from '../../../lib/room-view';
 import { TITLE_MAX } from '../../../lib/text';
 import { AmountInput } from '../../components/AmountInput';
 import { ConfirmButton } from '../../components/Confirm';
+import { PayerPicker } from '../../components/PayerPicker';
 import { Sheet } from '../../components/Sheet';
 import { Button, Chip, ErrorText, TextInput, Won } from '../../components/ui';
 import { api, storage } from '../../services';
@@ -161,7 +164,6 @@ export function ExpenseSheet({
   const editable = expense ? canEditExpense(view.room, isHost, expense) : !locked;
   /** 내가 저장하면 총무의 승인을 기다리는 지출이 된다. */
   const needsApproval = !isHost && view.room.require_expense_approval;
-  const payerLabel = form.refund ? '환불받은 사람' : '결제한 사람';
 
   const change = (patch: Partial<SheetForm>): void => {
     setError(null);
@@ -187,7 +189,15 @@ export function ExpenseSheet({
         expenses: view.expenses,
         today,
       });
-      const next = { ...current, form: { ...current.form, ...patch } };
+      const next = {
+        ...current,
+        form: {
+          ...current.form,
+          ...patch,
+          // 읽은 총액을 결제 금액의 합으로 덮지 않는다.
+          ...(patch.amount && { amountFromPayers: false }),
+        },
+      };
       drafts.put(target, next);
       setScanned(warnings);
       if (patch.currency || patch.memo || (patch.date && patch.date !== today)) setMore(true);
@@ -348,7 +358,7 @@ export function ExpenseSheet({
           autoFocus={isNew}
           label="금액"
           value={form.amount}
-          onChange={(amount) => change({ amount })}
+          onChange={(amount) => change({ amount, amountFromPayers: false })}
           onEnter={submit}
           onMinus={askRefund}
         />
@@ -369,26 +379,23 @@ export function ExpenseSheet({
         onChange={(event) => change({ title: event.target.value })}
         onKeyDown={submitOnEnter}
       />
-      <div role="group" aria-label={payerLabel} className="flex flex-col gap-2">
-        <span className="text-sm font-semibold text-sub">{payerLabel}</span>
-        <div className="flex flex-wrap gap-2">
-          {members.map((member) => (
-            <Chip
-              key={member.member_id}
-              selected={member.member_id === form.payerId}
-              onClick={() =>
-                // 회비는 총무가 맡고 있으므로 다른 사람을 고르면 회비에서 낸 것이 아니다.
-                change({
-                  payerId: member.member_id,
-                  ...(member.member_id !== form.payerId && { fromPool: false }),
-                })
-              }
-            >
-              {member.name}
-            </Chip>
-          ))}
-        </div>
-      </div>
+      <PayerPicker
+        form={form}
+        people={members.map((member) => ({ id: member.member_id, name: member.name }))}
+        payerId={form.payerId}
+        refund={form.refund}
+        blocked={splitPayBlocked(form)}
+        onSingle={(payerId) =>
+          // 회비는 총무가 맡고 있으므로 다른 사람을 고르면 회비에서 낸 것이 아니다.
+          change({
+            payerId,
+            ...NO_PAYERS,
+            ...(payerId !== form.payerId && { fromPool: false }),
+          })
+        }
+        onChange={change}
+        onEnter={submit}
+      />
       <div role="group" aria-label="함께한 사람" className="flex flex-col gap-2">
         <span className="text-sm font-semibold text-sub">
           함께한 사람 {participants.length}명 · 빠진 사람만 눌러 주세요

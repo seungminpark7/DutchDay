@@ -21,6 +21,7 @@ const CHILD_TABLES = [
   'members',
   'expenses',
   'expense_shares',
+  'expense_payers',
   'transfers',
   'settlement_snapshots',
   'audit_logs',
@@ -62,6 +63,14 @@ async function fill(client: RoomClient, expenses: number, ops: number): Promise<
         `INSERT INTO expense_shares (room_id, expense_id, member_id, amount_krw)
          SELECT e.room_id, e.expense_id, m.member_id, 100
          FROM expenses e JOIN members m ON m.room_id = e.room_id WHERE e.room_id = ?`,
+      )
+      .bind(roomId),
+    h.db
+      .prepare(
+        `INSERT INTO expense_payers (room_id, expense_id, member_id, amount_krw)
+         SELECT e.room_id, e.expense_id, m.member_id, 100
+         FROM expenses e JOIN members m ON m.room_id = e.room_id
+         WHERE e.room_id = ? AND e.expense_id LIKE '%00'`,
       )
       .bind(roomId),
     h.db
