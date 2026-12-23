@@ -49,9 +49,21 @@ export async function renderShareImage(data: ShareCardData): Promise<Blob> {
   canvas.width = layout.width * SCALE;
   canvas.height = layout.height * SCALE;
   paint(context, layout);
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('no image'))), 'image/png');
-  });
+  return encodePng(canvas);
+}
+
+/**
+ * toBlob 은 브라우저가 한가해질 때까지 인코딩을 미뤄 바쁜 화면에서는 몇 초씩 걸린다. 한 장이므로 바로
+ * 만든다. data: 주소는 CSP 때문에 fetch 할 수 없어 직접 푼다.
+ */
+export function encodePng(canvas: Pick<HTMLCanvasElement, 'toDataURL'>): Blob {
+  const url = canvas.toDataURL('image/png');
+  // 캔버스가 너무 크면 빈 주소('data:,')를 돌려준다.
+  if (!url.startsWith('data:image/png;base64,')) throw new Error('no image');
+  const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (char) =>
+    char.charCodeAt(0),
+  );
+  return new Blob([bytes], { type: 'image/png' });
 }
 
 /** OS 공유 시트로 파일을 보낼 수 있는지. */
