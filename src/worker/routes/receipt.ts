@@ -217,6 +217,17 @@ export async function verifyAccessCode(request: Request, env: Env): Promise<Resp
   return json({ ok: await accessCodeMatches(request, env) });
 }
 
+/**
+ * GET /api/ocr/status. 방이 없는 빠른 N빵이 영수증 버튼을 보일지, 사용 코드를 물을지 정한다.
+ * 설정 여부만 알려 주며 D1 과 Gemini 를 쓰지 않는다.
+ */
+export function ocrStatus(env: Env): Response {
+  return json({
+    ocr_enabled: Boolean(env.GEMINI_API_KEY),
+    ocr_requires_code: ocrRequiresCode(env),
+  });
+}
+
 /** POST /api/rooms/:roomId/receipt-ocr. 본문은 압축한 사진 바이트 그대로다. */
 export async function scanReceipt(
   request: Request,
@@ -237,6 +248,28 @@ export async function scanReceipt(
   if (room.is_locked === 1) {
     throw new HttpError(409, 'ROOM_LOCKED', '정산이 확정돼 바꿀 수 없어요.');
   }
+  return recognize(request, env, now, client, roomId);
+}
+
+/** POST /api/ocr/scan. 방을 만들지 않은 빠른 N빵에서 부른다. 방 확인 말고는 receipt-ocr 과 같다. */
+export async function scanReceiptWithoutRoom(
+  request: Request,
+  env: Env,
+  now: number,
+  client: string,
+): Promise<Response> {
+  if (!env.GEMINI_API_KEY) throw ocrDisabled();
+  return recognize(request, env, now, client, null);
+}
+
+/** 사용 코드 → 사진 형식·크기 → 호출 상한 → Gemini. 인식을 켠 서버에서만 부른다. */
+async function recognize(
+  request: Request,
+  env: Env,
+  now: number,
+  client: string,
+  roomId: string | null,
+): Promise<Response> {
   // 본문을 읽고 호출 횟수를 적기 전에 막아, 틀린 코드가 D1 과 Gemini 한도를 쓰지 않게 한다.
   if (ocrRequiresCode(env)) {
     // verify 의 횟수 제한을 이 경로로 피해 코드를 짐작하지 못하게 한다. 인식 상한(분당 5회)과 같다.
@@ -250,8 +283,8 @@ export async function scanReceipt(
   if (!MIME_SIGNATURES[mime as Mime](image)) throw unsupported();
 
   const day = new Date(now).toISOString().slice(0, 10);
-  const clientKey = await hmacSha256Hex(env.GEMINI_API_KEY, `${day}|${client}`);
-  if (!(await reserveOcrCall(db, { roomId, clientKey, now }))) throw ocrRateLimited();
+  const clientKey = await hmacSha256Hex(env.GEMINI_API_KEY ?? '', `${day}|${client}`);
+  if (!(await reserveOcrCall(env.DB, { roomId, clientKey, now }))) throw ocrRateLimited();
 
   const draft = toDraft(await askGemini(env, mime as Mime, image));
   if (!draft) throw notReceipt();

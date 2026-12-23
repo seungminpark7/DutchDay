@@ -82,7 +82,8 @@ test('2) 초대 키만 가진 참여자: 이름 선택, 총무 전용 액션 비
   await expect(settings.getByRole('button', { name: '초대 링크 복사' })).toBeVisible();
   for (const name of [
     '방 설정 저장',
-    '계좌 등록',
+    '계좌 · 카카오페이 등록',
+    '기본 분담 비율',
     '총무 넘기기',
     '삭제',
     '정산 확정하기',
@@ -118,7 +119,7 @@ test('3) 계좌 등록 → 마스킹 → 송금 시트 전체 계좌(no-store, �
 
   const settings = await openSettings(page);
   const me = settings.getByRole('listitem', { name: '지영' });
-  await me.getByRole('button', { name: '계좌 등록' }).click();
+  await me.getByRole('button', { name: '계좌 · 카카오페이 등록' }).click();
   await me.getByLabel('은행').selectOption('국민');
   await me.getByLabel('계좌번호').fill(FAKE_ACCOUNT);
   await me.getByLabel('예금주').fill('김지영');

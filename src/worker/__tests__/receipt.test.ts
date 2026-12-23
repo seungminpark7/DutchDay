@@ -684,3 +684,148 @@ describe('사용 코드 사전 확인 (POST /api/ocr/verify)', () => {
     expect((await verify(PASSCODE, undefined, { version: '3' })).status).toBe(426);
   });
 });
+
+describe('방 없는 인식 (빠른 N빵)', () => {
+  const CODE = 'test-code';
+  interface QuickOptions {
+    readonly ip?: string;
+    readonly env?: Env;
+    readonly code?: string;
+    readonly image?: Uint8Array;
+    readonly type?: string;
+    readonly method?: string;
+    readonly version?: string;
+  }
+  const quick = async ({
+    ip = newIp(),
+    env: target = env,
+    code,
+    image = JPEG,
+    type = 'image/jpeg',
+    method = 'POST',
+    version = String(CLIENT_VERSION),
+  }: QuickOptions = {}): Promise<Reply> => {
+    const response = await worker.fetch(
+      new Request('https://dutchday.test/api/ocr/scan', {
+        method,
+        headers: {
+          'X-Client-Version': version,
+          'CF-Connecting-IP': ip,
+          'Content-Type': type,
+          ...(code !== undefined && { 'X-OCR-Passcode': code }),
+        },
+        body: method === 'GET' ? null : (image as BodyInit),
+      }),
+      target,
+    );
+    return { status: response.status, headers: response.headers, body: await response.json() };
+  };
+  const callCount = (): Promise<number> => count('SELECT COUNT(*) AS n FROM ocr_calls');
+
+  it('방 없이 초안을 돌려주고, 주소는 해시로만 남기며 방의 데이터는 만들지 않는다', async () => {
+    const before = await count('SELECT COUNT(*) AS n FROM write_ops');
+    const calledBefore = await callCount();
+    const reply = await quick({ ip: '203.0.113.99' });
+    expect(reply.status).toBe(200);
+    expect(reply.body.draft).toMatchObject({ total: '45000', merchant: '제주 흑돼지' });
+    expect(await count('SELECT COUNT(*) AS n FROM write_ops')).toBe(before);
+    expect(await callCount()).toBe(calledBefore + 1);
+    const { results } = await h.db.prepare('SELECT * FROM ocr_calls').all();
+    const dump = JSON.stringify(results);
+    for (const secret of ['203.0.113.99', '흑돼지', '45000']) expect(dump).not.toContain(secret);
+    expect(dump).toMatch(/"client_key":"ocr:[0-9a-f]{64}"/);
+  });
+
+  it('틀리거나 없는 코드는 403 이고 기록도 외부 호출도 없다', async () => {
+    const target = { ...env, OCR_ACCESS_CODE: CODE };
+    const before = await callCount();
+    for (const code of [undefined, 'wrong']) {
+      const reply = await quick({ env: target, ...(code !== undefined && { code }) });
+      expect([reply.status, reply.body.error.code]).toEqual([403, 'OCR_CODE_INVALID']);
+    }
+    expect(await callCount()).toBe(before);
+    expect(calls).toHaveLength(0);
+    expect((await quick({ env: target, code: CODE })).status).toBe(200);
+  });
+
+  it('코드 짐작은 방의 인식과 같은 상한으로 센다', async () => {
+    const used = new Map<string, number>();
+    const target: Env = {
+      ...env,
+      OCR_ACCESS_CODE: CODE,
+      OCR_VERIFY_RATE_LIMITER: {
+        limit: ({ key }) => {
+          used.set(key, (used.get(key) ?? 0) + 1);
+          return Promise.resolve({ success: (used.get(key) ?? 0) <= 5 });
+        },
+      },
+    };
+    const ip = newIp();
+    const client = await newRoom();
+    for (let i = 0; i < 3; i += 1) {
+      expect((await quick({ env: target, ip, code: 'wrong' })).status).toBe(403);
+    }
+    for (let i = 0; i < 2; i += 1) {
+      expect((await scan(client, { env: target, ip, code: 'wrong' })).status).toBe(403);
+    }
+    expect((await quick({ env: target, ip, code: 'wrong' })).status).toBe(429);
+  });
+
+  it('접속 주소의 분당·하루 상한은 방의 인식과 합쳐 센다', async () => {
+    const ip = newIp();
+    const client = await newRoom();
+    let now = (Math.floor(Date.now() / 86_400_000) + 3) * 86_400_000 + 3_600_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    for (let i = 0; i < 3; i += 1) expect((await quick({ ip })).status).toBe(200);
+    for (let i = 3; i < OCR_LIMITS.client.minute; i += 1) {
+      expect((await scan(client, { ip })).status).toBe(200);
+    }
+    expect((await quick({ ip })).body.error.code).toBe('RATE_LIMITED');
+    expect((await scan(client, { ip })).status).toBe(429);
+    for (let i = OCR_LIMITS.client.minute; i < OCR_LIMITS.client.day; i += 1) {
+      now += 61_000;
+      expect((await quick({ ip })).status).toBe(200);
+    }
+    now += 61_000;
+    expect((await quick({ ip })).status).toBe(429);
+    expect((await scan(client, { ip })).status).toBe(429);
+    clock.mockRestore();
+  }, 60_000);
+
+  it('동시에 보내도 상한을 넘지 못한다', async () => {
+    const ip = newIp();
+    const replies = await Promise.all(
+      Array.from({ length: OCR_LIMITS.client.minute * 2 }, () => quick({ ip })),
+    );
+    expect(replies.filter((reply) => reply.status === 200)).toHaveLength(OCR_LIMITS.client.minute);
+  });
+
+  it('사진 형식·크기, 메서드, 옛 화면, 꺼진 서버를 방의 인식처럼 거부한다', async () => {
+    expect((await quick({ type: 'image/gif' })).status).toBe(415);
+    expect((await quick({ type: 'image/png' })).status).toBe(415);
+    expect((await quick({ image: new Uint8Array(MAX_RECEIPT_BYTES + 1) })).status).toBe(413);
+    expect((await quick({ method: 'GET' })).status).toBe(405);
+    expect((await quick({ version: '3' })).status).toBe(426);
+    const off = await quick({ env: h.env });
+    expect([off.status, off.body.error.code]).toEqual([503, 'OCR_DISABLED']);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('상태 조회는 켜짐과 코드 필요만 알리고 D1 을 쓰지 않는다', async () => {
+    const status = async (target: Env): Promise<unknown> =>
+      (
+        await worker.fetch(
+          new Request('https://dutchday.test/api/ocr/status', {
+            headers: { 'X-Client-Version': String(CLIENT_VERSION) },
+          }),
+          { ...target, DB: undefined as unknown as D1Database },
+        )
+      ).json();
+    expect(await status(h.env)).toEqual({ ocr_enabled: false, ocr_requires_code: false });
+    expect(await status(env)).toEqual({ ocr_enabled: true, ocr_requires_code: false });
+    expect(await status({ ...env, OCR_ACCESS_CODE: CODE })).toEqual({
+      ocr_enabled: true,
+      ocr_requires_code: true,
+    });
+  });
+});

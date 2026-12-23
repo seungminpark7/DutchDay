@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
 import type { ApiClient } from '../../lib/api';
 import type { WriteResult } from '../../lib/api-types';
-import { emptyForm, submitExpense } from '../../lib/quick';
+import { addMember, emptyForm, submitExpense } from '../../lib/quick';
 import { createRecentRooms } from '../../lib/recent-rooms';
 import { createJsonStorage } from '../../lib/storage';
 import { memoryStore } from '../../lib/__tests__/memory';
@@ -68,9 +68,24 @@ describe('빠른 N빵 스토어', () => {
     );
   });
 
-  it('지출이 없으면 저장하지 않는다', async () => {
+  it('지출이 없어도 지금 참여자와 방 이름으로 방을 만든다', async () => {
+    const { api, store, rooms } = setup();
+    store.getState().attempt((draft) => addMember(draft, '지영'));
+    const { roomId } = store.getState().draft;
+    expect(await store.getState().publish('송년회')).toEqual({ ok: true, value: roomId });
+    expect(api.createRoom.mock.calls[0]?.[2]).toMatchObject({
+      room_id: roomId,
+      title: '송년회',
+      mode: 'quick',
+      members: [{ name: '나' }, { name: '지영' }],
+    });
+    expect(api.createExpense).not.toHaveBeenCalled();
+    expect(rooms.get(roomId)?.title).toBe('송년회');
+  });
+
+  it('방 이름에 계좌번호 꼴이 있으면 보내지 않는다', async () => {
     const { api, store } = setup();
-    expect((await store.getState().publish('송년회')).ok).toBe(false);
+    expect((await store.getState().publish('000-000000-000')).ok).toBe(false);
     expect(api.createRoom).not.toHaveBeenCalled();
   });
 });

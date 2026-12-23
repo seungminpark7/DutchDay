@@ -5,7 +5,6 @@
 import { Camera, Image } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../../lib/api';
-import type { RoomKeys } from '../../../lib/api';
 import type { ReceiptDraft } from '../../../lib/api-types';
 import {
   compressReceipt,
@@ -15,7 +14,7 @@ import {
 } from '../../../lib/receipt-image';
 import { canvasImageTools } from '../../image-tools';
 import { Button, ErrorText } from '../../components/ui';
-import { api, ocrCode } from '../../services';
+import { ocrCode } from '../../services';
 import { OcrCodeSheet } from './OcrCodeSheet';
 
 const IMAGE_MESSAGE = '사진을 읽지 못했어요. 다시 찍거나 다른 사진을 골라 주세요.';
@@ -23,14 +22,13 @@ const IMAGE_MESSAGE = '사진을 읽지 못했어요. 다시 찍거나 다른 �
 type Source = 'camera' | 'photo';
 
 export function ReceiptScan({
-  roomId,
-  keys,
+  scan: send,
   requiresCode,
   onStart,
   onDraft,
 }: {
-  roomId: string;
-  keys: RoomKeys;
+  /** 압축한 사진을 인식에 보낸다. 방과 빠른 N빵이 부르는 주소가 다르다. */
+  scan: (image: Blob, code: string | null) => Promise<{ draft: ReceiptDraft }>;
   /** 이 서버는 사용 코드를 아는 사람에게만 인식을 연다. */
   requiresCode: boolean;
   /** 카메라나 사진 목록을 열기 직전. 돌아왔을 때 화면이 새로 열려도 시트가 남게 한다. */
@@ -61,7 +59,7 @@ export function ReceiptScan({
     setError(null);
     try {
       const { blob } = await compressReceipt(file, canvasImageTools);
-      const { draft } = await api.scanReceipt(roomId, keys, blob, ocrCode.get());
+      const { draft } = await send(blob, ocrCode.get());
       // 그 사이 시트를 닫았으면 버린다.
       if (mounted.current) onDraft(draft);
     } catch (caught) {

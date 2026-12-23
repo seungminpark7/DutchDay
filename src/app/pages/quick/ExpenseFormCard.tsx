@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { splitExpense } from '../../../core/calc';
 import { parseAmount } from '../../../lib/amount';
+import type { ReceiptDraft } from '../../../lib/api-types';
 import { localDate } from '../../../lib/format';
 import { isSubmitEnter } from '../../../lib/ime';
 import { perPersonLabel } from '../../../lib/per-person';
+import { fillQuickFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
 import { emptyForm, exactRemainder, nextRoundLabel, submitExpense } from '../../../lib/quick';
 import type { ExpenseForm } from '../../../lib/quick';
 import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
@@ -17,13 +19,21 @@ import {
   TextInput,
   Remainder,
 } from '../../components/ui';
+import { api } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
+import { ReceiptScan } from '../room/ReceiptScan';
+import { useOcrStatus } from './useOcrStatus';
 
 export function ExpenseFormCard() {
   const draft = useQuickStore(({ draft }) => draft);
   const update = useQuickStore(({ update }) => update);
   const attempt = useQuickStore(({ attempt }) => attempt);
   const [error, setError] = useState<string | null>(null);
+  const ocr = useOcrStatus();
+  /** 영수증에서 채웠으면 덧붙일 안내. null 이면 채운 적이 없다. */
+  const [scanned, setScanned] = useState<readonly string[] | null>(null);
+  /** 지출을 넣을 때마다 커진다. 그 전에 시작한 인식 결과가 다음 지출 칸을 채우지 않게 한다. */
+  const [entry, setEntry] = useState(0);
   const { form, members } = draft;
   const payerId = form.payerId || members[0]?.id;
   const participants = members.filter((member) => !form.excludedIds.includes(member.id));
@@ -50,7 +60,17 @@ export function ExpenseFormCard() {
     update((current) => ({ ...current, form: { ...current.form, ...patch } }));
   };
   const submit = (): void => {
-    setError(attempt((current) => submitExpense(current, localDate(new Date()))));
+    const problem = attempt((current) => submitExpense(current, localDate(new Date())));
+    setError(problem);
+    if (problem !== null) return;
+    setScanned(null);
+    setEntry(entry + 1);
+  };
+  /** 읽은 항목만 입력 칸에 덮는다. 저장은 사용자가 확인하고 '지출 추가'를 누를 때 한다. */
+  const applyReceipt = (receipt: ReceiptDraft): void => {
+    const { patch, warnings } = fillQuickFromReceipt(receipt);
+    change(patch);
+    setScanned(warnings);
   };
   const submitOnEnter = (event: React.KeyboardEvent): void => {
     if (isSubmitEnter(event.nativeEvent)) submit();
@@ -58,6 +78,26 @@ export function ExpenseFormCard() {
 
   return (
     <Card ref={card} title={form.editingId ? '지출 수정' : '지출 입력'}>
+      {!form.editingId && ocr?.ocr_enabled && (
+        <ReceiptScan
+          key={entry}
+          scan={(image, code) => api.scanQuickReceipt(image, code)}
+          requiresCode={ocr.ocr_requires_code}
+          // 입력하던 값은 이미 이 기기에 저장돼 있어, 카메라에서 돌아와 화면이 새로 열려도 남는다.
+          onStart={() => {}}
+          onDraft={applyReceipt}
+        />
+      )}
+      {!form.editingId && scanned && (
+        <div role="status" className="rounded-xl border border-send p-3 font-semibold text-send">
+          {RECEIPT_NOTICE}
+          {scanned.map((warning) => (
+            <span key={warning} className="block text-sm">
+              {warning}
+            </span>
+          ))}
+        </div>
+      )}
       <div className="flex gap-2">
         <div className="w-24 shrink-0">
           <TextInput

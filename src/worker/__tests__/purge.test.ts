@@ -162,6 +162,19 @@ it.each([
   expect(rowsWritten).toBeLessThanOrEqual(30_000);
 });
 
+it('하루가 지난 방 없는 영수증 인식 기록을 지운다', async () => {
+  const now = Date.now() + 10 * 24 * 60 * 60 * 1000;
+  await h.db.exec('DELETE FROM ocr_calls');
+  await h.db.exec("UPDATE system_meta SET lease_until = 0 WHERE key = 'purge'");
+  await h.db
+    .prepare('INSERT INTO ocr_calls (call_id, client_key, created_at) VALUES (?, ?, ?), (?, ?, ?)')
+    .bind('old', 'ocr:a', now - 24 * 60 * 60 * 1000, 'new', 'ocr:a', now - 60_000)
+    .run();
+  await purgeExpired(h.db, now);
+  const { results } = await h.db.prepare('SELECT call_id FROM ocr_calls').all();
+  expect(results).toEqual([{ call_id: 'new' }]);
+});
+
 it('scheduled 핸들러가 정리를 실행하고, 실패는 코드만 남긴다', async () => {
   const client = await RoomClient.create(h.env);
   await expire(client, 1);

@@ -104,7 +104,7 @@ export function ExpenseOptions({
       </div>
 
       <SelectInput
-        label="쓴 돈의 종류"
+        label="통화"
         value={form.currency}
         onChange={(event) => changeCurrency(event.target.value)}
       >
@@ -244,8 +244,8 @@ export function ExpenseOptions({
       )}
 
       <Switch
-        label="환불받은 돈이에요"
-        description="함께 쓴 돈을 돌려받았을 때. 나눠 낸 만큼 돌려줘요."
+        label="환불·취소된 돈 (지출에서 빼기)"
+        description="보증금 환급·부분 취소처럼 돌려받은 돈일 때 켜세요. 총 지출에서 빼서 각자 부담을 줄여요."
         checked={form.refund}
         onChange={(refund) => change({ refund })}
       />

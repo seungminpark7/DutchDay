@@ -326,8 +326,7 @@ export function ExpenseSheet({
       )}
       {isNew && !locked && view.ocr_enabled === true && (
         <ReceiptScan
-          roomId={roomId}
-          keys={keys}
+          scan={(image, code) => api.scanReceipt(roomId, keys, image, code)}
           requiresCode={view.ocr_requires_code === true}
           onStart={() => drafts.put(target, draft)}
           onDraft={applyReceipt}
@@ -358,7 +357,7 @@ export function ExpenseSheet({
       )}
       {minus && (
         <p role="status" className="text-sm font-semibold text-accent">
-          환불은 아래 ‘환불받은 돈이에요’를 켜 주세요.
+          환불은 아래 ‘환불·취소된 돈’ 스위치를 켜 주세요.
         </p>
       )}
       <TextInput

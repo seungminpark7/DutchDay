@@ -511,8 +511,8 @@ export function SettlementTab({
             )}
             {isHost && !room.is_locked ? (
               <Switch
-                label="이체 줄이기"
-                description="끄면 총무에게 모아서 주고받아요."
+                label="송금 횟수 줄이기"
+                description="켜면 친구끼리 직접 보내 송금 횟수를 줄여요. 끄면 총무 한 명에게 모아서 정산해요."
                 checked={room.transfer_mode === 'min'}
                 onChange={(merge) => {
                   if (busy) return;
@@ -529,7 +529,7 @@ export function SettlementTab({
             ) : (
               <p className="text-sm font-semibold text-sub">
                 {room.transfer_mode === 'min'
-                  ? '이체 줄이기 방식이에요.'
+                  ? '송금 횟수를 줄인 방식이에요.'
                   : '총무에게 모아서 주고받는 방식이에요.'}
               </p>
             )}

@@ -302,20 +302,43 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /**
- * OCR 호출 한 번을 write_ops 에 적는다. 방과 접속 주소의 상한을 넘으면 적지 않고 false 를 돌려준다.
- * 세기와 적기가 한 문장이라 동시에 들어온 요청이 상한을 넘지 못한다. 방의 내용·버전·보관 기간은 바꾸지 않는다.
+ * OCR 호출 한 번을 적는다. 방에서 부르면 write_ops 에, 방 없이(빠른 N빵) 부르면 ocr_calls 에 한 행을 적고,
+ * 방과 접속 주소의 상한을 넘으면 적지 않고 false 를 돌려준다. 접속 주소의 상한은 두 곳을 합쳐 세므로 경로를
+ * 바꿔 더 부를 수 없다. 세기와 적기가 한 문장이라 동시에 들어온 요청이 상한을 넘지 못한다.
+ * 방의 내용·버전·보관 기간은 바꾸지 않는다.
  *
  * clientKey 는 접속 주소와 날짜를 시크릿으로 해시한 값이다. 주소 원문은 저장하지 않는다.
  * 토큰에 없는 ':' 을 붙여 다른 항목의 entity_id 와 겹치지 않게 한다.
  */
 export async function reserveOcrCall(
   db: D1Database,
-  { roomId, clientKey, now }: { roomId: string; clientKey: string; now: number },
+  { roomId, clientKey, now }: { roomId: string | null; clientKey: string; now: number },
 ): Promise<boolean> {
   const entityId = `ocr:${clientKey}`;
+  const callId = `ocr:${crypto.randomUUID()}`;
+  const byClient = `(SELECT COUNT(*) FROM write_ops WHERE entity_id = ? AND created_at > ?)
+                    + (SELECT COUNT(*) FROM ocr_calls WHERE client_key = ? AND created_at > ?) < ?`;
+  const counted = (since: number, max: number) => [entityId, since, entityId, since, max];
+  const clientParams = [
+    ...counted(now - MINUTE_MS, OCR_LIMITS.client.minute),
+    // client 키에 날짜가 들어 있으므로 하루치는 그 키의 전부다.
+    ...counted(0, OCR_LIMITS.client.day),
+  ];
+
+  if (roomId === null) {
+    const { results } = await db
+      .prepare(
+        `INSERT INTO ocr_calls (call_id, client_key, created_at)
+         SELECT ?, ?, ? WHERE ${byClient} AND ${byClient}
+         RETURNING call_id`,
+      )
+      .bind(callId, entityId, now, ...clientParams)
+      .all();
+    return results.length > 0;
+  }
+
   const inRoom = `(SELECT COUNT(*) FROM write_ops
                    WHERE room_id = ? AND request_hash = '${OCR_MARK}' AND created_at > ?) < ?`;
-  const byClient = `(SELECT COUNT(*) FROM write_ops WHERE entity_id = ? AND created_at > ?) < ?`;
   const { results } = await db
     .prepare(
       `INSERT INTO write_ops (op_id, room_id, entity_id, base_version, request_hash, guard, created_at)
@@ -326,7 +349,7 @@ export async function reserveOcrCall(
        RETURNING op_id`,
     )
     .bind(
-      `ocr:${crypto.randomUUID()}`,
+      callId,
       roomId,
       entityId,
       entityId,
@@ -337,13 +360,7 @@ export async function reserveOcrCall(
       roomId,
       now - DAY_MS,
       OCR_LIMITS.room.day,
-      entityId,
-      now - MINUTE_MS,
-      OCR_LIMITS.client.minute,
-      // client 키에 날짜가 들어 있으므로 하루치는 그 키의 전부다.
-      entityId,
-      0,
-      OCR_LIMITS.client.day,
+      ...clientParams,
     )
     .all();
   return results.length > 0;

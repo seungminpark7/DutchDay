@@ -25,7 +25,11 @@ export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
     <Card title="공유 방으로 저장">
       {pending === null ? (
         <>
-          <p className="text-sm text-sub">저장하면 링크로 함께 볼 수 있어요.</p>
+          <p className="text-sm text-sub">
+            {draft.expenses.length > 0
+              ? '저장하면 링크로 함께 볼 수 있어요.'
+              : '지출이 없어도 지금 참여자로 방을 만들 수 있어요. 저장하면 링크로 함께 기록해요.'}
+          </p>
           <TextInput
             label="방 이름"
             placeholder={fallbackTitle}

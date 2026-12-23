@@ -71,19 +71,17 @@ export function QuickPage() {
                 onChange={(roundingUnit) => update((current) => ({ ...current, roundingUnit }))}
               />
               <Switch
-                label="이체 줄이기"
-                description="끄면 총무에게 모아서 주고받아요."
+                label="송금 횟수 줄이기"
+                description="켜면 친구끼리 직접 보내 송금 횟수를 줄여요. 끄면 총무 한 명에게 모아서 정산해요."
                 checked={draft.mergeTransfers}
                 onChange={(mergeTransfers) => update((current) => ({ ...current, mergeTransfers }))}
               />
             </Card>
           </fieldset>
           {draft.expenses.length > 0 && (
-            <>
-              <ResultCard draft={draft} title={draft.title.trim() || fallbackTitle} />
-              <ShareCard fallbackTitle={fallbackTitle} />
-            </>
+            <ResultCard draft={draft} title={draft.title.trim() || fallbackTitle} />
           )}
+          <ShareCard fallbackTitle={fallbackTitle} />
         </>
       )}
     </main>

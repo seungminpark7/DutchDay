@@ -114,7 +114,7 @@ test('혼자 먹은 것 빼기 → 인분 → 환불', async ({ page }) => {
   await save(sheet);
 
   sheet = await openMore(page, '9000', '보증금');
-  await sheet.getByRole('switch', { name: /환불받은 돈이에요/ }).click();
+  await sheet.getByRole('switch', { name: /환불·취소된 돈/ }).click();
   await expect(sheet.getByRole('group', { name: '환불받은 사람' })).toBeVisible();
   await save(sheet);
   await expect(expenseRow(page, '보증금')).toContainText('지영 환불받음');
@@ -127,7 +127,7 @@ test('혼자 먹은 것 빼기 → 인분 → 환불', async ({ page }) => {
 test('외화로 적고, 나중에 카드 청구액으로 고친다', async ({ page }) => {
   await createRoom(page);
   let sheet = await openMore(page, '10000', '라멘');
-  await sheet.getByLabel('쓴 돈의 종류').selectOption('JPY');
+  await sheet.getByLabel('통화', { exact: true }).selectOption('JPY');
   // 먼저 적은 숫자는 현지 금액으로 옮겨진다.
   await expect(sheet.getByLabel('현지 금액 (JPY)')).toHaveValue('10,000');
   await sheet.getByLabel('환율 (100 JPY에 몇 원)').fill('912.34');
@@ -138,7 +138,7 @@ test('외화로 적고, 나중에 카드 청구액으로 고친다', async ({ pa
 
   // 다음 지출에는 마지막 환율을 채워 준다.
   sheet = await openMore(page, '500', '물');
-  await sheet.getByLabel('쓴 돈의 종류').selectOption('JPY');
+  await sheet.getByLabel('통화', { exact: true }).selectOption('JPY');
   await expect(sheet.getByLabel('환율 (100 JPY에 몇 원)')).toHaveValue('912.34');
   await sheet.getByRole('button', { name: '닫기' }).click();
 
@@ -169,12 +169,12 @@ test('카카오페이: 허용한 주소만 등록하고, 링크가 있는 사람
 
   const settings = await openSettings(page);
   const me = settings.getByRole('listitem', { name: '지영' });
-  await me.getByRole('button', { name: '카카오페이 · 인분' }).click();
+  await me.getByRole('button', { name: '계좌 · 카카오페이 등록' }).click();
   await me.getByLabel('카카오페이 송금 링크').fill('https://qr.kakaopay.com.evil.test/abcd');
-  await me.getByRole('button', { name: '저장' }).click();
+  await me.getByRole('button', { name: '계좌 저장' }).click();
   await expect(me.getByRole('alert')).toContainText('https://qr.kakaopay.com/');
   await me.getByLabel('카카오페이 송금 링크').fill(LINK);
-  await me.getByRole('button', { name: '저장' }).click();
+  await me.getByRole('button', { name: '계좌 저장' }).click();
   await expect(me).toContainText('· 카카오페이');
 
   // 화면을 우회해도 서버가 주소와 권한을 검사한다.
@@ -314,7 +314,9 @@ test('참여자: 멤버 추가는 화면에 없고 서버도 막으며, 버전 �
   await joinRoom(guest, room, '민수');
   const settings = await openSettings(guest);
   await expect(settings.getByLabel('참여자 추가')).toHaveCount(0);
-  await expect(settings.getByRole('button', { name: '카카오페이 · 인분' })).toHaveCount(0);
+  await expect(
+    settings.getByRole('button', { name: /^계좌 · 카카오페이|^기본 분담 비율$/ }),
+  ).toHaveCount(0);
 
   const add = async (headers: Record<string, string>): Promise<number> =>
     (

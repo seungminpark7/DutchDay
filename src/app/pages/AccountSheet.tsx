@@ -344,7 +344,7 @@ function PasswordGate({
 
 function syncLabel({ busy, waiting, syncedAt }: AccountSnapshot): string {
   if (busy) return '동기화 중…';
-  if (waiting) return '아직 보내지 못한 변경이 있어요. 연결되면 다시 보내요.';
+  if (waiting) return '아직 저장되지 않은 변경이 있어요. 연결되면 다시 저장해요.';
   return syncedAt === null ? '아직 동기화하지 못했어요.' : syncedLabel(syncedAt, new Date());
 }
 
@@ -459,7 +459,7 @@ function SignedIn({
       </Button>
       {force ? (
         <ConfirmPanel
-          question={`연결하지 못했어요. 이 기기의 데이터만 지금 지울까요? 계정에 보내지 못한 변경은 사라지고, 로그아웃은 다시 연결되면 끝내요.${keepLinks}`}
+          question={`연결하지 못했어요. 이 기기의 데이터만 지금 지울까요? 계정에 저장되지 않은 변경은 사라지고, 로그아웃은 다시 연결되면 끝내요.${keepLinks}`}
           confirmLabel="이 기기 데이터 지금 지우기"
           onCancel={() => setForce(false)}
           onConfirm={forgetDevice}

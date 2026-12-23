@@ -4,6 +4,7 @@ import type { ReceiptDraft, RoomExpense } from './api-types';
 import { formatForeign, isFxCurrency, lastRate, parseForeign } from './currency';
 import { MEMO_MAX } from './expense-form';
 import type { SheetForm } from './expense-form';
+import type { ExpenseForm } from './quick';
 import { cleanTitle, neutralizeFormula } from './import-rows';
 import { redactAccountNumbers } from './text';
 
@@ -82,5 +83,28 @@ export function fillFromReceipt(
   if (date !== null && date <= today) patch.date = date;
   const memo = toMemo([unsupported, itemsMemo(items)].filter(Boolean).join(' · '));
   if (memo) patch.memo = memo;
+  return { patch, warnings };
+}
+
+/**
+ * 빠른 N빵에는 내용과 원화 금액만 채운다. 외화 칸이 없으므로 외화 영수증은 금액을 비워 두고 알린다.
+ * 원화 입력과 마찬가지로 읽지 못한 칸은 사용자가 적은 값이 남는다.
+ */
+export function fillQuickFromReceipt({ total, currency, merchant }: ReceiptDraft): {
+  readonly patch: Partial<Pick<ExpenseForm, 'amount' | 'title'>>;
+  readonly warnings: readonly string[];
+} {
+  const patch: { amount?: string; title?: string } = {};
+  const warnings: string[] = [];
+  if (currency !== null && currency !== 'KRW') {
+    const read = total === null ? currency : `${total} ${currency}`;
+    warnings.push(`${read} 영수증이에요. 원화로 낸 금액을 적어 주세요.`);
+  } else {
+    const won = total === null ? null : parseWon(total);
+    if (won !== null) patch.amount = formatDigits(String(won));
+    else warnings.push('금액은 읽지 못했어요. 직접 적어 주세요.');
+  }
+  const title = merchant === null ? '' : cleanTitle(merchant);
+  if (title) patch.title = title;
   return { patch, warnings };
 }

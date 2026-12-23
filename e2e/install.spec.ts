@@ -1,4 +1,4 @@
-/** 홈 화면에 추가하기 안내와 강제 다크모드에서 읽히는 로고. */
+/** 홈 화면에 추가하기 안내와 홈의 원본 로고. */
 import { expect, test } from '@playwright/test';
 
 const LABEL = '홈 화면에 앱처럼 추가하기';
@@ -47,9 +47,19 @@ test('앱으로 실행 중이면 안내를 숨긴다', async ({ page }) => {
   await expect(page.getByRole('button', { name: LABEL })).toHaveCount(0);
 });
 
-test('로고는 강제 다크모드가 색을 바꾸는 글자로 그린다', async ({ page }) => {
+test('홈 머리에는 원본 로고 그림을 그대로 보여 준다', async ({ page }) => {
   await page.goto('/');
-  const logo = page.getByRole('heading', { level: 1, name: 'DutchDay' });
-  await expect(logo).toHaveText('DutchDay');
-  await expect(logo.locator('img, svg')).toHaveCount(0);
+  const heading = page.getByRole('heading', { level: 1, name: 'DutchDay' });
+  const logo = heading.getByRole('img', { name: 'DutchDay' });
+  await expect(logo).toBeVisible();
+  await expect(logo).toHaveAttribute('src', '/dutchday-logo-header.png');
+  // 파일이 실제로 받아졌고 원본 크기 그대로다.
+  await expect
+    .poll(() => logo.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]))
+    .toEqual([2000, 443]);
+  const box = await logo.boundingBox();
+  expect(box?.height).toBe(36);
+  // 그림에는 색 필터를 걸지 않고, 어두운 바탕은 바깥에서 막는다.
+  await expect(logo).toHaveCSS('filter', 'none');
+  await expect(heading).toHaveCSS('background-image', /linear-gradient/);
 });

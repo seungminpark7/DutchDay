@@ -31,6 +31,7 @@ SELECT
   (SELECT COUNT(*) FROM transfers) AS transfers,
   (SELECT COUNT(*) FROM settlement_snapshots) AS snapshots,
   (SELECT COUNT(*) FROM write_ops) AS write_ops,
+  (SELECT COUNT(*) FROM ocr_calls) AS ocr_calls,
   (SELECT COUNT(*) FROM audit_logs) AS audit_logs,
   (SELECT COUNT(*) FROM users) AS accounts,
   (SELECT COUNT(*) FROM user_sessions) AS account_sessions,
