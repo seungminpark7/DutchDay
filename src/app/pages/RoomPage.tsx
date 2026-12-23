@@ -55,8 +55,8 @@ function KeyGuide({
   const hostLink = buildRoomLink(appUrl(), { roomId, hostKey, ...(inviteKey && { inviteKey }) });
   if (save === 'saved' || save === 'saving') {
     return (
-      <Card title={save === 'saved' ? '계정에 저장됐어요' : '계정에 저장하는 중…'}>
-        <p>이 방의 총무 권한은 내 계정에 저장돼요. 친구에게는 초대 링크만 보내세요.</p>
+      <Card title={save === 'saved' ? '방이 만들어졌어요' : '계정에 저장하는 중…'}>
+        <p>초대 링크를 친구에게 보내 함께 기록해 보세요. 총무 권한은 내 계정에 자동 저장돼요.</p>
         {inviteKey && (
           <CopyButton
             variant="primary"
@@ -103,6 +103,14 @@ function Room({ roomId }: { roomId: string }) {
 
   const ready = state.status === 'ready' ? state : null;
   const members = ready?.view.members ?? [];
+  // 지출을 적기 시작한 방에는 안내를 더 보이지 않는다. 지출을 지워도 되살아나지 않게 저장한다.
+  const hasExpense = (ready?.view.expenses.length ?? 0) > 0;
+  if (keyGuide && hasExpense) setKeyGuide(false);
+  useEffect(() => {
+    if (hasExpense && rooms.get(roomId)?.showKeyGuide) {
+      rooms.remember({ roomId, showKeyGuide: false });
+    }
+  }, [roomId, hasExpense]);
   // 초대 링크로 들어온 사람은 총무일 수 없다. 총무가 넘어간 방에 남은 옛 선택도 쓰지 않는다.
   const chosen = activeMembers(members).find(
     (member) => member.member_id === myId && (ready?.isHost || !member.is_host),

@@ -199,13 +199,30 @@ test('로그인한 채 만든 방은 계정에 저장됐다고 알리고 초대 
   await page.goto('/');
   await join(page, newName());
   const room = await createRoom(page);
-  await expect(page.getByRole('heading', { name: '계정에 저장됐어요' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '방이 만들어졌어요' })).toBeVisible();
+  await expect(
+    page.getByText(
+      '초대 링크를 친구에게 보내 함께 기록해 보세요. 총무 권한은 내 계정에 자동 저장돼요.',
+    ),
+  ).toBeVisible();
   await expect(page.getByText('총무 링크를 잃으면')).toHaveCount(0);
   await page.getByRole('button', { name: '초대 링크 복사' }).click();
   await expect.poll(() => copied(page)).toContain(room.inviteKey);
   expect(await copied(page)).not.toContain(room.hostKey);
   await page.getByRole('button', { name: '총무 링크 복사 (백업용)' }).click();
   await expect.poll(() => copied(page)).toContain(room.hostKey);
+
+  // 확인한 안내는 동기화한 뒤에 다시 열어도 나오지 않는다.
+  const title = page.getByRole('heading', { name: '방이 만들어졌어요' });
+  await page.getByRole('button', { name: '확인했어요' }).click();
+  await expect(title).toHaveCount(0);
+  const synced = page.waitForResponse(
+    (r) => r.url().endsWith('/api/account') && r.request().method() === 'GET',
+  );
+  await page.reload();
+  await synced;
+  await expect(page.getByRole('tablist')).toBeVisible();
+  await expect(title).toHaveCount(0);
 });
 
 test('복구 코드: 확인 전에는 닫히지 않고, 다시 정하면 모든 기기가 로그아웃되고 코드는 한 번만 쓴다', async ({
