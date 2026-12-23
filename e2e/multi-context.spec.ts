@@ -292,7 +292,12 @@ test('4) 총무 키는 주소창에서 지워지고, 초대 키로는 총무 작
 
   await joinRoom(guestA, room, '민수');
   const settings = await openSettings(guestA);
-  for (const name of ['계좌 등록', '정산 확정하기', '방 즉시 삭제']) {
+  for (const name of [
+    '계좌 · 카카오페이 등록',
+    '기본 분담 비율',
+    '정산 확정하기',
+    '방 즉시 삭제',
+  ]) {
     await expect(settings.getByRole('button', { name, exact: true })).toHaveCount(0);
   }
 
@@ -363,15 +368,15 @@ test('5) 계좌와 카카오페이 링크는 가려서 보내고 저장소에 �
   await addExpense(host, '30000', '저녁');
   const settings = await openSettings(host);
   const me = settings.getByRole('listitem', { name: '지영' });
-  await me.getByRole('button', { name: '계좌 등록' }).click();
+  await me.getByRole('button', { name: '계좌 · 카카오페이 등록' }).click();
   await me.getByLabel('은행').selectOption('국민');
   await me.getByLabel('계좌번호').fill(FAKE_ACCOUNT);
   await me.getByLabel('예금주').fill('김지영');
   await me.getByRole('button', { name: '계좌 저장' }).click();
   await expect(me).toContainText('국민 ****0000');
-  await me.getByRole('button', { name: '카카오페이 · 인분' }).click();
+  await me.getByRole('button', { name: '계좌 · 카카오페이 수정' }).click();
   await me.getByLabel('카카오페이 송금 링크').fill(PAY_LINK);
-  await me.getByRole('button', { name: '저장' }).click();
+  await me.getByRole('button', { name: '계좌 저장' }).click();
   await expect(me).toContainText('· 카카오페이');
 
   const view = guestA.waitForResponse((r) => r.url().endsWith(`/api/rooms/${room.roomId}`));
@@ -437,7 +442,7 @@ test('6) 회비·외화·선차감·영수증 → 확정 스냅샷 → 전달 �
     await expect(add).toBeHidden();
   };
   await openMore('10000', '라멘');
-  await add.getByLabel('쓴 돈의 종류').selectOption('JPY');
+  await add.getByLabel('통화', { exact: true }).selectOption('JPY');
   await add.getByLabel('환율 (100 JPY에 몇 원)').fill('912.34');
   await save();
   await openMore('40000', '고깃집');

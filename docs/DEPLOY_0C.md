@@ -2,7 +2,7 @@
 
 2026-12-23 기준 상태:
 
-- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0005_recovery_people.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. OCR 시크릿 두 개를 등록하기 전에는 영수증 인식이 꺼져 있다(§5).
+- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0006_ocr_calls.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. OCR 시크릿 두 개를 등록하기 전에는 영수증 인식이 꺼져 있다(§5).
 - **Production**: D1을 만들지 않았고 배포도 하지 않았다. `database_id`는 형식만 맞는 플레이스홀더다.
 
 | 환경 | Worker | D1 | database_id | Cron |
@@ -97,12 +97,12 @@ npx wrangler deploy --env production
 | 이름 | 종류 | 없을 때 |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | 시크릿 | 영수증 인식이 꺼진다 |
-| `OCR_ACCESS_CODE` | 시크릿 | 방에 들어온 누구나 인식을 쓴다 |
+| `OCR_ACCESS_CODE` | 시크릿 | 방에 들어온 누구나, 빠른 N빵에서는 방 없이 누구나 인식을 쓴다 |
 | `GEMINI_MODELS` | 변수 | `GEMINI_MODEL`, 그것도 없으면 코드의 기본 체인 |
 
 ### 5.1 API 키
 
-`GEMINI_API_KEY`가 없어도 배포와 모든 기능이 동작한다. 영수증 촬영 버튼만 보이지 않고 `receipt-ocr` API는 503 `OCR_DISABLED`를 돌려준다.
+`GEMINI_API_KEY`가 없어도 배포와 모든 기능이 동작한다. 영수증 촬영 버튼만 보이지 않고 `receipt-ocr`과 `/api/ocr/scan` API는 503 `OCR_DISABLED`를 돌려준다.
 
 1. Google AI Studio(https://aistudio.google.com)에서 API 키를 만든다. 결제를 연결하지 않으면 무료 티어다.
 2. 환경마다 Worker 시크릿으로 등록한다. 값은 명령이 물어볼 때 붙여넣는다. `wrangler.toml`, 코드, 문서에 넣지 않는다.

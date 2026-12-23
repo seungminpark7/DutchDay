@@ -84,6 +84,7 @@ export async function purgeExpired(db: D1Database, now: number): Promise<PurgeRe
   }
 
   rowsWritten += await purgeAccounts(db, now);
+  rowsWritten += await purgeOcrCalls(db, now);
 
   await db
     .prepare(
@@ -112,6 +113,18 @@ async function purgeAccounts(db: D1Database, now: number): Promise<number> {
       .bind(now, PURGE_ROOM_SCAN),
   ]);
   return results.reduce((total, { meta }) => total + meta.rows_written, 0);
+}
+
+/** 하루 상한을 더는 세지 않는 방 없는 영수증 인식 기록. 방의 기록은 방과 함께 지워진다. */
+async function purgeOcrCalls(db: D1Database, now: number): Promise<number> {
+  const { meta } = await db
+    .prepare(
+      `DELETE FROM ocr_calls WHERE call_id IN
+         (SELECT call_id FROM ocr_calls WHERE created_at <= ? LIMIT ?)`,
+    )
+    .bind(now - 24 * 60 * 60 * 1000, PURGE_ROOM_SCAN)
+    .run();
+  return meta.rows_written;
 }
 
 /** 외래 키를 어기지 않는 순서로 하위 행을 budget 만큼만 지운다. 방과 멤버, 유효 스냅샷은 남긴다. */

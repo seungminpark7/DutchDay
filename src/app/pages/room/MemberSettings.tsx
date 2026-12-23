@@ -178,8 +178,6 @@ function AccountForm({
   };
 
   const save = (): void => {
-    const problem = accountProblem({ bank, accountNo, holder });
-    if (problem) return setError(problem);
     const account = {
       bank,
       accountNo: accountNo.trim(),
@@ -189,6 +187,16 @@ function AccountForm({
     if (account.kakaopayLink !== '' && !isKakaoPayLink(account.kakaopayLink)) {
       return setError(KAKAO_PROBLEM);
     }
+    // 계좌 칸을 건드리지 않았으면 카카오페이 링크만 바꾼다. 가려진 계좌번호를 다시 적게 하지 않는다.
+    const accountUntouched =
+      account.accountNo === '' &&
+      bank === (member.bank?.bank_name ?? '') &&
+      holder === (member.bank?.account_holder ?? '');
+    if (accountUntouched && account.kakaopayLink !== '' && !remember) {
+      return patch({ kakaopay_link: account.kakaopayLink });
+    }
+    const problem = accountProblem({ bank, accountNo, holder });
+    if (problem) return setError(problem);
     const keep = (now: SavedAccounts): SavedAccounts =>
       putAccount(now, { ...account, id: loadedId, alias, ...(isDefault && { isDefault }) });
     if (remember) {
@@ -274,6 +282,9 @@ function AccountForm({
           setLink(event.target.value);
         }}
       />
+      <p className="text-sm text-sub">
+        카카오페이의 내 송금 코드에서 링크를 복사해 붙여넣어 주세요. 링크만 저장해도 돼요.
+      </p>
       <Checkbox
         label={signedIn ? '내 계정에 계좌 저장하기' : '이 기기에 계좌 저장하기'}
         hint={
@@ -314,15 +325,28 @@ function AccountForm({
           계좌 삭제
         </ConfirmButton>
       )}
+      {member.has_kakaopay && (
+        <ConfirmButton
+          variant="danger"
+          disabled={busy}
+          question={`${withHonorific(member.name)}의 카카오페이 링크를 지울까요?`}
+          confirmLabel="지우기"
+          onConfirm={() =>
+            patch({ kakaopay_link: null }, () => showToast('카카오페이 링크를 삭제했어요.'))
+          }
+        >
+          카카오페이 링크 삭제
+        </ConfirmButton>
+      )}
     </div>
   );
 }
 
-/** 카카오페이 송금 링크와 기본 인분. 링크 원문은 송금 화면에서만 받으므로 여기서는 새로 적기만 한다. */
-function ExtraForm({
+/** 새 지출을 적을 때 이 사람에게 먼저 채워 두는 인분. 이미 적은 지출은 바꾸지 않는다. */
+function RatioForm({
   session: { roomId, keys },
   member,
-  write: { busy, error, setError, run },
+  write: { busy, error, run },
   onDone,
 }: {
   session: RoomSession;
@@ -330,53 +354,26 @@ function ExtraForm({
   write: ReturnType<typeof useWrite>;
   onDone: () => void;
 }) {
-  const [link, setLink] = useState('');
   const [weight, setWeight] = useState(member.default_weight);
 
-  const patch = (body: PatchMemberBody, onSaved?: () => void): void => {
+  const save = (): void => {
     void run(() =>
       api.patchMember(
         roomId,
         member.member_id,
         keys,
         { opId: createToken(), version: member.version },
-        body,
+        { default_weight: weight },
       ),
     ).then((ok) => {
-      if (!ok) return;
-      onSaved?.();
-      onDone();
-    });
-  };
-
-  const save = (): void => {
-    const text = link.trim();
-    if (text !== '' && !isKakaoPayLink(text)) {
-      return setError(KAKAO_PROBLEM);
-    }
-    patch({
-      ...(text !== '' && { kakaopay_link: text }),
-      ...(weight !== member.default_weight && { default_weight: weight }),
+      if (ok) onDone();
     });
   };
 
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
-      <TextInput
-        label="카카오페이 송금 링크"
-        type="url"
-        inputMode="url"
-        placeholder={
-          member.has_kakaopay ? '바꾸려면 새 링크 붙여넣기' : 'https://qr.kakaopay.com/…'
-        }
-        value={link}
-        onChange={(event) => {
-          setError(null);
-          setLink(event.target.value);
-        }}
-      />
       <p className="text-sm text-sub">
-        카카오페이의 내 송금 코드에서 링크를 복사해 붙여넣어 주세요.
+        커플(2인분)·아이(0.5인분)처럼 새 지출을 기본으로 나눌 비율이에요.
       </p>
       <SelectInput
         label="새 지출의 기본 인분"
@@ -396,25 +393,9 @@ function ExtraForm({
         ))}
       </SelectInput>
       <ErrorText>{error}</ErrorText>
-      <Button
-        disabled={busy || (link.trim() === '' && weight === member.default_weight)}
-        onClick={save}
-      >
+      <Button disabled={busy || weight === member.default_weight} onClick={save}>
         저장
       </Button>
-      {member.has_kakaopay && (
-        <ConfirmButton
-          variant="danger"
-          disabled={busy}
-          question={`${withHonorific(member.name)}의 카카오페이 링크를 지울까요?`}
-          confirmLabel="지우기"
-          onConfirm={() =>
-            patch({ kakaopay_link: null }, () => showToast('카카오페이 링크를 삭제했어요.'))
-          }
-        >
-          카카오페이 링크 삭제
-        </ConfirmButton>
-      )}
     </div>
   );
 }
@@ -425,7 +406,7 @@ export function MemberSettings({ session }: { session: RoomSession }) {
   const waiting = view.expenses.filter(isPending);
   const { busy, error, run } = useWrite(session);
   const account = useWrite(session);
-  const [editing, setEditing] = useState<{ id: string; form: 'account' | 'extra' } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; form: 'account' | 'ratio' } | null>(null);
   const poolLeft = poolOf(view).left;
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
@@ -476,7 +457,8 @@ export function MemberSettings({ session }: { session: RoomSession }) {
               <p>
                 <span className="font-semibold">{member.name}</span>
                 {member.is_host && <span className="ml-2 text-xs font-bold text-accent">총무</span>}
-                {member.member_id === me && (
+                {/* 이름이 '나'면 같은 글자의 배지를 겹쳐 붙이지 않는다. */}
+                {member.member_id === me && member.name !== '나' && (
                   <span className="ml-2 text-xs font-bold text-sub">나</span>
                 )}
                 <span className="block text-sm text-sub">
@@ -492,8 +474,13 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
-                      ['account', member.bank ? '계좌 수정' : '계좌 등록'],
-                      ['extra', '카카오페이 · 인분'],
+                      [
+                        'account',
+                        member.bank || member.has_kakaopay
+                          ? '계좌 · 카카오페이 수정'
+                          : '계좌 · 카카오페이 등록',
+                      ],
+                      ['ratio', '기본 분담 비율'],
                     ] as const
                   ).map(([form, label]) => {
                     const expanded = editing?.id === member.member_id && editing.form === form;
@@ -571,8 +558,8 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                   )}
                 </p>
               )}
-              {isHost && editing?.id === member.member_id && editing.form === 'extra' && (
-                <ExtraForm
+              {isHost && editing?.id === member.member_id && editing.form === 'ratio' && (
+                <RatioForm
                   key={member.version}
                   session={session}
                   member={member}

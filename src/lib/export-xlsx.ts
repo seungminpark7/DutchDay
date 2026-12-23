@@ -218,7 +218,7 @@ function summarySheet(view: RoomView, payInfo: PayInfo | null): Sheet {
       ),
       info(
         '송금 방식',
-        text(room.transfer_mode === 'min' ? '이체 줄이기' : '총무에게 모으기', OPEN),
+        text(room.transfer_mode === 'min' ? '송금 횟수 줄이기' : '총무에게 모으기', OPEN),
       ),
       info('총 지출(원)', {
         type: Number,

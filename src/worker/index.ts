@@ -11,7 +11,7 @@ import { createExpense, deleteExpense, patchExpense } from './routes/expenses';
 import { lockRoom, unlockRoom } from './routes/lock';
 import { addMember, patchMember, removeMember } from './routes/members';
 import { handleAccount } from './routes/account';
-import { scanReceipt, verifyAccessCode } from './routes/receipt';
+import { ocrStatus, scanReceipt, scanReceiptWithoutRoom, verifyAccessCode } from './routes/receipt';
 import {
   createRoom,
   deleteRoom,
@@ -147,6 +147,19 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
       throw rateLimited('코드를 여러 번 확인했어요. 1분 뒤에 다시 해 주세요.');
     }
     return verifyAccessCode(request, env);
+  }
+
+  if (pathname === '/api/ocr/status') {
+    if (method !== 'GET') return methodNotAllowed(['GET']);
+    requireSupportedClient(request);
+    return ocrStatus(env);
+  }
+
+  // 방이 없는 빠른 N빵의 영수증 인식. 사용 코드와 호출 상한은 방의 receipt-ocr 과 함께 센다.
+  if (pathname === '/api/ocr/scan') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    requireSupportedClient(request);
+    return scanReceiptWithoutRoom(request, env, now, client);
   }
 
   // 전용 헤더(X-Client-Version)를 요구하므로 다른 사이트가 쿠키를 실어 보내는 요청은 여기서 막힌다.

@@ -73,7 +73,7 @@ async function join(page: Page, username: string, merge = false): Promise<string
 async function openAccountForm(page: Page, name: string): Promise<Locator> {
   const settings = await openSettings(page);
   const row = settings.getByRole('listitem', { name, exact: true });
-  await row.getByRole('button', { name: /^계좌 (등록|수정)$/ }).click();
+  await row.getByRole('button', { name: /^계좌 · 카카오페이 (등록|수정)$/ }).click();
   return row;
 }
 
@@ -96,7 +96,7 @@ test('합치기를 고르면 비로그인 방과 계좌를 다른 브라우저�
   await form.getByRole('checkbox', { name: '이 기기에 계좌 저장하기' }).check();
   await form.getByLabel('계좌 별칭 (선택)').fill('모임통장');
   await form.getByRole('button', { name: '계좌 저장' }).click();
-  await expect(form.getByRole('button', { name: '계좌 수정' })).toBeVisible();
+  await expect(form.getByRole('button', { name: '계좌 · 카카오페이 수정' })).toBeVisible();
   expect(await storageDump(phone.page)).toContain(FAKE_ACCOUNT);
 
   await join(phone.page, username, true);

@@ -69,4 +69,51 @@ describe('빠른 N빵 화면', () => {
     click('모두 지우기');
     expect(screen.getByRole('button', { name: '바로 시작' })).toBeTruthy();
   });
+
+  it('친구 이름을 누르면 그 자리에서 고치고, 빈 이름·중복 이름은 받지 않는다', () => {
+    render(
+      <MemoryRouter>
+        <QuickPage />
+      </MemoryRouter>,
+    );
+    click('바로 시작');
+    // 지출이 없어도 공유 방으로 저장할 수 있다.
+    expect(screen.getByRole('button', { name: '공유 방으로 저장' })).toBeTruthy();
+    fill('금액', '10000');
+    click('지출 추가');
+    const rename = (from: string, to: string, key = 'Enter') => {
+      click(`${from} 이름 바꾸기`);
+      const input = box(`${from} 새 이름`);
+      fireEvent.change(input, { target: { value: to } });
+      fireEvent.keyDown(input, { key });
+    };
+    const alert = () => screen.getByRole('alert').textContent;
+
+    rename('친구 1', '친구 2');
+    expect(alert()).toBe('같은 이름이 이미 있어요.');
+    expect(box('친구 1 새 이름')).toBeTruthy();
+    fireEvent.change(box('친구 1 새 이름'), { target: { value: '  ' } });
+    fireEvent.keyDown(box('친구 1 새 이름'), { key: 'Enter' });
+    expect(alert()).toBe('내용을 입력해 주세요.');
+    fireEvent.keyDown(box('친구 1 새 이름'), { key: 'Escape' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: '친구 1 빼기' })).toBeTruthy();
+
+    rename('친구 1', '지영');
+    expect(screen.queryByRole('textbox', { name: '친구 1 새 이름' })).toBeNull();
+    // 이미 넣은 지출의 송금 안내에도 바로 반영된다.
+    expect(screen.getByText('지영 → 나')).toBeTruthy();
+    expect(stored()).toContain('지영');
+
+    // 다른 곳을 눌러도 확정하고, 받아들이지 못하면 원래 이름을 남긴다.
+    click('지영 이름 바꾸기');
+    fireEvent.change(box('지영 새 이름'), { target: { value: '민수' } });
+    fireEvent.blur(box('지영 새 이름'));
+    expect(screen.getByRole('button', { name: '민수 빼기' })).toBeTruthy();
+    click('민수 이름 바꾸기');
+    fireEvent.change(box('민수 새 이름'), { target: { value: '나' } });
+    fireEvent.blur(box('민수 새 이름'));
+    expect(screen.getByRole('button', { name: '민수 빼기' })).toBeTruthy();
+    expect(alert()).toBe('같은 이름이 이미 있어요.');
+  });
 });

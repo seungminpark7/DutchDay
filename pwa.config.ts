@@ -20,8 +20,8 @@ export const pwaOptions: Partial<VitePWAOptions> = {
   },
   workbox: {
     globPatterns: ['**/*.{js,css,html,png,webmanifest}'],
-    // 화면이 쓰지 않는 원본 로고는 미리 내려받지 않는다.
-    globIgnores: ['spike.html', 'dutchday-symbol-transparent.png', 'dutchday-logo-header.png'],
+    // 화면이 쓰지 않는 심볼 원본은 미리 내려받지 않는다. 홈의 로고는 오프라인에서도 보여야 한다.
+    globIgnores: ['spike.html', 'dutchday-symbol-transparent.png'],
     // HashRouter 라서 화면 주소는 모두 "/" 다. SPA 폴백을 두지 않는다.
     navigateFallback: null,
     runtimeCaching: [

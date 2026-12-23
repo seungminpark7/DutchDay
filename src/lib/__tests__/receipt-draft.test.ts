@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReceiptDraft, RoomExpense } from '../api-types';
 import { emptySheetForm, MEMO_MAX } from '../expense-form';
-import { fillFromReceipt } from '../receipt-draft';
+import { fillFromReceipt, fillQuickFromReceipt } from '../receipt-draft';
 import { PLAIN_EXPENSE, token } from './memory';
 
 const TODAY = '2026-12-22';
@@ -89,5 +89,28 @@ describe('영수증 초안을 지출 입력값으로', () => {
     expect(patch.title).toBe('\'=HYPERLINK("x")');
     expect(patch.memo?.startsWith("'@")).toBe(true);
     expect([...(patch.memo ?? '')].length).toBeLessThanOrEqual(MEMO_MAX);
+  });
+});
+
+describe('영수증 초안을 빠른 N빵 입력값으로', () => {
+  const draft = { total: '45000', currency: 'KRW', merchant: '식당', date: null, items: [] };
+
+  it('내용과 금액만 채운다', () => {
+    expect(fillQuickFromReceipt(draft)).toEqual({
+      patch: { amount: '45,000', title: '식당' },
+      warnings: [],
+    });
+    expect(fillQuickFromReceipt({ ...draft, currency: null }).patch.amount).toBe('45,000');
+  });
+
+  it('외화와 읽지 못한 금액은 비워 두고 알린다', () => {
+    expect(fillQuickFromReceipt({ ...draft, currency: 'JPY', total: '1200' })).toEqual({
+      patch: { title: '식당' },
+      warnings: ['1200 JPY 영수증이에요. 원화로 낸 금액을 적어 주세요.'],
+    });
+    expect(fillQuickFromReceipt({ ...draft, total: null, merchant: null })).toEqual({
+      patch: {},
+      warnings: ['금액은 읽지 못했어요. 직접 적어 주세요.'],
+    });
   });
 });

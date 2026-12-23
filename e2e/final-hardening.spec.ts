@@ -159,7 +159,7 @@ test('복사 문구: 1인칭이 없고 새 섹션 제목과 환불 표기를 쓴
   await sheet.getByRole('textbox', { name: '금액' }).fill('4000');
   await sheet.getByRole('textbox', { name: '내용' }).fill('저녁 취소');
   await sheet.getByRole('button', { name: /외화 · 인분 · 환불/ }).click();
-  await sheet.getByRole('switch', { name: /환불받은 돈이에요/ }).click();
+  await sheet.getByRole('switch', { name: /환불·취소된 돈/ }).click();
   await sheet.getByRole('button', { name: '추가하기' }).click();
   await expect(sheet).toBeHidden();
   await openTab(page, '정산 현황');

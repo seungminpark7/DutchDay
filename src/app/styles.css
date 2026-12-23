@@ -69,6 +69,17 @@
   scrollbar-gutter: stable both-edges;
 }
 
+/* 원본 로고의 먹색 글자는 강제 다크모드의 어두운 바탕에 묻힌다. 그림은 그대로 두고 바탕만 밝게 남긴다.
+   강제 다크모드는 배경색은 바꿔도 배경 그림은 그대로 두는 일이 많아 바탕을 그림으로 칠한다. 밝은 화면에서는
+   페이지와 같은 색이라 보이지 않는다. 음수 여백으로 로고의 왼쪽 끝을 본문에 맞춘다. */
+@utility logo-plate {
+  margin: -0.25rem -0.5rem;
+  border-radius: 0.75rem;
+  padding: 0.25rem 0.5rem;
+  background-image: linear-gradient(var(--color-page), var(--color-page));
+  color-scheme: only light;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

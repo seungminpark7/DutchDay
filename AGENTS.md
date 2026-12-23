@@ -23,7 +23,7 @@
 - fast-check 5의 `fc.assert`는 비동기입니다. 반드시 `await`를 붙입니다. 빠뜨리면 속성이 깨져도 해당 테스트는 통과로 표시됩니다(ESLint `no-floating-promises`가 차단).
 - DB 쓰기는 `src/worker/write.ts`의 `commitWrite`만 거칩니다(방 생성·삭제 제외). `write_ops` guard 없이 테이블을 바꾸지 않습니다.
 - 위 규칙의 예외는 방 내용을 바꾸지 않는 두 가지뿐입니다.
-  - receipt-ocr 호출 횟수(분당·일일 상한): `write.ts`의 `reserveOcrCall`이 `write_ops`에 한 행을 적습니다.
+  - 영수증 인식 호출 횟수(분당·일일 상한): `write.ts`의 `reserveOcrCall`이 방의 `receipt-ocr`은 `write_ops`에, 방 없는 `/api/ocr/scan`은 `ocr_calls`에 한 행을 적습니다(지난 `ocr_calls`의 정리는 `purge.ts`).
   - 로그인 계정 테이블(`users`, `user_sessions`, `user_rooms`, `user_saved_accounts`, `user_people`, `login_attempts`): `src/worker/routes/account.ts`와 `account-data.ts`만 씁니다(끝난 세션과 지난 시도 기록의 정리는 `purge.ts`).
 - 로그인은 선택 사항입니다. 로그인하지 않은 사용자의 기능을 줄이거나 계정 API를 부르게 만들지 않습니다.
 - 옛 화면과 섞이면 안 되는 API 변경은 `src/lib/api.ts`의 `CLIENT_VERSION`과 `src/worker/limits.ts`의 `MIN_CLIENT_VERSION`을 함께 올립니다.

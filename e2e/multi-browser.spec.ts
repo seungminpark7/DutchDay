@@ -72,7 +72,7 @@ test('방의 두 탭과 지출·송금·설정 시트', async ({ page, browser }
   await expect(sheet.getByRole('textbox', { name: '금액' })).toBeVisible();
   await expectCleanLayout(page, '지출 시트 · 기본');
   await sheet.getByRole('button', { name: /더 보기/ }).click();
-  await sheet.getByLabel('쓴 돈의 종류').selectOption('JPY');
+  await sheet.getByLabel('통화', { exact: true }).selectOption('JPY');
   await sheet.getByRole('button', { name: '인분', exact: true }).click();
   await sheet.getByText('혼자 먹은 것 빼기').click();
   await expectCleanLayout(page, '지출 시트 · 더 보기');
@@ -104,9 +104,9 @@ test('방의 두 탭과 지출·송금·설정 시트', async ({ page, browser }
   await expectCleanLayout(page, '설정 · 계좌');
   await settings
     .getByRole('listitem', { name: '지영' })
-    .getByRole('button', { name: '카카오페이 · 인분' })
+    .getByRole('button', { name: '기본 분담 비율' })
     .click();
-  await expectCleanLayout(page, '설정 · 카카오페이');
+  await expectCleanLayout(page, '설정 · 분담 비율');
 
   const [context, guest] = await newPhone(browser);
   watchErrors(guest, errors);

@@ -4,8 +4,9 @@ import { NAME_MAX } from '../../../lib/text';
 import type { AddedPeople } from '../../../lib/people';
 import { NameAdder } from '../../components/NameAdder';
 import { PeoplePicker } from '../../components/PeoplePicker';
-import { Button, Card, ErrorText, TextInput } from '../../components/ui';
+import { Card, ErrorText, TextInput } from '../../components/ui';
 import { useQuickStore } from '../../stores/useQuickStore';
+import { FriendChip } from './FriendChip';
 
 export function MembersCard() {
   const members = useQuickStore(({ draft }) => draft.members);
@@ -47,14 +48,17 @@ export function MembersCard() {
       {others.length > 0 && (
         <ul className="flex flex-wrap gap-2">
           {others.map((member) => (
-            <li key={member.id}>
-              <Button
-                aria-label={`${member.name} 빼기`}
-                onClick={() => setError(attempt((draft) => removeMember(draft, member.id)))}
-              >
-                {member.name} ✕
-              </Button>
-            </li>
+            <FriendChip
+              key={member.id}
+              name={member.name}
+              onRename={(name) => {
+                const problem = attempt((draft) => renameMember(draft, member.id, name));
+                setError(problem);
+                return problem === null;
+              }}
+              onCancel={() => setError(null)}
+              onRemove={() => setError(attempt((draft) => removeMember(draft, member.id)))}
+            />
           ))}
         </ul>
       )}

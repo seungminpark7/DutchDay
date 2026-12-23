@@ -273,9 +273,15 @@ export function HomePage() {
     <main className="flex flex-col gap-3">
       <header className="py-5">
         <div className="flex items-center justify-between gap-3">
-          {/* 그림과 SVG 도형은 브라우저의 강제 다크모드가 색을 바꾸지 않을 때가 있어 어두운 바탕에 묻힌다. */}
-          <h1 className="shrink-0 text-[32px] leading-9 font-extrabold tracking-tight">
-            Dutch<span className="text-accent">Day</span>
+          {/* 로고 원본은 바꾸지 않는다. 강제 다크모드에서는 바깥 바탕(logo-plate)이 먹색 글자를 지킨다. */}
+          <h1 className="logo-plate shrink-0">
+            <img
+              src="/dutchday-logo-header.png"
+              alt="DutchDay"
+              width={2000}
+              height={443}
+              className="h-9 w-auto"
+            />
           </h1>
           <button
             type="button"

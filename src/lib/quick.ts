@@ -335,7 +335,6 @@ export function settleDraft(draft: QuickDraft): SettlementResult {
 export function publishProblem(draft: QuickDraft, title: string): string | null {
   const problem = textProblem(title, TITLE_MAX);
   if (problem) return textProblemMessage(problem, TITLE_MAX);
-  if (draft.expenses.length === 0) return '지출을 하나 이상 넣어 주세요.';
   // 저장된 임시 데이터에서 가려진 이름은 다시 입력받는다.
   return draft.members.some((member) => containsAccountNumber(member.name))
     ? '이름에 긴 숫자를 넣을 수 없어요.'

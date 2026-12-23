@@ -111,8 +111,8 @@ function RoomForm({
           onChange={setMode}
         />
         <Switch
-          label="송금 방식: 이체 줄이기"
-          description="끄면 총무에게 모아서 주고받아요."
+          label="송금 횟수 줄이기"
+          description="켜면 친구끼리 직접 보내 송금 횟수를 줄여요. 끄면 총무 한 명에게 모아서 정산해요."
           checked={transfer === 'min'}
           onChange={(merge) => setTransfer(merge ? 'min' : 'hub')}
         />
@@ -158,7 +158,7 @@ function LockSection({ session }: { session: RoomSession }) {
         <ErrorText>{error}</ErrorText>
         <ConfirmButton
           disabled={busy}
-          question="확정을 해제하면 고정해 둔 송금 계획(스냅샷)이 무효가 돼요. 기록한 송금은 남아요. 해제할까요?"
+          question="확정을 해제하면 고정해 둔 송금 계획이 무효가 돼요. 기록한 송금은 남아요. 해제할까요?"
           confirmLabel="해제하기"
           onConfirm={() =>
             void run(() =>

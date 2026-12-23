@@ -134,7 +134,7 @@ test('이 기기에 계좌 저장하기: 켜고 저장할 때만 남고, 불러�
   page.on('request', (request) => {
     if (request.method() === 'PATCH') patches.push(request.url());
   });
-  const openForm = async (name: '계좌 등록' | '계좌 수정') => {
+  const openForm = async (name: '계좌 · 카카오페이 등록' | '계좌 · 카카오페이 수정') => {
     const settings = await openSettings(page);
     const me = settings.getByRole('listitem', { name: '지영' });
     await me.getByRole('button', { name }).click();
@@ -148,17 +148,17 @@ test('이 기기에 계좌 저장하기: 켜고 저장할 때만 남고, 불러�
   };
 
   await createRoom(page);
-  let form = await openForm('계좌 등록');
+  let form = await openForm('계좌 · 카카오페이 등록');
   const remember = form.getByRole('checkbox', { name: '이 기기에 계좌 저장하기' });
   await expect(remember).not.toBeChecked();
   await expect(form.getByRole('list', { name: '저장한 계좌' })).toHaveCount(0);
   await fill(form);
   await form.getByRole('button', { name: '계좌 저장' }).click();
-  await expect(form.getByRole('button', { name: '계좌 수정' })).toBeVisible();
+  await expect(form.getByRole('button', { name: '계좌 · 카카오페이 수정' })).toBeVisible();
   await expect(form).toContainText('카카오페이');
   expect(await storageDump(page)).not.toContain(FAKE_ACCOUNT);
 
-  await form.getByRole('button', { name: '계좌 수정' }).click();
+  await form.getByRole('button', { name: '계좌 · 카카오페이 수정' }).click();
   await fill(form);
   await remember.check();
   await form.getByRole('button', { name: '계좌 저장' }).click();
@@ -177,7 +177,7 @@ test('이 기기에 계좌 저장하기: 켜고 저장할 때만 남고, 불러�
   // 다른 방에서 불러온다. 저장을 누르기 전에는 아무것도 보내지 않는다.
   await createRoom(page);
   patches.length = 0;
-  form = await openForm('계좌 등록');
+  form = await openForm('계좌 · 카카오페이 등록');
   await form.getByRole('button', { name: '국민 ·0000 불러오기' }).click();
   await expect(form.getByLabel('은행')).toHaveValue('국민');
   await expect(form.getByLabel('계좌번호', { exact: true })).toHaveValue(FAKE_ACCOUNT);
@@ -192,7 +192,7 @@ test('이 기기에 계좌 저장하기: 켜고 저장할 때만 남고, 불러�
   expect(await storageDump(page)).not.toContain('saved-account');
   // 이미 채운 폼은 그대로 저장할 수 있고, 켜지 않았으므로 기기에는 남지 않는다.
   await form.getByRole('button', { name: '계좌 저장' }).click();
-  await expect(form.getByRole('button', { name: '계좌 수정' })).toBeVisible();
+  await expect(form.getByRole('button', { name: '계좌 · 카카오페이 수정' })).toBeVisible();
   expect(patches).toHaveLength(1);
   expect(await storageDump(page)).not.toContain(FAKE_ACCOUNT);
 });
