@@ -66,7 +66,27 @@ describe('결제한 사람 고르기', () => {
     fill('민수 결제 금액', '50000');
     expect(current.amount).toBe('120,000');
     expect(status()).toBe('합계 120,000원을 총 금액에 넣었어요.');
-    expect(button('나머지 채우기').disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: '나머지 채우기' })).toBeNull();
+  });
+
+  it('이름만 보이는 이름표를 붙이고, 채울 것이 있을 때만 나머지 채우기를 낸다', () => {
+    render(<Host amount="120,000" />);
+    const fillButton = () => screen.queryByRole('button', { name: '나머지 채우기' });
+    click('나눠 결제');
+    expect(screen.getByText('결제한 사람 1명')).toBeTruthy();
+    expect(screen.getByText('함께 낸 사람을 모두 골라 주세요')).toBeTruthy();
+    // 혼자면 채우지 않는다.
+    expect(fillButton()).toBeNull();
+    click('민수');
+    const input = screen.getByRole('textbox', { name: '지영 결제 금액' });
+    expect(input.closest('label')?.firstChild?.textContent).toBe('지영');
+    expect(fillButton()).not.toBeNull();
+    click('나머지 채우기');
+    expect(fillButton()).toBeNull();
+    // 마지막 칸을 줄여도 맞출 수 없는 초과에는 내지 않는다.
+    fill('지영 결제 금액', '130000');
+    expect(status()).toBe('초과 금액 130,000원');
+    expect(fillButton()).toBeNull();
   });
 
   it('나눠 결제할 수 없으면 버튼을 끄고 이유를 한 줄로 적는다', () => {

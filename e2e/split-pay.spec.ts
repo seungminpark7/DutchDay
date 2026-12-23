@@ -22,6 +22,19 @@ const payerGroup = (scope: Page | Locator): Locator =>
 const payStatus = (scope: Page | Locator): Locator =>
   scope.getByRole('status', { name: '결제 금액 확인' });
 
+/** 결제 금액 칸은 모두 같은 자리에서 같은 너비다. */
+async function expectAlignedAmounts(scope: Page | Locator): Promise<void> {
+  const inputs = scope.getByRole('textbox', { name: /결제 금액$/ });
+  const boxes = await inputs.evaluateAll((list) =>
+    list.map((input) => {
+      const { x, width } = input.getBoundingClientRect();
+      return `${x} ${width}`;
+    }),
+  );
+  expect(boxes.length).toBeGreaterThan(1);
+  expect(new Set(boxes).size).toBe(1);
+}
+
 /** 멤버 순서대로 적은 순잔액. */
 async function balances(page: Page, room: Room): Promise<number[]> {
   const reply = await page.request.get(`/api/rooms/${room.roomId}`, {
@@ -69,6 +82,7 @@ test('정산 방: 나눠 결제를 입력하고, 고치고, 한 명 결제로 �
   await add.getByRole('button', { name: '나머지 채우기' }).click();
   await expect(payStatus(add)).toHaveText('금액이 딱 맞아요.');
   await expect(add.getByText('7만원')).toBeVisible();
+  await expectAlignedAmounts(add);
   await expectCleanLayout(page, '지출 추가 · 나눠 결제');
   await add.getByRole('button', { name: '추가하기' }).click();
   await expect(add).toBeHidden();
@@ -127,6 +141,7 @@ test('빠른 N빵: 나눠 결제의 합계로 총액을 채우고, 고친 내역
   await page.getByRole('textbox', { name: '친구 1 결제 금액' }).fill('30000');
   await expect(page.getByRole('textbox', { name: '금액', exact: true })).toHaveValue('100,000');
   await page.getByRole('textbox', { name: '내용' }).fill('저녁');
+  await expectAlignedAmounts(page);
   await expectCleanLayout(page, '빠른 N빵 · 나눠 결제');
   await page.getByRole('button', { name: '지출 추가' }).click();
   await expect(page.getByText('나 70,000원 · 친구 1 30,000원 결제 · 4명 · 균등')).toBeVisible();
