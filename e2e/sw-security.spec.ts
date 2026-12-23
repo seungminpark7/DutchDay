@@ -58,7 +58,7 @@ test('방 조회와 송금 시트를 불러도 Cache Storage 에 /api/* 가 남�
   expect((await view).status()).toBe(200);
   await openTab(page, '정산 현황');
   const sheet = page.waitForResponse((r) => r.url().endsWith('/transfer-sheet'));
-  await page.getByRole('button', { name: '민수 → 지영 송금하기' }).click();
+  await page.getByRole('button', { name: '민수 → 지영 받기 · QR' }).click();
   expect((await sheet).status()).toBe(200);
   await expect(page.getByRole('dialog', { name: '민수 → 지영' })).toContainText(FAKE_ACCOUNT);
 

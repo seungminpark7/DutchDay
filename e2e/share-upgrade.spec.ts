@@ -126,7 +126,7 @@ test('정산표 이미지: 파일 공유를 지원하면 OS 공유 시트로 PNG
 test('송금 화면: QR 보여주기로 바꾸면 토스 송금 주소가 담긴 QR 이 나온다', async ({ page }) => {
   const errors = watchErrors(page);
   await roomWithExpense(page);
-  await page.getByRole('button', { name: '민수 → 지영 송금하기' }).click();
+  await page.getByRole('button', { name: '민수 → 지영 받기 · QR' }).click();
   const sheet = page.getByRole('dialog', { name: '민수 → 지영' });
   await expect(sheet.getByRole('link', { name: '토스로 송금' })).toBeVisible();
   await sheet.getByRole('button', { name: 'QR 보여주기' }).click();

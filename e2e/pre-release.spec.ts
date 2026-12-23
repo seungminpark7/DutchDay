@@ -25,7 +25,7 @@ const balance = (page: Page, name: string) =>
 
 /** 송금 시트에서 '송금했어요' 까지 누른다. */
 async function askSent(page: Page, line: string) {
-  await page.getByRole('button', { name: `${line} 송금하기` }).click();
+  await page.getByRole('button', { name: `${line} 받기 · QR` }).click();
   const sheet = page.getByRole('dialog', { name: line });
   await sheet.getByRole('button', { name: '송금했어요' }).click();
   return sheet;

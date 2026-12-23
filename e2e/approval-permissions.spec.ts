@@ -123,7 +123,7 @@ test('참여자 가드: 총무 이름은 고를 수 없고, 송금과 개인 메
 
   // 총무는 모두 할 수 있다.
   await openTab(page, '정산 현황');
-  await expect(page.getByRole('button', { name: /송금하기$/ })).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /받기 · QR$/ })).toHaveCount(2);
   await expect(page.getByRole('button', { name: /개인 메시지 복사$/ })).toHaveCount(3);
 });
 

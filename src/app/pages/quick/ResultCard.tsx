@@ -191,7 +191,7 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
       <SettlementSummary balances={balances} transfers={transfers} meId={meId} />
       {canQr && (
         <Button className="flex items-center justify-center gap-2" onClick={() => setShowQr(true)}>
-          <QrCode aria-hidden size={20} />
+          <QrCode aria-hidden size={16} />
           QR 보여주기
         </Button>
       )}

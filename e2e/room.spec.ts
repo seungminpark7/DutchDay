@@ -63,7 +63,7 @@ test('1) 2필드 방 생성 → 총무 키 제거 → 지출 추가·수정·삭
   await context.close();
 });
 
-test('총무 링크 안내: 확인하면 다시 열어도 없고, 지출이 생기면 확인하지 않아도 숨긴다', async ({
+test('총무 링크 안내: 로그인하지 않으면 지출이 생겨도 보관했어요 전까지 남는다', async ({
   page,
 }) => {
   const guide = page.getByRole('heading', { name: '카톡에 내 총무 링크 보관' });
@@ -80,19 +80,14 @@ test('총무 링크 안내: 확인하면 다시 열어도 없고, 지출이 생�
   await expect(guide).toHaveCount(0);
 
   const room = await createRoom(page);
-  await expect(guide).toBeVisible();
   await addExpense(page, '30000', '저녁');
-  await expect(guide).toHaveCount(0);
+  await expect(guide).toBeVisible();
+  await reopen();
+  await expect(guide).toBeVisible();
   await expect
     .poll(async () => await storedRoom(page, room.roomId))
-    .not.toHaveProperty('showKeyGuide');
-  // 지출을 다시 지워도 되살아나지 않는다.
-  await expenseRow(page, '저녁').click();
-  const sheet = page.getByRole('dialog');
-  await sheet.getByRole('button', { name: '이 지출 삭제' }).click();
-  await confirmIn(sheet, '삭제하기');
-  await expect(page.getByText('아직 지출이 없어요.', { exact: false })).toBeVisible();
-  await expect(guide).toHaveCount(0);
+    .toHaveProperty('showKeyGuide', true);
+  await page.getByRole('button', { name: '보관했어요' }).click();
   await reopen();
   await expect(guide).toHaveCount(0);
 });
@@ -177,8 +172,12 @@ test('3) 계좌 등록 → 마스킹 → 송금 시트 전체 계좌(no-store, �
   const sheet = guest.getByRole('dialog', { name: '민수 → 지영' });
   await expect(sheet).toContainText(`국민 ${FAKE_ACCOUNT}`);
   await expect(sheet).toContainText('예금주 김지영');
-  await expect(sheet).toContainText('보내기 전 이름을 확인해 주세요.');
-  await expect(sheet.getByRole('alert')).toContainText('등록·변경된 계좌');
+  // 최근 변경 안내와 카드의 확인 문구를 겹치지 않고 한 문장으로만 알린다.
+  await expect(sheet.getByRole('alert')).toHaveCount(1);
+  await expect(sheet.getByRole('alert')).toHaveText(
+    /^\d+월 \d+일 등록·변경된 계좌예요\. 보내기 전 이름을 확인해 주세요\.$/,
+  );
+  await expect(sheet.getByText('보내기 전 이름을 확인해 주세요.')).toHaveCount(1);
 
   const toss = sheet.getByRole('link', { name: '토스로 송금' });
   await expect(toss).toHaveAttribute(
@@ -228,7 +227,7 @@ test('4) 확정 → 부분 송금해도 남은 금액 불변 → 확인·취소'
   const bob = page.getByRole('listitem', { name: '수진 → 지영', exact: true });
   await expect(status).toContainText('확인 완료0원확인 대기0원남은 금액6,000원');
 
-  await amy.getByRole('button', { name: '민수 → 지영 송금하기' }).click();
+  await amy.getByRole('button', { name: '민수 → 지영 받기 · QR' }).click();
   const sheet = page.getByRole('dialog', { name: '민수 → 지영' });
   await sheet.getByRole('button', { name: '송금했어요' }).click();
   await sheet.getByRole('button', { name: '네, 보냈어요' }).click();

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { accountProblem, BANKS, changedRecently, tossUrl, transferClipboard } from '../banks';
+import {
+  accountProblem,
+  BANKS,
+  changedRecently,
+  recentChangeNotice,
+  tossUrl,
+  transferClipboard,
+} from '../banks';
 import { isKakaoInApp, kakaoExternalUrl } from '../links';
 
 const ACCOUNT = '000-0000-0000-00';
@@ -21,6 +28,21 @@ describe('은행과 송금', () => {
     expect(accountProblem({ ...input, accountNo: '000000' })).toContain('7~20');
     expect(accountProblem({ ...input, accountNo: '000--0000000' })).toContain('7~20');
     expect(accountProblem({ ...input, holder: ' ' })).toContain('예금주');
+  });
+
+  it('최근에 바뀐 계좌와 카카오페이를 한 문장으로 알린다', () => {
+    const at = (day: number) => new Date(2026, 11, day, 12).getTime();
+    const tail = '보내기 전 이름을 확인해 주세요.';
+    expect(recentChangeNotice(at(23), at(24), at(25))).toBe(
+      `12월 24일 등록·변경된 계좌·카카오페이예요. ${tail}`,
+    );
+    expect(recentChangeNotice(at(24), at(1), at(25))).toBe(
+      `12월 24일 등록·변경된 계좌예요. ${tail}`,
+    );
+    expect(recentChangeNotice(null, at(24), at(25))).toBe(
+      `12월 24일 등록·변경된 카카오페이예요. ${tail}`,
+    );
+    expect(recentChangeNotice(at(1), null, at(25))).toBeNull();
   });
 
   it('7일 안에 바뀐 계좌를 알린다', () => {

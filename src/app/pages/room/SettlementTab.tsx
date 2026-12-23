@@ -21,6 +21,7 @@ import {
   pendingOf,
   poolOf,
   progressTotals,
+  transferAction,
   transferGap,
   transferLabel,
   unpaidOf,
@@ -200,6 +201,7 @@ function PlanLine({
   const to = memberName(view.members, line.to_member_id);
   const snapshot = view.settlement.basis === 'snapshot';
   const paid = isPaid(line);
+  const action = transferAction(session.me, line.from_member_id, line.to_member_id);
   return (
     <li aria-label={`${from} → ${to}`} className="flex flex-col gap-2 rounded-xl bg-page p-3">
       <p className="flex justify-between gap-3">
@@ -228,10 +230,10 @@ function PlanLine({
       )}
       {line.remaining_krw > 0 && canSend(session, line.from_member_id) && (
         <Button
-          aria-label={`${from} → ${to} 송금하기`}
+          aria-label={`${from} → ${to} ${action}`}
           onClick={() => onSend(line.from_member_id, line.to_member_id)}
         >
-          송금하기
+          {action}
         </Button>
       )}
     </li>
