@@ -27,6 +27,7 @@ import {
   VERSION_HEADER,
   confirmIn,
   lockRoom,
+  openQuick,
 } from './helpers';
 import type { Room } from './helpers';
 
@@ -93,7 +94,7 @@ test('1) 빠른 N빵 승격: 응답을 잃고 다시 보내도 방은 하나고 
   host,
   guestA,
 }) => {
-  await host.goto('/#/quick');
+  await openQuick(host);
   await host.getByLabel('내 닉네임 (총무)').fill('지영');
   for (const name of ['민수', '수진']) {
     await host.getByLabel('사람 추가').fill(name);

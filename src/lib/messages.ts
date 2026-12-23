@@ -28,7 +28,7 @@ const signedWon = (amount: number): string =>
   `${amount > 0 ? '+' : '-'}${formatWon(Math.abs(amount))}`;
 
 /** 받는 사람의 계좌와 카카오페이 링크. 없으면 빈 배열. */
-function payLines(payInfo: PayInfo, memberId: string): string[] {
+export function payLines(payInfo: PayInfo, memberId: string): string[] {
   const account = payInfo.accounts.find((item) => item.member_id === memberId);
   const kakao = payInfo.kakaopay.find((item) => item.member_id === memberId);
   return [
@@ -40,11 +40,14 @@ function payLines(payInfo: PayInfo, memberId: string): string[] {
 }
 
 /** 아직 보낼 것이 있거나 확인을 기다리는 줄. */
-const openLines = (lines: readonly PlanLineView[]): PlanLineView[] =>
+export const openLines = (lines: readonly PlanLineView[]): PlanLineView[] =>
   lines.filter((line) => line.remaining_krw > 0 || line.pending_krw > 0);
 
 /** '30,000원', '30,000원 (확인 대기 5,000원)', '확인 대기 30,000원' */
-function lineAmount({ remaining_krw: remaining, pending_krw: pending }: PlanLineView): string {
+export function lineAmount({
+  remaining_krw: remaining,
+  pending_krw: pending,
+}: PlanLineView): string {
   if (remaining === 0) return `확인 대기 ${formatWon(pending)}`;
   return pending === 0
     ? formatWon(remaining)
@@ -60,7 +63,7 @@ function header({ room, settlement }: RoomView): string[] {
   ];
 }
 
-function footer({ expenses, settlement }: RoomView): string[] {
+export function footer({ expenses, settlement }: RoomView): string[] {
   const waiting = expenses.filter(isPending).length;
   return [
     ...(waiting > 0 ? [`※ 총무 승인을 기다리는 지출 ${waiting}건은 넣지 않았어요`] : []),

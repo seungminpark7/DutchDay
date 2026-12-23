@@ -4,9 +4,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { STORAGE_KEYS } from '../../lib/storage';
 import { QuickPage } from '../pages/QuickPage';
+import { useQuickStore } from '../stores/useQuickStore';
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
+  useQuickStore.getState().reset();
   window.localStorage.clear();
 });
 
@@ -23,8 +26,11 @@ describe('빠른 N빵 화면', () => {
         <QuickPage />
       </MemoryRouter>,
     );
-    fill('사람 추가', '지영');
-    click('추가');
+    click('인원 줄이기');
+    click('인원 줄이기');
+    click('이름 넣고 시작');
+    fill('친구 1 이름', '지영');
+    click('시작하기');
     fill('금액', '10000');
     fill('내용', '000-000000-000');
     expect(stored()).not.toContain('000-000000-000');
@@ -42,5 +48,25 @@ describe('빠른 N빵 화면', () => {
     expect(stored()).toContain('저녁');
     expect(screen.getByRole('button', { name: '카톡 정산 요약 복사' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '공유 방으로 저장' })).toBeTruthy();
+  });
+
+  it('첫 진입은 인원만 고르면 시작하고, 이어서 할 것이 있으면 묻지 않는다', () => {
+    const page = () =>
+      render(
+        <MemoryRouter>
+          <QuickPage />
+        </MemoryRouter>,
+      );
+    const first = page();
+    expect(screen.getByRole('group', { name: '인원' }).textContent).toContain('4명');
+    click('바로 시작');
+    expect(screen.getByRole('heading', { name: '함께한 사람 4명' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '친구 3 빼기' })).toBeTruthy();
+    first.unmount();
+    page();
+    expect(screen.queryByRole('group', { name: '인원' })).toBeNull();
+    click('새로 계산');
+    click('모두 지우기');
+    expect(screen.getByRole('button', { name: '바로 시작' })).toBeTruthy();
   });
 });

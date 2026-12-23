@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 
 interface Viewport {
@@ -31,20 +31,43 @@ function watchViewport(onChange: () => void): () => void {
   };
 }
 
+/** 닫는 움직임의 길이. styles.css 의 sheet-out 과 같다. */
+const CLOSE_MS = 210;
+
+const motionAllowed = (): boolean =>
+  typeof window.matchMedia === 'function' &&
+  !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 /** 아래에서 올라오는 시트. 모바일 키보드 위에 붙도록 visualViewport 를 따른다. */
 export function Sheet({
   title,
   onClose,
   footer,
   children,
+  animateClose = true,
 }: {
   title: string;
   onClose: () => void;
+  /** onClose 가 닫기를 거절할 수 있으면 끈다. 내려갔다가 다시 올라오지 않게 한다. */
+  animateClose?: boolean;
   footer?: ReactNode;
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const { inset, height } = useSyncExternalStore(watchViewport, readViewport);
+  const [closing, setClosing] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const close = (): void => {
+    if (!animateClose || !motionAllowed()) return onClose();
+    if (closing) return;
+    setClosing(true);
+    timer.current = window.setTimeout(() => {
+      setClosing(false);
+      onClose();
+    }, CLOSE_MS);
+  };
 
   useEffect(() => {
     const previous = document.activeElement;
@@ -68,20 +91,26 @@ export function Sheet({
 
   return (
     <div className="fixed inset-0 z-20">
-      <div aria-hidden className="absolute inset-0 bg-ink/40" onClick={onClose} />
+      <div
+        aria-hidden
+        className={`absolute inset-0 bg-ink/40 ${closing ? 'animate-fade-out' : 'animate-fade'}`}
+        onClick={close}
+      />
       <div
         ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="absolute inset-x-0 mx-auto flex max-w-md flex-col rounded-t-3xl bg-card outline-none"
+        className={`absolute inset-x-0 mx-auto flex max-w-md flex-col rounded-t-3xl bg-card outline-none ${
+          closing ? 'animate-sheet-out' : 'animate-sheet-in'
+        }`}
         style={{ bottom: inset, maxHeight: height > 0 ? height - 12 : '92dvh' }}
         onKeyDown={(event) => {
           if (event.key !== 'Escape') return;
           // 시트 위에 겹친 시트에서는 맨 위만 닫는다.
           event.stopPropagation();
-          onClose();
+          close();
         }}
       >
         <header className="sheet-gutter flex shrink-0 items-center justify-between gap-3 overflow-hidden px-4 pt-3 pb-1">
@@ -90,7 +119,7 @@ export function Sheet({
             type="button"
             aria-label="닫기"
             className="flex size-11 shrink-0 items-center justify-center text-sub"
-            onClick={onClose}
+            onClick={close}
           >
             <X aria-hidden />
           </button>

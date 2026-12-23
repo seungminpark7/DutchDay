@@ -2,6 +2,7 @@ import { ChevronLeft } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { defaultQuickTitle } from '../../lib/format';
+import { isPristine } from '../../lib/quick-setup';
 import { ConfirmPanel } from '../components/Confirm';
 import { Button, Card, Segmented, Switch } from '../components/ui';
 import { useQuickStore } from '../stores/useQuickStore';
@@ -9,6 +10,7 @@ import { showToast } from '../toasts';
 import { ExpenseFormCard } from './quick/ExpenseFormCard';
 import { ExpenseListCard } from './quick/ExpenseListCard';
 import { MembersCard } from './quick/MembersCard';
+import { QuickSetup } from './quick/QuickSetup';
 import { ResultCard } from './quick/ResultCard';
 import { ShareCard } from './quick/ShareCard';
 
@@ -16,6 +18,8 @@ export function QuickPage() {
   const { draft, publishing, update, reset } = useQuickStore();
   const fallbackTitle = defaultQuickTitle(new Date());
   const [asking, setAsking] = useState(false);
+  // 이어서 할 것이 있으면 묻지 않는다. 화면에서 친구를 모두 빼도 위저드로 돌아가지 않는다.
+  const [setup, setSetup] = useState(() => isPristine(draft));
   return (
     <main className="flex flex-col gap-3">
       <header className="flex items-center gap-1 py-2">
@@ -23,13 +27,15 @@ export function QuickPage() {
           <ChevronLeft aria-hidden />
         </Link>
         <h1 className="mr-auto text-xl font-bold">빠른 N빵</h1>
-        <Button
-          variant="plain"
-          disabled={publishing || draft.pending !== null}
-          onClick={() => setAsking(true)}
-        >
-          새로 계산
-        </Button>
+        {!setup && (
+          <Button
+            variant="plain"
+            disabled={publishing || draft.pending !== null}
+            onClick={() => setAsking(true)}
+          >
+            새로 계산
+          </Button>
+        )}
       </header>
       {asking && (
         <ConfirmPanel
@@ -39,38 +45,45 @@ export function QuickPage() {
           onConfirm={() => {
             setAsking(false);
             reset();
+            setSetup(true);
             showToast('모두 지웠어요. 새로 계산해 보세요.');
           }}
         />
       )}
-      {/* 저장을 시작한 뒤에는 보낸 내용과 화면이 달라지지 않게 편집을 막는다. */}
-      <fieldset disabled={draft.pending !== null} className="flex min-w-0 flex-col gap-3">
-        <MembersCard />
-        <ExpenseFormCard />
-        <ExpenseListCard />
-        <Card title="계산 방식">
-          <Segmented
-            label="금액 맞춤 단위"
-            value={draft.roundingUnit}
-            options={[
-              { value: 1, label: '1원' },
-              { value: 10, label: '10원' },
-              { value: 100, label: '100원' },
-            ]}
-            onChange={(roundingUnit) => update((current) => ({ ...current, roundingUnit }))}
-          />
-          <Switch
-            label="이체 줄이기"
-            description="끄면 총무에게 모아서 주고받아요."
-            checked={draft.mergeTransfers}
-            onChange={(mergeTransfers) => update((current) => ({ ...current, mergeTransfers }))}
-          />
-        </Card>
-      </fieldset>
-      {draft.expenses.length > 0 && (
+      {setup ? (
+        <QuickSetup onDone={() => setSetup(false)} />
+      ) : (
         <>
-          <ResultCard draft={draft} title={draft.title.trim() || fallbackTitle} />
-          <ShareCard fallbackTitle={fallbackTitle} />
+          {/* 저장을 시작한 뒤에는 보낸 내용과 화면이 달라지지 않게 편집을 막는다. */}
+          <fieldset disabled={draft.pending !== null} className="flex min-w-0 flex-col gap-3">
+            <MembersCard />
+            <ExpenseFormCard />
+            <ExpenseListCard />
+            <Card title="계산 방식">
+              <Segmented
+                label="금액 맞춤 단위"
+                value={draft.roundingUnit}
+                options={[
+                  { value: 1, label: '1원' },
+                  { value: 10, label: '10원' },
+                  { value: 100, label: '100원' },
+                ]}
+                onChange={(roundingUnit) => update((current) => ({ ...current, roundingUnit }))}
+              />
+              <Switch
+                label="이체 줄이기"
+                description="끄면 총무에게 모아서 주고받아요."
+                checked={draft.mergeTransfers}
+                onChange={(mergeTransfers) => update((current) => ({ ...current, mergeTransfers }))}
+              />
+            </Card>
+          </fieldset>
+          {draft.expenses.length > 0 && (
+            <>
+              <ResultCard draft={draft} title={draft.title.trim() || fallbackTitle} />
+              <ShareCard fallbackTitle={fallbackTitle} />
+            </>
+          )}
         </>
       )}
     </main>

@@ -1,3 +1,4 @@
+import { groupByMe } from '../../lib/hero';
 import { Won } from './ui';
 
 export interface BalanceRow {
@@ -7,6 +8,8 @@ export interface BalanceRow {
 }
 
 export interface TransferRow {
+  readonly fromId: string;
+  readonly toId: string;
   readonly fromName: string;
   readonly toName: string;
   readonly amountKrw: number;
@@ -29,9 +32,12 @@ function NetAmount({ net }: { net: number }) {
 export function SettlementSummary({
   balances,
   transfers,
+  meId,
 }: {
   balances: readonly BalanceRow[];
   transfers: readonly TransferRow[];
+  /** 내 것과 친구끼리를 나눠 보인다. */
+  meId: string;
 }) {
   return (
     <>
@@ -47,21 +53,30 @@ export function SettlementSummary({
       {transfers.length === 0 ? (
         <p className="text-sub">보낼 돈이 없어요.</p>
       ) : (
-        <ul className="flex flex-col gap-2">
-          {transfers.map((line) => (
-            <li
-              key={`${line.fromName}>${line.toName}`}
-              className="flex justify-between gap-3 rounded-xl bg-page p-3"
-            >
-              <span className="min-w-0">
-                {line.fromName} → {line.toName}
-              </span>
-              <span className="font-bold">
-                <Won amount={line.amountKrw} />
-              </span>
-            </li>
-          ))}
-        </ul>
+        groupByMe(transfers, meId, (line) => line).map((group) => (
+          <section
+            key={group.title}
+            aria-label={group.title ?? '송금'}
+            className="flex flex-col gap-2"
+          >
+            {group.title !== null && <h4 className="text-sm font-bold text-sub">{group.title}</h4>}
+            <ul className="flex flex-col gap-2">
+              {group.lines.map((line) => (
+                <li
+                  key={`${line.fromId}>${line.toId}`}
+                  className="flex justify-between gap-3 rounded-xl bg-page p-3"
+                >
+                  <span className="min-w-0">
+                    {line.fromName} → {line.toName}
+                  </span>
+                  <span className="font-bold">
+                    <Won amount={line.amountKrw} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))
       )}
     </>
   );

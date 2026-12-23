@@ -1,5 +1,7 @@
-import { formatAmountInput, isMinusTyped } from '../../lib/amount';
+import { useId } from 'react';
+import { formatAmountInput, isMinusTyped, parseAmount } from '../../lib/amount';
 import { isSubmitEnter } from '../../lib/ime';
+import { koreanWon } from '../../lib/korean-amount';
 import { INPUT_CLASS } from './ui';
 
 /** '원'은 입력칸 안에 둔다. 밖에 두면 아래의 입력칸·버튼과 오른쪽 끝선이 어긋난다. */
@@ -22,50 +24,61 @@ export function AmountInput({
   large?: boolean;
   autoFocus?: boolean;
 }) {
+  const hintId = useId();
+  const spoken = koreanWon(parseAmount(value) ?? 0);
   return (
-    <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-semibold text-sub">
-      {label}
-      <span className="relative block">
-        <input
-          type="text"
-          autoFocus={autoFocus}
-          inputMode="numeric"
-          aria-label={label}
-          autoComplete="off"
-          enterKeyHint="done"
-          placeholder="0"
-          value={value}
-          className={`${INPUT_CLASS} text-right text-ink ${large ? 'min-h-14 pr-11! text-2xl font-bold' : 'pr-9! font-normal'}`}
-          onChange={(event) => {
-            const input = event.currentTarget;
-            const { inputType } = event.nativeEvent as InputEvent;
-            const minus = isMinusTyped(input.value, inputType);
-            const next = formatAmountInput(
-              input.value,
-              input.selectionStart ?? input.value.length,
-              value,
-              inputType,
-            );
-            // 값을 먼저 DOM 에 넣어야 React 가 다시 그릴 때 커서가 끝으로 튀지 않는다.
-            input.value = next.value;
-            input.setSelectionRange(next.caret, next.caret);
-            onChange(next.value);
-            if (minus) onMinus?.();
-          }}
-          onKeyDown={(event) => {
-            if (onEnter && isSubmitEnter(event.nativeEvent)) {
-              event.preventDefault();
-              onEnter();
-            }
-          }}
-        />
-        <span
-          aria-hidden
-          className={`pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink ${large ? 'text-xl font-bold' : 'text-base font-normal'}`}
-        >
-          원
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-sub">
+        {label}
+        <span className="relative block">
+          <input
+            type="text"
+            autoFocus={autoFocus}
+            inputMode="numeric"
+            aria-label={label}
+            aria-describedby={spoken === '' ? undefined : hintId}
+            autoComplete="off"
+            enterKeyHint="done"
+            placeholder="0"
+            value={value}
+            className={`${INPUT_CLASS} text-right text-ink ${large ? 'min-h-14 pr-11! text-2xl font-bold' : 'pr-9! font-normal'}`}
+            onChange={(event) => {
+              const input = event.currentTarget;
+              const { inputType } = event.nativeEvent as InputEvent;
+              const minus = isMinusTyped(input.value, inputType);
+              const next = formatAmountInput(
+                input.value,
+                input.selectionStart ?? input.value.length,
+                value,
+                inputType,
+              );
+              // 값을 먼저 DOM 에 넣어야 React 가 다시 그릴 때 커서가 끝으로 튀지 않는다.
+              input.value = next.value;
+              input.setSelectionRange(next.caret, next.caret);
+              onChange(next.value);
+              if (minus) onMinus?.();
+            }}
+            onKeyDown={(event) => {
+              if (onEnter && isSubmitEnter(event.nativeEvent)) {
+                event.preventDefault();
+                onEnter();
+              }
+            }}
+          />
+          <span
+            aria-hidden
+            className={`pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink ${large ? 'text-xl font-bold' : 'text-base font-normal'}`}
+          >
+            원
+          </span>
         </span>
-      </span>
-    </label>
+      </label>
+      {/* 큰 칸은 자리를 비워 두어 첫 숫자를 적을 때 아래가 밀리지 않게 한다. */}
+      {(large || spoken !== '') && (
+        <p id={hintId} className="min-h-5 text-right text-sm text-sub">
+          {spoken}
+        </p>
+      )}
+    </div>
   );
 }
