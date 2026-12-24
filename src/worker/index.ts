@@ -21,6 +21,7 @@ import {
   reissueKeys,
 } from './routes/rooms';
 import { createTransfer, patchTransfer } from './routes/transfers';
+import { createVoiceToken } from './routes/voice';
 import { loadState } from './state';
 import type { RoomState } from './state';
 import { findOp, readWriteOp, replayOf, roomNotFound } from './write';
@@ -160,6 +161,13 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
     if (method !== 'POST') return methodNotAllowed(['POST']);
     requireSupportedClient(request);
     return scanReceiptWithoutRoom(request, env, now, client);
+  }
+
+  // 말로 적기. 정산 방과 빠른 정산이 함께 쓰며 방의 내용을 읽거나 바꾸지 않는다.
+  if (pathname === '/api/voice/token') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    requireSupportedClient(request);
+    return createVoiceToken(request, env, now, client);
   }
 
   // 전용 헤더(X-Client-Version)를 요구하므로 다른 사이트가 쿠키를 실어 보내는 요청은 여기서 막힌다.

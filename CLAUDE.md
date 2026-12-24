@@ -25,7 +25,7 @@
 - fast-check 5의 `fc.assert`는 비동기입니다. 반드시 `await`를 붙입니다. 빠뜨리면 속성이 깨져도 해당 테스트는 통과로 표시됩니다(ESLint `no-floating-promises`가 차단).
 - DB 쓰기는 `src/worker/write.ts`의 `commitWrite`만 거칩니다(방 생성·삭제 제외). `write_ops` guard 없이 테이블을 바꾸지 않습니다.
 - 위 규칙의 예외는 방 내용을 바꾸지 않는 두 가지뿐입니다.
-  - 영수증 인식 호출 횟수(분당·일일 상한): `write.ts`의 `reserveOcrCall`이 방의 `receipt-ocr`은 `write_ops`에, 방 없는 `/api/ocr/scan`은 `ocr_calls`에 한 행을 적습니다(지난 `ocr_calls`의 정리는 `purge.ts`).
+  - 영수증 인식과 말로 적기의 호출 횟수(분당·일일 상한): `write.ts`의 `reserveOcrCall`이 방의 `receipt-ocr`은 `write_ops`에, 방 없는 `/api/ocr/scan`과 `/api/voice/token`은 `ocr_calls`에 한 행을 적습니다(지난 `ocr_calls`의 정리는 `purge.ts`).
   - 로그인 계정 테이블(`users`, `user_sessions`, `user_rooms`, `user_saved_accounts`, `user_people`, `login_attempts`): `src/worker/routes/account.ts`와 `account-data.ts`만 씁니다(끝난 세션과 지난 시도 기록의 정리는 `purge.ts`).
 - 로그인은 선택 사항입니다. 로그인하지 않은 사용자의 기능을 줄이거나 계정 API를 부르게 만들지 않습니다.
 - 옛 화면과 섞이면 안 되는 API 변경은 `src/lib/api.ts`의 `CLIENT_VERSION`과 `src/worker/limits.ts`의 `MIN_CLIENT_VERSION`을 함께 올립니다.
@@ -44,6 +44,7 @@
 - 이 기기의 데이터를 계정에 합치는 것은 사용자가 고른 때에만 합니다(기본값 꺼짐).
 - 화면의 확인은 `src/app/components/Confirm.tsx`로 받습니다. `window.confirm`·`alert`·`prompt`를 쓰지 않습니다(ESLint가 차단).
 - 정적 자산의 보안 헤더는 `public/_headers`에 둡니다. `script-src`에 인라인이나 외부 주소를 허용하지 않습니다.
+- `GEMINI_API_KEY`는 브라우저로 보내지 않습니다. 말로 적기는 `/api/voice/token`의 일회용 토큰만 쓰고, 모델·지시문·함수는 토큰에 묶습니다. 음성은 저장하지 않으며 끝나면 마이크를 바로 끕니다.
 - 카카오페이 링크는 `src/lib/kakaopay.ts`의 검사를 거친 `https://qr.kakaopay.com/` 주소만 저장하고 엽니다.
 - 가져온 표의 글자는 `src/lib/import-rows.ts`의 `neutralizeFormula`를 거칩니다. 파일은 서버로 보내지 않습니다.
 - `audit_logs`에는 정해진 코드와 무작위 ID만 남기고 이름·금액·계좌·메모를 남기지 않습니다.

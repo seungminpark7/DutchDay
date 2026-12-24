@@ -24,22 +24,27 @@ type Source = 'camera' | 'photo';
 export function ReceiptScan({
   scan: send,
   requiresCode,
+  paused,
   onStart,
+  onDisabled,
   onDraft,
 }: {
   /** 압축한 사진을 인식에 보낸다. 방과 빠른 정산이 부르는 주소가 다르다. */
   scan: (image: Blob, code: string | null) => Promise<{ draft: ReceiptDraft }>;
   /** 이 서버는 사용 코드를 아는 사람에게만 인식을 연다. */
   requiresCode: boolean;
+  /** 다른 입력을 받는 동안 버튼을 막는다. */
+  paused: boolean;
   /** 카메라나 사진 목록을 열기 직전. 돌아왔을 때 화면이 새로 열려도 시트가 남게 한다. */
   onStart: () => void;
+  /** 서버가 그사이 인식을 껐다. */
+  onDisabled: () => void;
   onDraft: (draft: ReceiptDraft) => void;
 }) {
   const camera = useRef<HTMLInputElement>(null);
   const photo = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
-  const [disabled, setDisabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** 사용 코드를 묻는 중. 확인되면 source 를 연다. rejected 면 저장한 코드를 서버가 거부했다. */
   const [asking, setAsking] = useState<{ source: Source; rejected: boolean } | null>(null);
@@ -63,7 +68,7 @@ export function ReceiptScan({
       // 그 사이 시트를 닫았으면 버린다.
       if (mounted.current) onDraft(draft);
     } catch (caught) {
-      if (caught instanceof ApiError && caught.code === 'OCR_DISABLED') setDisabled(true);
+      if (caught instanceof ApiError && caught.code === 'OCR_DISABLED') onDisabled();
       else if (caught instanceof ApiError && caught.code === 'OCR_CODE_INVALID') {
         ocrCode.clear();
         setAsking({ source, rejected: true });
@@ -87,7 +92,6 @@ export function ReceiptScan({
     else open(source);
   };
 
-  if (disabled) return null;
   return (
     <div className="flex flex-col gap-1">
       {(
@@ -120,7 +124,7 @@ export function ReceiptScan({
           <Button
             key={source}
             className="flex flex-1 items-center justify-center gap-2 px-2!"
-            disabled={busy}
+            disabled={busy || paused}
             onClick={() => start(source)}
           >
             <Icon aria-hidden size={20} className="shrink-0" />
@@ -138,13 +142,10 @@ export function ReceiptScan({
           코드를 확인했어요. 화면이 열리지 않으면 버튼을 다시 눌러 주세요.
         </p>
       )}
-      <p className="text-sm text-sub">
-        사진은 인식을 위해 Google AI로 전송되며 저장되지 않습니다. 카드번호 등 개인정보가 가려지도록
-        촬영해 주세요.
-      </p>
       <ErrorText>{error}</ErrorText>
       {asking && (
         <OcrCodeSheet
+          title="영수증 자동 인식 (시범 기능)"
           rejected={asking.rejected}
           onClose={() => setAsking(null)}
           onVerified={(code) => {

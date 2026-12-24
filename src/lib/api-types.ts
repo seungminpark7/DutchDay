@@ -232,6 +232,8 @@ export interface RoomView {
   settlement: SettlementView;
   /** 서버에 영수증 인식 키가 있는지. 없거나 false 면 촬영 버튼을 숨긴다. */
   ocr_enabled?: boolean;
+  /** '말로 적기'를 쓸 수 있는지. 사용 코드는 영수증 인식과 같다. */
+  voice_enabled?: boolean;
   /** 영수증 인식에 사용 코드가 필요한지. */
   ocr_requires_code?: boolean;
 }
@@ -240,6 +242,15 @@ export interface ReceiptItem {
   name: string;
   /** 구분 기호 없는 금액 글자. 통화는 ReceiptDraft.currency 다. */
   price: string | null;
+}
+
+/** POST /api/voice/token. 한 번만 쓸 수 있고 곧 만료된다. */
+export interface VoiceToken {
+  token: string;
+  /** 'models/…' 형식. */
+  model: string;
+  /** ISO 8601. */
+  expiresAt: string;
 }
 
 /** POST /api/rooms/:roomId/receipt-ocr. 지출 폼을 채우는 초안일 뿐이며 저장하지 않는다. */

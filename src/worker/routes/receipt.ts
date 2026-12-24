@@ -218,12 +218,14 @@ export async function verifyAccessCode(request: Request, env: Env): Promise<Resp
 }
 
 /**
- * GET /api/ocr/status. 방이 없는 빠른 N빵이 영수증 버튼을 보일지, 사용 코드를 물을지 정한다.
+ * GET /api/ocr/status. 방이 없는 빠른 N빵이 영수증과 '말로 적기' 버튼을 보일지, 사용 코드를 물을지 정한다.
  * 설정 여부만 알려 주며 D1 과 Gemini 를 쓰지 않는다.
  */
 export function ocrStatus(env: Env): Response {
   return json({
     ocr_enabled: Boolean(env.GEMINI_API_KEY),
+    // 말로 적기도 같은 키와 사용 코드를 쓴다.
+    voice_enabled: Boolean(env.GEMINI_API_KEY),
     ocr_requires_code: ocrRequiresCode(env),
   });
 }
@@ -262,6 +264,34 @@ export async function scanReceiptWithoutRoom(
   return recognize(request, env, now, client, null);
 }
 
+/**
+ * 사용 코드가 맞는지. 본문을 읽고 호출 횟수를 적기 전에 막아, 틀린 코드가 D1 과 Gemini 한도를 쓰지 않게 한다.
+ * verify 의 횟수 제한을 이 경로로 피해 코드를 짐작하지 못하게, 영수증 인식과 말로 적기를 합쳐 센다.
+ */
+export async function requireAccessCode(
+  request: Request,
+  env: Env,
+  client: string,
+  limited: () => HttpError,
+): Promise<void> {
+  if (!ocrRequiresCode(env)) return;
+  // 인식 상한(분당 5회)과 같다.
+  if (!(await limit(env.OCR_VERIFY_RATE_LIMITER, `scan:${client}`))) throw limited();
+  if (!(await accessCodeMatches(request, env))) throw codeInvalid();
+}
+
+/** 외부 API 호출 한 번을 적는다. 상한을 넘으면 false. 말로 적기도 같은 접속 주소의 상한을 나눠 쓴다. */
+export async function reserveCall(
+  env: Env,
+  now: number,
+  client: string,
+  roomId: string | null,
+): Promise<boolean> {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const clientKey = await hmacSha256Hex(env.GEMINI_API_KEY ?? '', `${day}|${client}`);
+  return reserveOcrCall(env.DB, { roomId, clientKey, now });
+}
+
 /** 사용 코드 → 사진 형식·크기 → 호출 상한 → Gemini. 인식을 켠 서버에서만 부른다. */
 async function recognize(
   request: Request,
@@ -270,21 +300,14 @@ async function recognize(
   client: string,
   roomId: string | null,
 ): Promise<Response> {
-  // 본문을 읽고 호출 횟수를 적기 전에 막아, 틀린 코드가 D1 과 Gemini 한도를 쓰지 않게 한다.
-  if (ocrRequiresCode(env)) {
-    // verify 의 횟수 제한을 이 경로로 피해 코드를 짐작하지 못하게 한다. 인식 상한(분당 5회)과 같다.
-    if (!(await limit(env.OCR_VERIFY_RATE_LIMITER, `scan:${client}`))) throw ocrRateLimited();
-    if (!(await accessCodeMatches(request, env))) throw codeInvalid();
-  }
+  await requireAccessCode(request, env, client, ocrRateLimited);
 
   const mime = (request.headers.get('Content-Type') ?? '').trim().toLowerCase();
   if (!Object.hasOwn(MIME_SIGNATURES, mime)) throw unsupported();
   const image = await readBytes(request, MAX_RECEIPT_BYTES);
   if (!MIME_SIGNATURES[mime as Mime](image)) throw unsupported();
 
-  const day = new Date(now).toISOString().slice(0, 10);
-  const clientKey = await hmacSha256Hex(env.GEMINI_API_KEY ?? '', `${day}|${client}`);
-  if (!(await reserveOcrCall(env.DB, { roomId, clientKey, now }))) throw ocrRateLimited();
+  if (!(await reserveCall(env, now, client, roomId))) throw ocrRateLimited();
 
   const draft = toDraft(await askGemini(env, mime as Mime, image));
   if (!draft) throw notReceipt();

@@ -15,7 +15,7 @@ export interface Env {
   readonly CREATE_RATE_LIMITER?: RateLimiter;
   /** 영수증 사용 코드를 짐작해 보는 것을 막는다. */
   readonly OCR_VERIFY_RATE_LIMITER?: RateLimiter;
-  /** 영수증 OCR 용 Worker 시크릿. 없으면 OCR 만 꺼지고 나머지는 그대로 동작한다. */
+  /** 영수증 OCR 과 말로 적기용 Worker 시크릿. 없으면 둘만 꺼지고 나머지는 그대로 동작한다. */
   readonly GEMINI_API_KEY?: string;
   /** 있으면 이 사용 코드를 아는 사람만 영수증 인식을 쓴다. Worker 시크릿. 없으면 누구나 쓴다. */
   readonly OCR_ACCESS_CODE?: string;
@@ -23,4 +23,6 @@ export interface Env {
   readonly GEMINI_MODELS?: string;
   /** 둘 다 비우면 src/worker/gemini.ts 의 기본 체인. */
   readonly GEMINI_MODEL?: string;
+  /** '말로 적기'의 Live API 모델. 비우면 src/worker/routes/voice.ts 의 기본값. */
+  readonly GEMINI_LIVE_MODEL?: string;
 }

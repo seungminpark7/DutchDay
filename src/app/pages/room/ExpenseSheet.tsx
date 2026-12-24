@@ -29,14 +29,17 @@ import { perPersonLabel } from '../../../lib/per-person';
 import { fillFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
 import { activeMembers, canEditExpense, hostId, isPending, poolOf } from '../../../lib/room-view';
 import { TITLE_MAX } from '../../../lib/text';
+import { fillSheetFromVoice, VOICE_NOTICE } from '../../../lib/voice-draft';
+import type { VoiceDraft } from '../../../lib/voice-draft';
 import { AmountInput } from '../../components/AmountInput';
 import { ConfirmButton } from '../../components/Confirm';
 import { PayerPicker } from '../../components/PayerPicker';
 import { Sheet } from '../../components/Sheet';
 import { Button, Chip, ErrorText, TextInput, Won } from '../../components/ui';
 import { api, storage } from '../../services';
+import { AutoFill, FilledBanner } from './AutoFill';
+import type { FilledNotice } from './AutoFill';
 import { ExpenseOptions } from './ExpenseOptions';
-import { ReceiptScan } from './ReceiptScan';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
 
@@ -135,8 +138,8 @@ export function ExpenseSheet({
   const running = useRef(false);
   /** 금액에 '-' 를 적었다. 환불은 따로 켜야 한다. */
   const [minus, setMinus] = useState(false);
-  /** 영수증에서 채웠으면 덧붙일 안내. null 이면 채운 적이 없다. */
-  const [scanned, setScanned] = useState<readonly string[] | null>(null);
+  /** 영수증이나 말한 내용으로 채웠으면 그 안내. */
+  const [filled, setFilled] = useState<FilledNotice | null>(null);
 
   const close = (): void => {
     // 새 지출의 입력값은 남겨 두고, 수정은 취소로 본다.
@@ -199,8 +202,25 @@ export function ExpenseSheet({
         },
       };
       drafts.put(target, next);
-      setScanned(warnings);
+      setFilled({ message: RECEIPT_NOTICE, warnings });
       if (patch.currency || patch.memo || (patch.date && patch.date !== today)) setMore(true);
+      return next;
+    });
+  };
+
+  /** 말한 항목만 덮는다. 이름은 이 방의 참여자와 맞춘다. */
+  const applyVoice = (voice: VoiceDraft): void => {
+    if (running.current) return;
+    setError(null);
+    setDraft((current) => {
+      const { patch, warnings } = fillSheetFromVoice(voice, {
+        people: members.map((member) => ({ id: member.member_id, name: member.name })),
+        meId: me,
+      });
+      const next = { ...current, form: { ...current.form, ...patch } };
+      drafts.put(target, next);
+      setFilled({ message: VOICE_NOTICE, warnings });
+      if (patch.splitType === 'exact' || patch.memo || patch.roundLabel) setMore(true);
       return next;
     });
   };
@@ -335,23 +355,17 @@ export function ExpenseSheet({
         </p>
       )}
       {isNew && !locked && view.ocr_enabled === true && (
-        <ReceiptScan
+        <AutoFill
           scan={(image, code) => api.scanReceipt(roomId, keys, image, code)}
           requiresCode={view.ocr_requires_code === true}
+          voice={view.voice_enabled === true}
+          names={members.map((member) => member.name)}
           onStart={() => drafts.put(target, draft)}
-          onDraft={applyReceipt}
+          onReceipt={applyReceipt}
+          onVoice={applyVoice}
         />
       )}
-      {scanned && (
-        <div role="status" className="rounded-xl border border-send p-3 font-semibold text-send">
-          {RECEIPT_NOTICE}
-          {scanned.map((warning) => (
-            <span key={warning} className="block text-sm">
-              {warning}
-            </span>
-          ))}
-        </div>
-      )}
+      {filled && <FilledBanner {...filled} />}
       {form.currency === '' ? (
         <AmountInput
           large

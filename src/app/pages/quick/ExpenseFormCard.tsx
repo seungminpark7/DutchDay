@@ -10,6 +10,8 @@ import { fillQuickFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft
 import { emptyForm, exactRemainder, nextRoundLabel, submitExpense } from '../../../lib/quick';
 import type { ExpenseForm } from '../../../lib/quick';
 import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
+import { fillQuickFromVoice, VOICE_NOTICE } from '../../../lib/voice-draft';
+import type { VoiceDraft } from '../../../lib/voice-draft';
 import { AmountInput } from '../../components/AmountInput';
 import { PayerPicker } from '../../components/PayerPicker';
 import {
@@ -23,7 +25,8 @@ import {
 } from '../../components/ui';
 import { api } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
-import { ReceiptScan } from '../room/ReceiptScan';
+import { AutoFill, FilledBanner } from '../room/AutoFill';
+import type { FilledNotice } from '../room/AutoFill';
 import { useOcrStatus } from './useOcrStatus';
 
 export function ExpenseFormCard() {
@@ -32,8 +35,8 @@ export function ExpenseFormCard() {
   const attempt = useQuickStore(({ attempt }) => attempt);
   const [error, setError] = useState<string | null>(null);
   const ocr = useOcrStatus();
-  /** 영수증에서 채웠으면 덧붙일 안내. null 이면 채운 적이 없다. */
-  const [scanned, setScanned] = useState<readonly string[] | null>(null);
+  /** 영수증이나 말한 내용으로 채웠으면 그 안내. */
+  const [filled, setFilled] = useState<FilledNotice | null>(null);
   /** 지출을 넣을 때마다 커진다. 그 전에 시작한 인식 결과가 다음 지출 칸을 채우지 않게 한다. */
   const [entry, setEntry] = useState(0);
   const { form, members } = draft;
@@ -65,7 +68,7 @@ export function ExpenseFormCard() {
     const problem = attempt((current) => submitExpense(current, localDate(new Date())));
     setError(problem);
     if (problem !== null) return;
-    setScanned(null);
+    setFilled(null);
     setEntry(entry + 1);
   };
   /** 읽은 항목만 입력 칸에 덮는다. 저장은 사용자가 확인하고 '지출 추가'를 누를 때 한다. */
@@ -73,7 +76,16 @@ export function ExpenseFormCard() {
     const { patch, warnings } = fillQuickFromReceipt(receipt);
     // 읽은 총액을 결제 금액의 합으로 덮지 않는다.
     change({ ...patch, ...(patch.amount && { amountFromPayers: false }) });
-    setScanned(warnings);
+    setFilled({ message: RECEIPT_NOTICE, warnings });
+  };
+  /** 말한 항목만 덮는다. 첫 번째 사람이 나(총무)다. */
+  const applyVoice = (voice: VoiceDraft): void => {
+    const { patch, warnings } = fillQuickFromVoice(voice, {
+      people: members,
+      meId: members[0]?.id ?? '',
+    });
+    change(patch);
+    setFilled({ message: VOICE_NOTICE, warnings });
   };
   const submitOnEnter = (event: React.KeyboardEvent): void => {
     if (isSubmitEnter(event.nativeEvent)) submit();
@@ -82,25 +94,19 @@ export function ExpenseFormCard() {
   return (
     <Card ref={card} title={form.editingId ? '지출 수정' : '지출 입력'}>
       {!form.editingId && ocr?.ocr_enabled && (
-        <ReceiptScan
+        <AutoFill
           key={entry}
           scan={(image, code) => api.scanQuickReceipt(image, code)}
           requiresCode={ocr.ocr_requires_code}
           // 입력하던 값은 이미 이 기기에 저장돼 있어, 카메라에서 돌아와 화면이 새로 열려도 남는다.
           onStart={() => {}}
-          onDraft={applyReceipt}
+          voice={ocr.voice_enabled === true}
+          names={members.map((member) => member.name)}
+          onReceipt={applyReceipt}
+          onVoice={applyVoice}
         />
       )}
-      {!form.editingId && scanned && (
-        <div role="status" className="rounded-xl border border-send p-3 font-semibold text-send">
-          {RECEIPT_NOTICE}
-          {scanned.map((warning) => (
-            <span key={warning} className="block text-sm">
-              {warning}
-            </span>
-          ))}
-        </div>
-      )}
+      {!form.editingId && filled && <FilledBanner {...filled} />}
       <div className="flex gap-2">
         <div className="w-24 shrink-0">
           <TextInput

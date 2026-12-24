@@ -75,7 +75,11 @@ test('빠른 정산: 지출이 없어도 참여자와 방 이름으로 공유 �
 test('빠른 정산: 인식을 켜지 않은 서버에는 영수증 버튼이 없고 scan 은 503', async ({ page }) => {
   const status = page.waitForResponse('**/api/ocr/status');
   await openQuick(page);
-  expect(await (await status).json()).toEqual({ ocr_enabled: false, ocr_requires_code: false });
+  expect(await (await status).json()).toEqual({
+    ocr_enabled: false,
+    voice_enabled: false,
+    ocr_requires_code: false,
+  });
   await expect(page.getByRole('button', { name: '지출 추가' })).toBeVisible();
   await expect(page.getByRole('button', { name: '영수증 촬영' })).toHaveCount(0);
   const reply = await page.request.post('/api/ocr/scan', {

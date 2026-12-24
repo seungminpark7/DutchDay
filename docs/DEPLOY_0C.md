@@ -93,17 +93,18 @@ npx wrangler deploy --env production
 - 화면을 고치며 볼 때는 `npx wrangler dev`를 띄운 채 `npm run dev`를 쓴다(`/api`는 8787로 넘긴다).
 - GitHub Actions로 배포하려면 저장소 Secrets에 `CLOUDFLARE_API_TOKEN`(Workers 편집 + D1 편집 권한)과 `CLOUDFLARE_ACCOUNT_ID`를 넣고 `ci-deploy.yml`의 `deploy` job 주석을 푼다.
 
-## 5. 영수증 OCR 설정 (선택)
+## 5. 영수증 OCR과 말로 적기 설정 (선택)
 
 | 이름 | 종류 | 없을 때 |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | 시크릿 | 영수증 인식이 꺼진다 |
-| `OCR_ACCESS_CODE` | 시크릿 | 방에 들어온 누구나, 빠른 정산에서는 방 없이 누구나 인식을 쓴다 |
+| `GEMINI_API_KEY` | 시크릿 | 영수증 인식과 말로 적기가 꺼진다 |
+| `OCR_ACCESS_CODE` | 시크릿 | 방에 들어온 누구나, 빠른 정산에서는 방 없이 누구나 둘 다 쓴다 |
 | `GEMINI_MODELS` | 변수 | `GEMINI_MODEL`, 그것도 없으면 코드의 기본 체인 |
+| `GEMINI_LIVE_MODEL` | 변수 | 말로 적기의 모델. `gemini-4-live` |
 
 ### 5.1 API 키
 
-`GEMINI_API_KEY`가 없어도 배포와 모든 기능이 동작한다. 영수증 촬영 버튼만 보이지 않고 `receipt-ocr`과 `/api/ocr/scan` API는 503 `OCR_DISABLED`를 돌려준다.
+`GEMINI_API_KEY`가 없어도 배포와 모든 기능이 동작한다. 영수증 촬영과 '말로 적기' 버튼만 보이지 않고 `receipt-ocr`, `/api/ocr/scan`, `/api/voice/token` API는 503 `OCR_DISABLED`를 돌려준다.
 
 1. Google AI Studio(https://aistudio.google.com)에서 API 키를 만든다. 결제를 연결하지 않으면 무료 티어다.
 2. 환경마다 Worker 시크릿으로 등록한다. 값은 명령이 물어볼 때 붙여넣는다. `wrangler.toml`, 코드, 문서에 넣지 않는다.
@@ -166,6 +167,28 @@ GEMINI_MODELS = "모델1,모델2"
 - 실제 영수증을 찍어 금액이 채워지고, 촬영한 사진이 휴대폰 갤러리에 남지 않는지 iOS·Android에서 확인한다.
 - 실패하면 `npx wrangler tail --env production`의 `ocr_error` 코드를 본다. 한 번의 인식에서 시도한 모델마다 한 줄씩 남는다. `HTTP_400`·`HTTP_403`은 키 또는 지원 지역 문제(Worker가 Gemini 미지원 지역의 데이터센터에서 실행될 수 있다), `HTTP_404`는 모델 이름, `HTTP_429`는 Google의 한도다.
 - Worker 로그의 CPU 시간 초과(`Error 1102`)가 없는지 본다. 무료 플랜의 상한은 요청당 10ms다.
+
+### 5.5 말로 적기 (`GEMINI_LIVE_MODEL`)
+
+새 시크릿과 마이그레이션이 없다. `GEMINI_API_KEY`가 있으면 켜지고 `OCR_ACCESS_CODE`를 함께 쓴다. 영수증 인식에서 저장한 코드는 다시 묻지 않는다. 설계는 `BACKEND_0C.md` §10.4.
+
+- 기본 모델은 `gemini-4-live`(GA)다. 2026-12-24 공식 문서의 무료 등급 한도는 분당 65,000토큰이고 분당·하루 요청 수(RPM·RPD)는 정해져 있지 않다("Not set"). 실제 한도는 AI Studio에서 프로젝트별로 본다. Google은 새 기능에 `gemini-live-1`을 권한다. `GEMINI_LIVE_MODEL`로 바꾸며, 대신 쓰는 모델은 Live API의 `BidiGenerateContent`와 함수 호출을 지원해야 한다.
+- 개인정보: 서버와 화면은 음성을 저장하지 않지만 Google로 전송된다. §5.4의 무료 등급 약관(제품 개선에 쓰이고 사람이 검토할 수 있음)이 음성에도 적용된다. 화면의 "저장되지 않아요"는 DutchDay가 저장하지 않는다는 뜻이므로 실사용자에게 열기 전에 유료 등급을 쓰거나 안내를 보탠다.
+
+토큰 발급 확인. 둘째는 맞는 코드일 때 `token`, `model`, `expiresAt`이 온다. 토큰은 남에게 보이지 않는다.
+
+```
+BASE=https://dutchday-preview.aroli77.workers.dev
+curl -s "$BASE/api/ocr/status" -H 'X-Client-Version: 6'
+curl -s -X POST "$BASE/api/voice/token" -H 'X-Client-Version: 6' -H 'Content-Type: application/json' \
+  -H 'X-OCR-Passcode: <사용 코드>' -d '{"members":["지영","민수"]}'
+```
+
+배포 뒤 실기기(iOS Safari, Android Chrome)에서 확인할 것:
+
+- 마이크 허용 → "1차 삼겹살 8만 4천 원, 내가 냈고 민수 빼고 균등" → 금액·내용·차수·결제자·빠진 사람이 채워지고 소리가 나지 않는다.
+- 끝내기나 취소를 누르면 휴대폰의 마이크 표시가 꺼진다.
+- 실패하면 `npx wrangler tail`의 `ocr_error` 코드를 본다. `VOICE_HTTP_400`은 묶은 설정이나 모델 이름, `VOICE_HTTP_403`은 키 문제다. 토큰은 받았는데 화면이 "연결하지 못했어요"라면 브라우저 개발자 도구에서 WebSocket의 닫힘 코드를 본다.
 
 ## 6. 운영 조회
 
