@@ -33,7 +33,14 @@ import {
   recoveryHash,
 } from '../vault';
 import type { DataKey } from '../vault';
-import { mergeRooms, readAll, removeRoom, saveAccounts, savePeople } from './account-data';
+import {
+  mergeRooms,
+  readAll,
+  removeRoom,
+  saveAccounts,
+  savePeople,
+  saveSettings,
+} from './account-data';
 
 interface UserRow {
   readonly user_id: string;
@@ -392,7 +399,7 @@ async function reauthenticate(
   return { user, rawKey, passed };
 }
 
-/** 탈퇴. 세션, 방 목록, 저장한 계좌, 자주 쓰는 참여자는 외래 키로 함께 지워진다. 방은 그대로 남는다. */
+/** 탈퇴. 세션, 방 목록, 저장한 계좌, 자주 쓰는 참여자와 설정은 외래 키로 함께 지워진다. 방은 그대로 남는다. */
 async function deleteAccount(
   request: Request,
   db: D1Database,
@@ -487,6 +494,7 @@ export async function handleAccount(
       PUT: async (session, read) => saveAccounts(db, session, now, await read()),
     },
     '/people': { PUT: async (session, read) => savePeople(db, session, now, await read()) },
+    '/settings': { PUT: async (session, read) => saveSettings(db, session, now, await read()) },
     ...(roomId !== undefined && {
       [path]: { DELETE: (session: Session) => removeRoom(db, session, roomId) },
     }),

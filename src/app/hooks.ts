@@ -1,9 +1,11 @@
 import { useState, useSyncExternalStore } from 'react';
 import type { AccountSnapshot, RoomSaveState } from '../lib/account-sync';
 import { ApiError } from '../lib/api';
+import { autoFillAccess } from '../lib/gemini-key';
+import type { AutoFillStatus } from '../lib/gemini-key';
 import { PresetError } from '../lib/preset-store';
 import type { PresetSnapshot, PresetStore } from '../lib/preset-store';
-import { account, savedAccounts } from './services';
+import { account, geminiKey, savedAccounts } from './services';
 
 export const useAccount = (): AccountSnapshot =>
   useSyncExternalStore(account.subscribe, account.getSnapshot);
@@ -24,6 +26,10 @@ export function useMainAccount() {
   const { busy } = useAccount();
   return { mine: value[0], waiting: loading && busy, failed: loading && !busy };
 }
+
+/** 이 화면에서 영수증·음성 인식을 쓸 수 있는지. 내 API 키를 등록하거나 지우면 바로 바뀐다. */
+export const useAutoFill = (status: AutoFillStatus | null) =>
+  autoFillAccess(status, usePresets(geminiKey).value);
 
 export const failureMessage = (error: unknown): string =>
   error instanceof ApiError || error instanceof PresetError

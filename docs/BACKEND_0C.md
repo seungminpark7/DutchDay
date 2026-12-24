@@ -238,6 +238,16 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - **말의 끝은 `audioStreamEnd`가 아니라 `activityEnd`로 알린다.** 자동 음성 감지는 약 0.8초만 쉬어도 말이 끝난 것으로 보므로 껐다. 끈 상태에서는 `audioStreamEnd`를 보내지 않고 `activityStart`·`activityEnd`를 쓴다.
 - 정적 자산의 CSP `connect-src`에 `wss://generativelanguage.googleapis.com`, `Permissions-Policy`에 `microphone=(self)`를 더했다. AudioWorklet은 CSP 때문에 `blob:`이 아니라 파일(`voice-worklet.js`)로 읽고, 쓸 수 없으면 ScriptProcessorNode를 쓴다.
 
+### 10.5 내 Gemini API 키
+
+`receipt-ocr`, `/api/ocr/scan`, `/api/voice/token`에 `X-Gemini-Api-Key`가 있으면 그 요청에만 그 키를 쓴다(`src/worker/gemini.ts`의 `secretOf`). 헤더가 없으면 §10.1~10.4와 같다.
+
+- 형식은 공백과 제어 문자가 없는 ASCII 20~200자다. 어긋나면 400 `GEMINI_KEY_INVALID`이며 운영자의 키로 넘어가지 않는다. Google이 키의 앞글자를 바꿔 왔으므로 `AIza`인지는 보지 않는다.
+- 사용 코드와 §10.2의 호출 상한을 건너뛰고 `write_ops`와 `ocr_calls`에 적지 않는다. 모든 API가 함께 쓰는 `API_RATE_LIMITER`만 적용한다. 방의 인식은 초대키와 확정 여부를 그대로 확인한다.
+- Google의 401·403과 400 `API_KEY_INVALID`는 403 `GEMINI_KEY_INVALID`, 모든 모델의 한도 초과는 429 `GEMINI_KEY_QUOTA`다. Google은 틀린 키에 400으로도 답한다.
+- 키는 로그, 오류 응답, URL에 넣지 않는다. Google에는 `x-goog-api-key` 헤더로만 보낸다.
+- `/api/ocr/status`와 방 조회는 운영자의 설정만 알린다. 화면이 자기 키를 함께 보고 버튼과 사용 코드를 정한다(`src/lib/gemini-key.ts`의 `autoFillAccess`). 상태를 물으려고 키를 보내지 않는다.
+
 ## 11. 참여자 지출 총무 승인
 
 - `rooms.require_expense_approval`(기본 0)이 1이면 초대키로 추가한 지출은 `approval_status = 'pending'`으로 저장한다. 방장키로 추가한 지출과 꺼진 방의 지출은 `approved`다. 승인 여부는 커밋 시점의 방 설정으로 정한다.
@@ -261,12 +271,13 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 | `POST /logout` | 아니오 | 이 기기의 세션 삭제. 이미 끝났어도 200 |
 | `POST /recovery-code` | 예 | `password` → 새 `recovery_code`. 옛 코드는 바로 못 쓴다 |
 | `POST /logout-others` | 예 | 지금 세션만 남기고 모두 끝낸다 |
-| `GET` | 예 | `{ username, has_recovery_code, rooms, unreadable_room_ids, saved_accounts, people }` |
+| `GET` | 예 | `{ username, has_recovery_code, rooms, unreadable_room_ids, saved_accounts, people, settings }` |
 | `DELETE` | 예 | `password`. 계정 삭제 |
 | `PUT /rooms` | 예 | `rooms[{room_id, title, visited_at, invite_key?, host_key?, my_member_id?}]`(1~100개)를 합친다 → `{ saved, savedRoomIds }` |
 | `DELETE /rooms/:roomId` | 예 | 목록에서만 뺀다. 방은 그대로다 |
 | `PUT /saved-accounts` | 예 | `base_version, accounts`(최대 5개, 대표 1개). 통째로 바꾼다. 버전이 다르면 409 |
 | `PUT /people` | 예 | `base_version, names`(최대 100명), `groups[{name, members}]`(최대 30개, `members`는 `names`의 번호) |
+| `PUT /settings` | 예 | `room_defaults{rounding_unit, rounding_mode, merge_transfers, require_approval, my_name}`, `gemini_api_key`(`null`이면 삭제) 중 보낸 것만 바꾼다. 나중에 저장한 것이 이긴다 |
 
 ### 12.1 계정과 비밀번호
 
@@ -287,6 +298,8 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 ### 12.3 동기화 데이터
 
 - 방 이름, 방 키, 고른 이름, 계좌, 자주 쓰는 참여자와 그룹은 계정마다 무작위인 데이터 키로 AES-GCM 암호화한다. AAD에 용도와 `userId`를 넣어(`account:{userId}`, `people:{userId}`) 다른 계정이나 다른 칸에 옮겨 붙이면 풀리지 않는다. 데이터 키는 비밀번호, 세션 토큰, 복구 코드에서 만든 키로 각각 감싸 둔다. DB만으로는 풀 수 없다. 평문으로 남는 것은 아이디, 계정과 방 ID의 연결, 시각이다.
+- 새 방 기본 설정과 내 Gemini API 키(`settings`)는 테이블을 더하지 않고 `user_people`의 암호문에 함께 넣는다. 예전 값에는 `settings`가 없으며 `null`로 읽는다. 두 API가 한 줄을 쓰므로 읽은 암호문이 그대로일 때만 바꿔 쓰고, 그사이 바뀌었으면 다시 읽어 적용한다. 그래서 옛 화면이 `PUT /people`을 보내도 설정이 남는다. 설정을 바꿔도 참여자의 버전(`saved_at`)은 그대로다.
+- **종단간 암호화가 아니다.** 암호화와 복호화는 Worker가 하므로 요청을 처리하는 동안 서버는 평문을 읽는다. 지키는 것은 DB 유출이다. 화면에는 '서버 DB만으로는 볼 수 없다'고만 적는다.
 - 읽지 못하는 값이 있어도 나머지는 돌려준다. 방은 `unreadable_room_ids`, 계좌와 참여자는 `unreadable: true`로 알리고, 그 방의 키를 가진 기기가 다시 보내 고친다. 세션의 데이터 키가 풀리지 않으면 401이다.
 - 합치기: 방마다 나중에 연 기기의 이름과 고른 참여자를 쓰고, 키는 **지금 방에 맞는 것만** 저장한다. 그래서 재발급 전의 옛 키가 새 키를 덮지 못한다. 없는 방과 맞는 키가 없는 방은 저장하지 않으며 그 기기의 목록에는 남는다. 응답의 `savedRoomIds`에 있는 방만 계정에 저장된 것으로 본다.
 - 계좌와 참여자는 버전으로 충돌을 알아낸다. 409면 화면이 새 값을 받아 같은 변경을 한 번 더 적용한다.
@@ -297,5 +310,6 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 - `src/lib/account-sync.ts`가 바뀐 방의 표시를 localStorage에 남기고 보낸다. 실패하면 다음에 앱을 열거나 다시 볼 때(1분 간격), 연결이 돌아올 때, '동기화'를 누를 때 보내고, 모두 보낸 뒤에 계정의 목록을 받는다.
 - 로그인·새 계정 폼은 이 기기에 데이터가 있을 때만 합칠지 묻고 기본값은 꺼짐이다. 켜지 않으면 이 기기의 방(`held`)은 계정에 보내지 않고, 계정 시트에서 나중에 합칠 수 있다.
-- 로그인한 동안 계좌와 자주 쓰는 참여자는 메모리에만 두고 localStorage에 쓰지 않는다(`src/lib/preset-store.ts`). 로그인하지 않았으면 localStorage에만 둔다.
+- 로그인한 동안 계좌, 자주 쓰는 참여자, 내 Gemini API 키는 메모리에만 두고 localStorage에 쓰지 않는다(`src/lib/preset-store.ts`). 로그인하지 않았으면 localStorage에만 둔다.
+- 새 방 기본 설정은 연결 없이도 써야 하므로 로그인한 동안 `dutchday:account-defaults:v1`에 따로 적고, 바뀐 표시를 남겨 보낸다. 로그아웃하면 지우고 이 기기의 설정으로 돌아간다. 계정에 저장한 적이 없으면 이 기기의 설정을 그대로 쓰되, 합치기를 고르거나 설정을 바꾸기 전에는 보내지 않는다.
 - '로그아웃하고 이 기기 데이터 지우기'는 밀린 변경을 모두 보낸 뒤에 지운다. 연결이 없으면 '이 기기 데이터 지금 지우기'로 바로 지울 수 있고, 연결되면 서버의 세션을 끝낸다.

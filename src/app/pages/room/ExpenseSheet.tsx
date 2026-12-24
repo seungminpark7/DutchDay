@@ -36,7 +36,8 @@ import { ConfirmButton } from '../../components/Confirm';
 import { PayerPicker } from '../../components/PayerPicker';
 import { Sheet } from '../../components/Sheet';
 import { Button, Chip, ErrorText, TextInput, Won } from '../../components/ui';
-import { api, storage } from '../../services';
+import { useAutoFill } from '../../hooks';
+import { api, geminiKey, storage } from '../../services';
 import { AutoFill, FilledBanner } from './AutoFill';
 import type { FilledNotice } from './AutoFill';
 import { ExpenseOptions } from './ExpenseOptions';
@@ -105,6 +106,7 @@ export function ExpenseSheet({
 }) {
   const drafts = createExpenseDrafts(storage, roomId);
   const isNew = target === NEW_EXPENSE;
+  const autoFill = useAutoFill(view);
   const expense = view.expenses.find((item) => item.expense_id === target);
   const today = localDate(new Date());
 
@@ -354,11 +356,13 @@ export function ExpenseSheet({
             : '승인 대기 지출이에요. 내용을 고쳐도 승인은 지출 내역에서 따로 해 주세요.'}
         </p>
       )}
-      {isNew && !locked && view.ocr_enabled === true && (
+      {isNew && !locked && autoFill.enabled && (
         <AutoFill
-          scan={(image, code) => api.scanReceipt(roomId, keys, image, code)}
-          requiresCode={view.ocr_requires_code === true}
-          voice={view.voice_enabled === true}
+          scan={(image, code) =>
+            api.scanReceipt(roomId, keys, image, code, geminiKey.getSnapshot().value)
+          }
+          requiresCode={autoFill.requiresCode}
+          voice={autoFill.voice}
           names={members.map((member) => member.name)}
           onStart={() => drafts.put(target, draft)}
           onReceipt={applyReceipt}

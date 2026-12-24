@@ -8,7 +8,8 @@ import { authenticate } from '../auth';
 import { constantTimeEqual, hmacSha256Hex, sha256Hex } from '../crypto';
 import { limit } from '../env';
 import type { Env } from '../env';
-import { generate, logFailure, ocrFailed } from '../gemini';
+import { generate, logFailure, ocrFailed, secretOf } from '../gemini';
+import type { GeminiSecret } from '../gemini';
 import { HttpError, json, readBytes } from '../http';
 import { MAX_RECEIPT_BYTES } from '../limits';
 import type { RoomRow } from '../rows';
@@ -170,8 +171,13 @@ export function toDraft(answer: unknown): ReceiptDraft | null {
   return draft.total || draft.merchant || items.length > 0 ? draft : null;
 }
 
-async function askGemini(env: Env, mime: Mime, image: Uint8Array): Promise<unknown> {
-  const body = await generate(env, requestBody(mime, image));
+async function askGemini(
+  env: Env,
+  secret: GeminiSecret,
+  mime: Mime,
+  image: Uint8Array,
+): Promise<unknown> {
+  const body = await generate(env, secret, requestBody(mime, image));
   const parts = (body as { candidates?: { content?: { parts?: unknown } }[] } | null)
     ?.candidates?.[0]?.content?.parts;
   const text = (Array.isArray(parts) ? parts : [])
@@ -232,7 +238,8 @@ export async function verifyAccessCode(request: Request, env: Env): Promise<Resp
 
 /**
  * GET /api/ocr/status. 방이 없는 빠른 N빵이 영수증과 '말로 적기' 버튼을 보일지, 사용 코드를 물을지 정한다.
- * 설정 여부만 알려 주며 D1 과 Gemini 를 쓰지 않는다.
+ * 운영자의 설정만 알려 주며 D1 과 Gemini 를 쓰지 않는다. 내 API 키를 등록한 화면은 이 값과 관계없이
+ * 버튼을 보이고 코드를 묻지 않는다(src/lib/gemini-key.ts 의 autoFillAccess). 키는 여기로 보내지 않는다.
  */
 export function ocrStatus(env: Env): Response {
   return json({
@@ -258,12 +265,13 @@ export async function scanReceipt(
     .first<RoomRow>();
   if (!room || room.expires_at <= now) throw roomNotFound();
   await authenticate(request, room, 'member');
-  if (!env.GEMINI_API_KEY) throw ocrDisabled();
+  const secret = secretOf(request, env);
+  if (!secret) throw ocrDisabled();
   // 확정한 방에는 지출을 넣을 수 없으므로 외부 API 를 부르지 않는다.
   if (room.is_locked === 1) {
     throw new HttpError(409, 'ROOM_LOCKED', '정산이 확정돼 바꿀 수 없어요.');
   }
-  return recognize(request, env, now, client, roomId);
+  return recognize(request, env, secret, now, client, roomId);
 }
 
 /** POST /api/ocr/scan. 방을 만들지 않은 빠른 N빵에서 부른다. 방 확인 말고는 receipt-ocr 과 같다. */
@@ -273,8 +281,9 @@ export async function scanReceiptWithoutRoom(
   now: number,
   client: string,
 ): Promise<Response> {
-  if (!env.GEMINI_API_KEY) throw ocrDisabled();
-  return recognize(request, env, now, client, null);
+  const secret = secretOf(request, env);
+  if (!secret) throw ocrDisabled();
+  return recognize(request, env, secret, now, client, null);
 }
 
 /**
@@ -305,24 +314,29 @@ export async function reserveCall(
   return reserveOcrCall(env.DB, { roomId, clientKey, now });
 }
 
-/** 사용 코드 → 사진 형식·크기 → 호출 상한 → Gemini. 인식을 켠 서버에서만 부른다. */
+/**
+ * 사용 코드 → 사진 형식·크기 → 호출 상한 → Gemini. 쓸 키가 있을 때만 부른다.
+ * 사용자가 자기 키를 보냈으면 사용 코드를 묻지 않고, 운영자의 한도를 지키는 호출 상한에도 넣지 않는다.
+ * 남용은 모든 API 가 함께 쓰는 접속 주소별 속도 제한(API_RATE_LIMITER)이 막는다.
+ */
 async function recognize(
   request: Request,
   env: Env,
+  secret: GeminiSecret,
   now: number,
   client: string,
   roomId: string | null,
 ): Promise<Response> {
-  await requireAccessCode(request, env, client, ocrRateLimited);
+  if (!secret.own) await requireAccessCode(request, env, client, ocrRateLimited);
 
   const mime = (request.headers.get('Content-Type') ?? '').trim().toLowerCase();
   if (!Object.hasOwn(MIME_SIGNATURES, mime)) throw unsupported();
   const image = await readBytes(request, MAX_RECEIPT_BYTES);
   if (!MIME_SIGNATURES[mime as Mime](image)) throw unsupported();
 
-  if (!(await reserveCall(env, now, client, roomId))) throw ocrRateLimited();
+  if (!secret.own && !(await reserveCall(env, now, client, roomId))) throw ocrRateLimited();
 
-  const draft = toDraft(await askGemini(env, mime as Mime, image));
+  const draft = toDraft(await askGemini(env, secret, mime as Mime, image));
   if (!draft) throw notReceipt();
   return json({ draft });
 }

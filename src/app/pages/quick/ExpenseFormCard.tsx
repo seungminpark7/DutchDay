@@ -23,7 +23,8 @@ import {
   TextInput,
   Remainder,
 } from '../../components/ui';
-import { api } from '../../services';
+import { useAutoFill } from '../../hooks';
+import { api, geminiKey } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
 import { AutoFill, FilledBanner } from '../room/AutoFill';
 import type { FilledNotice } from '../room/AutoFill';
@@ -34,7 +35,7 @@ export function ExpenseFormCard() {
   const update = useQuickStore(({ update }) => update);
   const attempt = useQuickStore(({ attempt }) => attempt);
   const [error, setError] = useState<string | null>(null);
-  const ocr = useOcrStatus();
+  const autoFill = useAutoFill(useOcrStatus());
   /** 영수증이나 말한 내용으로 채웠으면 그 안내. */
   const [filled, setFilled] = useState<FilledNotice | null>(null);
   /** 지출을 넣을 때마다 커진다. 그 전에 시작한 인식 결과가 다음 지출 칸을 채우지 않게 한다. */
@@ -93,14 +94,14 @@ export function ExpenseFormCard() {
 
   return (
     <Card ref={card} title={form.editingId ? '지출 수정' : '지출 입력'}>
-      {!form.editingId && ocr?.ocr_enabled && (
+      {!form.editingId && autoFill.enabled && (
         <AutoFill
           key={entry}
-          scan={(image, code) => api.scanQuickReceipt(image, code)}
-          requiresCode={ocr.ocr_requires_code}
+          scan={(image, code) => api.scanQuickReceipt(image, code, geminiKey.getSnapshot().value)}
+          requiresCode={autoFill.requiresCode}
           // 입력하던 값은 이미 이 기기에 저장돼 있어, 카메라에서 돌아와 화면이 새로 열려도 남는다.
           onStart={() => {}}
-          voice={ocr.voice_enabled === true}
+          voice={autoFill.voice}
           names={members.map((member) => member.name)}
           onReceipt={applyReceipt}
           onVoice={applyVoice}

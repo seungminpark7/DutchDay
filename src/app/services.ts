@@ -1,6 +1,7 @@
 import { SIGNED_IN_COOKIE } from '../lib/account';
 import { createAccountSync } from '../lib/account-sync';
 import { createApiClient } from '../lib/api';
+import { createGeminiKey } from '../lib/gemini-key-store';
 import { createOcrCode } from '../lib/ocr-code';
 import { createRecentRooms } from '../lib/recent-rooms';
 import { createReissueStore } from '../lib/reissue';
@@ -35,6 +36,7 @@ export const api = createApiClient(undefined, { onUpgradeRequired: () => void up
 const hasSession = (): boolean => document.cookie.split('; ').includes(`${SIGNED_IN_COOKIE}=1`);
 export const savedAccounts = createSavedAccounts(storage, api, hasSession);
 export const people = createPeople(storage, api, hasSession);
+export const geminiKey = createGeminiKey(storage, api, hasSession);
 
 export const account = createAccountSync({
   api,
@@ -42,6 +44,7 @@ export const account = createAccountSync({
   rooms,
   savedAccounts,
   people,
+  geminiKey,
   hasSession,
   forgetSession: () => {
     const secure = window.location.protocol === 'https:' ? '; Secure' : '';

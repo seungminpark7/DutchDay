@@ -1,7 +1,11 @@
-/** 지출 폼을 대신 채워 주는 버튼들: 영수증 인식과 말로 적기. 둘은 같은 키와 사용 코드를 쓴다. */
+/** 지출 폼을 대신 채워 주는 버튼들: 영수증 인식과 말로 적기. 둘은 같은 키(내 키 또는 사용 코드)를 쓴다. */
 import { useState } from 'react';
 import type { ReceiptDraft } from '../../../lib/api-types';
 import type { VoiceDraft } from '../../../lib/voice-draft';
+import { Button } from '../../components/ui';
+import { usePresets } from '../../hooks';
+import { geminiKey } from '../../services';
+import { GeminiKeySheet } from '../GeminiKeySheet';
 import { ReceiptScan } from './ReceiptScan';
 import { VoiceInput } from './VoiceInput';
 
@@ -46,7 +50,9 @@ export function AutoFill({
 }) {
   const [disabled, setDisabled] = useState(false);
   const [listening, setListening] = useState(false);
-  if (disabled) return null;
+  const [managing, setManaging] = useState(false);
+  const ownKey = usePresets(geminiKey).value !== '';
+  if (disabled && !ownKey) return null;
   return (
     <div className="flex flex-col gap-2">
       {/* 첫 줄은 버튼만 둔다. 상태·오류·녹음 카드는 order-1 로 그 아래 줄 전체를 쓴다. */}
@@ -78,6 +84,19 @@ export function AutoFill({
         사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요. 촬영 시 카드번호
         등 개인정보는 가려 주세요.
       </p>
+      {/* 내 키가 있으면 사용 코드 시트가 뜨지 않으므로, 로그인하지 않은 사람이 키를 고치고 지울 곳을 둔다. */}
+      {ownKey && (
+        <Button
+          variant="plain"
+          className="self-start px-0! text-sm! whitespace-nowrap"
+          aria-haspopup="dialog"
+          disabled={listening}
+          onClick={() => setManaging(true)}
+        >
+          내 API 키로 인식하고 있어요 · 관리
+        </Button>
+      )}
+      {managing && <GeminiKeySheet onClose={() => setManaging(false)} />}
     </div>
   );
 }

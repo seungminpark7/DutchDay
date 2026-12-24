@@ -1,7 +1,10 @@
 /**
- * 로그인한 계정의 동기화 데이터(docs/BACKEND_0C.md §12). 방 목록, 저장한 계좌, 자주 쓰는 참여자.
- * 로그인과 세션은 account.ts 가 맡는다. 방 이름·방 키·계좌번호·참여자 이름은 vault.ts 로 암호화해 넣는다.
+ * 로그인한 계정의 동기화 데이터(docs/BACKEND_0C.md §12). 방 목록, 저장한 계좌, 자주 쓰는 참여자, 새 방
+ * 기본 설정과 내 Gemini API 키. 로그인과 세션은 account.ts 가 맡는다. 방 이름·방 키·계좌번호·참여자 이름과
+ * 설정은 vault.ts 로 암호화해 넣는다.
  */
+import type { SyncedDefaults } from '../../lib/api-types';
+import { isGeminiKey } from '../../lib/gemini-key';
 import {
   ALIAS_MAX,
   MAX_GROUP_MEMBERS,
@@ -20,6 +23,7 @@ import {
   asFields,
   asInteger,
   asKakaoPayLink,
+  asOneOf,
   assertUnique,
   asText,
   asToken,
@@ -82,7 +86,8 @@ export async function readAll(db: D1Database, session: Session): Promise<Respons
   const people = peopleRows?.results[0] as SealedRow | undefined;
   const accountValue =
     account && (await open<StoredAccounts>(key, accountContext(userId), account.sealed));
-  const peopleValue = people && (await open<People>(key, peopleContext(userId), people.sealed));
+  const profile = people && (await open<Profile>(key, peopleContext(userId), people.sealed));
+  const unreadable = people !== undefined && profile === undefined;
   return json({
     username,
     has_recovery_code: (userRows?.results[0] as { ready: number } | undefined)?.ready === 1,
@@ -96,9 +101,12 @@ export async function readAll(db: D1Database, session: Session): Promise<Respons
     },
     people: {
       version: people?.saved_at ?? 0,
-      ...(peopleValue ?? { names: [], groups: [] }),
-      unreadable: people !== undefined && peopleValue === undefined,
+      names: profile?.names ?? [],
+      groups: profile?.groups ?? [],
+      unreadable,
     },
+    // 설정이 생기기 전에 저장한 값에는 settings 가 없다.
+    settings: { ...NO_SETTINGS, ...profile?.settings, unreadable },
   });
 }
 
@@ -232,20 +240,19 @@ export async function removeRoom(db: D1Database, { userId }: Session, roomId: st
 }
 
 /**
- * 목록을 통째로 바꾼다. 다른 기기가 먼저 바꿨으면 409 이고, 화면은 새 목록에 다시 적용한다.
+ * 계좌 목록을 통째로 바꾼다. 다른 기기가 먼저 바꿨으면 409 이고, 화면은 새 목록에 다시 적용한다.
  * 조건과 쓰기가 한 문장이라 동시에 보내도 하나만 성공한다.
  */
-async function saveSealed(
+async function saveSealedAccounts(
   db: D1Database,
-  table: 'user_saved_accounts' | 'user_people',
   userId: string,
   { sealed, baseVersion, now }: { sealed: string; baseVersion: number; now: number },
 ): Promise<Response> {
   const row = await db
     .prepare(
-      `INSERT INTO ${table} (user_id, sealed, saved_at)
+      `INSERT INTO user_saved_accounts (user_id, sealed, saved_at)
        SELECT user_id, ?2, ?3 FROM users WHERE user_id = ?1
-         AND COALESCE((SELECT saved_at FROM ${table} WHERE user_id = ?1), 0) = ?4
+         AND COALESCE((SELECT saved_at FROM user_saved_accounts WHERE user_id = ?1), 0) = ?4
        ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, saved_at = excluded.saved_at
        RETURNING saved_at`,
     )
@@ -328,7 +335,7 @@ export async function saveAccounts(
     throw badRequest('대표 계좌는 하나여야 합니다.');
   }
   const sealed = await seal(key, accountContext(userId), JSON.stringify(accounts));
-  return saveSealed(db, 'user_saved_accounts', userId, { sealed, baseVersion, now });
+  return saveSealedAccounts(db, userId, { sealed, baseVersion, now });
 }
 
 interface People {
@@ -337,12 +344,55 @@ interface People {
   readonly groups: readonly { readonly name: string; readonly members: readonly number[] }[];
 }
 
-export async function savePeople(
+/** 한 번도 저장하지 않은 항목은 null 이다. version 은 저장할 때마다 커지며 늦게 온 답을 가리는 데만 쓴다. */
+interface Settings {
+  readonly version: number;
+  readonly room_defaults: SyncedDefaults | null;
+  readonly gemini_api_key: string | null;
+}
+const NO_SETTINGS: Settings = { version: 0, room_defaults: null, gemini_api_key: null };
+
+/** user_people 한 줄에 함께 암호화하는 값. settings 는 나중에 더해 예전 값에는 없다. */
+interface Profile extends People {
+  readonly settings?: Settings;
+}
+
+const PROFILE_TRIES = 5;
+
+/**
+ * 참여자와 설정은 한 줄을 나눠 쓰므로, 읽은 암호문이 그대로일 때만 바꿔 쓴다(암호문은 쓸 때마다 다르다).
+ * 그사이 바뀌었으면 다시 읽어 적용한다. 옛 화면이 참여자만 보내도 설정이 남는다.
+ */
+async function changeProfile(
   db: D1Database,
   { userId, key }: Session,
-  now: number,
-  body: unknown,
-) {
+  change: (old: Profile, savedAt: number) => { profile: Profile; savedAt: number },
+): Promise<Profile & { savedAt: number }> {
+  const context = peopleContext(userId);
+  for (let tries = 0; tries < PROFILE_TRIES; tries += 1) {
+    const row = await db
+      .prepare('SELECT sealed, saved_at FROM user_people WHERE user_id = ?')
+      .bind(userId)
+      .first<SealedRow>();
+    // 읽지 못하는 옛 값은 없는 것으로 보고 새 값으로 고친다.
+    const old = row ? await open<Profile>(key, context, row.sealed) : undefined;
+    const { profile, savedAt } = change(old ?? { names: [], groups: [] }, row?.saved_at ?? 0);
+    const saved = await db
+      .prepare(
+        `INSERT INTO user_people (user_id, sealed, saved_at)
+         SELECT user_id, ?2, ?3 FROM users WHERE user_id = ?1
+           AND (SELECT sealed FROM user_people WHERE user_id = ?1) IS ?4
+         ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, saved_at = excluded.saved_at
+         RETURNING saved_at`,
+      )
+      .bind(userId, await seal(key, context, JSON.stringify(profile)), savedAt, row?.sealed ?? null)
+      .first();
+    if (saved) return { ...profile, savedAt };
+  }
+  throw versionConflict();
+}
+
+export async function savePeople(db: D1Database, session: Session, now: number, body: unknown) {
   const fields = asFields(body, '본문', ['base_version', 'names', 'groups']);
   const baseVersion = asVersion(fields.base_version);
   const names = asArray(fields.names, 'names', MAX_PEOPLE, 0).map((name) =>
@@ -361,7 +411,55 @@ export async function savePeople(
     groups.map((group) => group.name),
     'groups',
   );
-  const people: People = { names, groups };
-  const sealed = await seal(key, peopleContext(userId), JSON.stringify(people));
-  return saveSealed(db, 'user_people', userId, { sealed, baseVersion, now });
+  const { savedAt } = await changeProfile(db, session, (old, version) => {
+    if (version !== baseVersion) throw versionConflict();
+    return { profile: { ...old, names, groups }, savedAt: Math.max(now, baseVersion + 1) };
+  });
+  return json({ version: savedAt });
+}
+
+function parseDefaults(value: unknown): SyncedDefaults {
+  const fields = asFields(value, 'room_defaults', [
+    'rounding_unit',
+    'rounding_mode',
+    'merge_transfers',
+    'require_approval',
+    'my_name',
+  ]);
+  return {
+    rounding_unit: asOneOf(fields.rounding_unit, 'rounding_unit', [1, 10, 100, 1000]),
+    rounding_mode: asOneOf(fields.rounding_mode, 'rounding_mode', ['nearest', 'floor', 'ceil']),
+    merge_transfers: asBoolean(fields.merge_transfers, 'merge_transfers'),
+    require_approval: asBoolean(fields.require_approval, 'require_approval'),
+    my_name: fields.my_name === '' ? '' : asText(fields.my_name, 'my_name', NAME_MAX),
+  };
+}
+
+/** 오류에 값을 넣지 않는다. */
+function asGeminiKey(value: unknown): string | null {
+  if (value === null || isGeminiKey(value)) return value;
+  throw badRequest('gemini_api_key 형식이 맞지 않습니다.');
+}
+
+/**
+ * 보낸 항목만 바꾼다. 항목마다 값 하나라 나중에 저장한 것이 이긴다.
+ * saved_at 은 참여자 목록의 버전이므로 건드리지 않는다.
+ */
+export async function saveSettings(db: D1Database, session: Session, now: number, body: unknown) {
+  const fields = asFields(body, '본문', ['room_defaults', 'gemini_api_key']);
+  const patch = {
+    ...(fields.room_defaults !== undefined && {
+      room_defaults: parseDefaults(fields.room_defaults),
+    }),
+    ...(fields.gemini_api_key !== undefined && {
+      gemini_api_key: asGeminiKey(fields.gemini_api_key),
+    }),
+  };
+  if (Object.keys(patch).length === 0) throw badRequest('바꿀 설정이 없습니다.');
+  const { settings } = await changeProfile(db, session, (old, savedAt) => {
+    const before = { ...NO_SETTINGS, ...old.settings };
+    const version = Math.max(now, before.version + 1);
+    return { profile: { ...old, settings: { ...before, ...patch, version } }, savedAt };
+  });
+  return json({ version: settings?.version ?? 0 });
 }

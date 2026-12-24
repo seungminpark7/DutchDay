@@ -310,6 +310,23 @@ export interface SyncedPeople {
   readonly groups: readonly { readonly name: string; readonly members: readonly number[] }[];
 }
 
+/** 새 방 기본 설정(room-defaults.ts). */
+export interface SyncedDefaults {
+  readonly rounding_unit: RoundingUnit;
+  readonly rounding_mode: RoundingMode;
+  readonly merge_transfers: boolean;
+  readonly require_approval: boolean;
+  /** 적지 않았으면 빈 값. */
+  readonly my_name: string;
+}
+
+/** PUT /api/account/settings. 보낸 항목만 바뀐다. */
+export interface SettingsPatch {
+  readonly room_defaults?: SyncedDefaults;
+  /** null 이면 지운다. */
+  readonly gemini_api_key?: string | null;
+}
+
 /** version 은 저장할 때 base_version 으로 돌려보낸다. 0 은 저장한 적이 없다는 뜻이다. */
 export interface AccountView {
   readonly username: string;
@@ -324,4 +341,11 @@ export interface AccountView {
     readonly unreadable: boolean;
   };
   readonly people: SyncedPeople & { readonly version: number; readonly unreadable: boolean };
+  /** 저장한 적이 없는 항목은 null. 이 항목이 생기기 전의 서버는 보내지 않는다. */
+  readonly settings?: {
+    readonly version: number;
+    readonly room_defaults: SyncedDefaults | null;
+    readonly gemini_api_key: string | null;
+    readonly unreadable: boolean;
+  };
 }

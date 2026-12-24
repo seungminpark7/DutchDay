@@ -13,6 +13,12 @@
 
 `python3 scripts/check_infra.py --deploy`는 어느 환경이든 플레이스홀더가 남아 있으면 실패한다. `deploy` job이 Production 배포 직전에 실행한다.
 
+## 0. 기본 배포 순서 (모든 기능·수정 PR)
+
+1. 작업 브랜치에서 로컬 검증을 통과한 뒤 PR을 만들고, PR의 CI와 `E2E (manual)`을 통과시킨다.
+2. **모든 기능·수정 PR은 `main` 병합 전에 반드시 작업 브랜치로 Preview(https://dutchday-preview.aroli77.workers.dev)에 먼저 배포해 검증한다.** `Deploy Preview (manual)`을 작업 브랜치에서 실행한다(§3).
+3. **사용자의 Preview 확인 및 명시적 승인 전에는 `main` 병합(Production 자동 배포)을 실행하지 않는다.** 병합은 곧 Production 배포다(§4).
+
 ## 1. 로컬 확인
 
 ```
@@ -38,7 +44,7 @@ npx wrangler d1 create <DB 이름>
 
 ## 3. Preview 배포와 확인
 
-GitHub Actions의 `Deploy Preview (manual)`(`deploy-preview.yml`)을 `main`에서 실행한다. 마이그레이션 적용 → Worker 배포 순서이며 새 마이그레이션이 없으면 그냥 지나간다. 직접 할 때는 다음과 같다.
+GitHub Actions의 `Deploy Preview (manual)`(`deploy-preview.yml`)을 **작업 브랜치**에서 실행한다(Run workflow → Use workflow from에서 브랜치 선택). Preview는 하나뿐이라 마지막에 배포한 브랜치의 화면이 보인다. 마이그레이션 적용 → Worker 배포 순서이며 새 마이그레이션이 없으면 그냥 지나간다. 직접 할 때는 다음과 같다.
 
 ```
 python3 scripts/check_infra.py
@@ -78,7 +84,7 @@ npx wrangler deploy --env preview
 
 ## 4. Production 배포
 
-`main`에 병합(push)되면 `CI & Deploy (Cloudflare Worker)`의 `verify`가 통과한 뒤 `deploy` job이 자동으로 배포한다. 직접 할 때는 다음과 같다.
+Preview 확인과 사용자의 명시적 승인(§0)이 끝난 PR만 병합한다. `main`에 병합(push)되면 `CI & Deploy (Cloudflare Worker)`의 `verify`가 통과한 뒤 `deploy` job이 자동으로 배포한다. 직접 할 때는 다음과 같다.
 
 ```
 npm ci && npm run build
@@ -99,7 +105,7 @@ npx wrangler deploy --env production
 
 | 이름 | 종류 | 없을 때 |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | 시크릿 | 영수증 인식과 말로 적기가 꺼진다 |
+| `GEMINI_API_KEY` | 시크릿 | 영수증 인식과 말로 적기가 꺼진다. 내 API 키를 등록한 사람만 쓴다(§5.6) |
 | `OCR_ACCESS_CODE` | 시크릿 | 방에 들어온 누구나, 빠른 정산에서는 방 없이 누구나 둘 다 쓴다 |
 | `GEMINI_MODELS` | 변수 | `GEMINI_MODEL`, 그것도 없으면 코드의 기본 체인 |
 | `GEMINI_LIVE_MODEL` | 변수 | 말로 적기의 모델. `gemini-4-live` |
@@ -191,6 +197,20 @@ curl -s -X POST "$BASE/api/voice/token" -H 'X-Client-Version: 6' -H 'Content-Typ
 - 마이크 허용 → "1차 삼겹살 8만 4천 원, 내가 냈고 민수 빼고 균등" → 금액·내용·차수·결제자·빠진 사람이 채워지고 소리가 나지 않는다.
 - 끝내기나 취소를 누르면 휴대폰의 마이크 표시가 꺼진다.
 - 실패하면 `npx wrangler tail`의 `ocr_error` 코드를 본다. `VOICE_HTTP_400`은 묶은 설정이나 모델 이름, `VOICE_HTTP_403`은 키 문제다. 토큰은 받았는데 화면이 "연결하지 못했어요"라면 브라우저 개발자 도구에서 WebSocket의 닫힘 코드를 본다.
+
+### 5.6 내 Gemini API 키
+
+시크릿, 마이그레이션, `wrangler.toml` 설정이 필요 없다. 사용자가 'AI 인식 · 내 API 키'에 자기 키를 등록하면 `GEMINI_API_KEY`와 `OCR_ACCESS_CODE`가 없어도 영수증 인식과 말로 적기를 쓴다. 키가 없는 사람의 흐름은 §5.1~5.5 그대로다. 설계는 `BACKEND_0C.md` §10.5.
+
+- 운영자의 키, 사용 코드, 호출 상한을 쓰지 않는다. 모델 설정(`GEMINI_MODELS`, `GEMINI_LIVE_MODEL`)은 함께 쓴다.
+- 남용은 `API_RATE_LIMITER`(접속 대역당 분당 120회)만 막는다.
+- 사용 코드 시트는 서버에 `GEMINI_API_KEY`와 `OCR_ACCESS_CODE`가 모두 있을 때만 뜬다. 그 밖의 서버에서 키를 처음 등록하려면 로그인해 '내 설정'에서 연다.
+- 확인: 틀린 키로 부르면 403 `GEMINI_KEY_INVALID`가 온다.
+
+```
+curl -s -X POST https://dutchday-preview.aroli77.workers.dev/api/voice/token -H 'X-Client-Version: 6' \
+  -H 'Content-Type: application/json' -H 'X-Gemini-Api-Key: <틀린 키>' -d '{"members":["지영"]}'
+```
 
 ## 6. 운영 조회
 

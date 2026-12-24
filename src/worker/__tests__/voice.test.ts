@@ -52,6 +52,7 @@ async function ask({
   env: target = env,
   method = 'POST',
   version = String(CLIENT_VERSION),
+  own,
 }: {
   body?: unknown;
   code?: string;
@@ -59,6 +60,7 @@ async function ask({
   env?: Env;
   method?: string;
   version?: string;
+  own?: string;
 } = {}): Promise<Reply> {
   const response = await worker.fetch(
     new Request('https://dutchday.test/api/voice/token', {
@@ -68,6 +70,7 @@ async function ask({
         'CF-Connecting-IP': ip,
         'Content-Type': 'application/json',
         ...(code !== undefined && { 'X-OCR-Passcode': code }),
+        ...(own !== undefined && { 'X-Gemini-Api-Key': own }),
       },
       body: method === 'GET' ? null : typeof body === 'string' ? body : JSON.stringify(body),
     }),
@@ -259,5 +262,45 @@ describe('Google 의 오류', () => {
     for (const secret of [KEY, '지영', 'secret detail', 'quota']) {
       expect(logged).not.toContain(secret);
     }
+  });
+});
+
+describe('내 Gemini API 키', () => {
+  /** 진짜 키가 아니다. */
+  const OWN = `AIza${'-own-test-key'.repeat(2)}`;
+
+  it('운영자의 키와 사용 코드 없이 토큰을 만들고 상한을 쓰지 않는다', async () => {
+    const before = await callCount();
+    const ip = newIp();
+    for (let i = 0; i <= OCR_LIMITS.client.minute; i += 1) {
+      const target = i % 2 ? h.env : { ...env, OCR_ACCESS_CODE: CODE };
+      const reply = await ask({ own: OWN, ip, env: target });
+      expect(reply.status).toBe(200);
+      expect(reply.body.token).toBe(TOKEN);
+      expect(JSON.stringify(reply.body)).not.toContain(OWN);
+      expect((calls.at(-1)?.init.headers as Record<string, string>)['x-goog-api-key']).toBe(OWN);
+    }
+    expect(await callCount()).toBe(before);
+  });
+
+  it.each([
+    [401, '', 403, 'GEMINI_KEY_INVALID', '올바르지 않거나 권한이 없어요'],
+    [403, '', 403, 'GEMINI_KEY_INVALID', '올바르지 않거나 권한이 없어요'],
+    [400, 'API_KEY_INVALID', 403, 'GEMINI_KEY_INVALID', '올바르지 않거나 권한이 없어요'],
+    [400, 'other', 502, 'OCR_FAILED', '음성 입력을 시작하지 못했어요'],
+    [429, '', 429, 'GEMINI_KEY_QUOTA', '호출 한도를 초과했어요'],
+  ])('Google %i %s → %i %s', async (status, text, expected, code, message) => {
+    respond = () => Promise.resolve(new Response(`${text} ${OWN}`, { status }));
+    const reply = await ask({ own: OWN });
+    expect([reply.status, reply.body.error.code]).toEqual([expected, code]);
+    expect(reply.body.error.message).toContain(message);
+    expect(JSON.stringify([errors.mock.calls, reply.body])).not.toContain(OWN);
+    expect(JSON.stringify(errors.mock.calls)).toContain(`VOICE_HTTP_${status}`);
+  });
+
+  it('형식이 틀린 키는 400 이고 부르지 않는다', async () => {
+    const reply = await ask({ own: 'has space in the middle' });
+    expect([reply.status, reply.body.error.code]).toEqual([400, 'GEMINI_KEY_INVALID']);
+    expect(calls).toHaveLength(0);
   });
 });

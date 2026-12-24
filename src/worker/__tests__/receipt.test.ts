@@ -892,3 +892,138 @@ describe('방 없는 인식 (빠른 정산)', () => {
     });
   });
 });
+
+describe('내 Gemini API 키 (X-Gemini-Api-Key)', () => {
+  /** 진짜 키가 아니다. */
+  const OWN = `AIza${'-own-test-key'.repeat(2)}`;
+  const CODE = 'test-code';
+  const INVALID = '등록한 Gemini API 키가 올바르지 않거나 권한이 없어요. 키를 확인해 주세요.';
+  const QUOTA = '등록한 API 키의 호출 한도를 초과했어요. 잠시 후 다시 시도해 주세요.';
+
+  const ask = async (
+    path: string,
+    {
+      own = OWN,
+      env: target = h.env,
+      ip = newIp(),
+      headers = {},
+    }: { own?: string; env?: Env; ip?: string; headers?: Record<string, string> } = {},
+  ): Promise<Reply> => {
+    const response = await worker.fetch(
+      new Request(`https://dutchday.test${path}`, {
+        method: 'POST',
+        headers: {
+          'X-Client-Version': String(CLIENT_VERSION),
+          'CF-Connecting-IP': ip,
+          'Content-Type': 'image/jpeg',
+          'X-Gemini-Api-Key': own,
+          ...headers,
+        },
+        body: JPEG,
+      }),
+      target,
+    );
+    return { status: response.status, headers: response.headers, body: await response.json() };
+  };
+  const usage = async (): Promise<number> =>
+    (await count('SELECT COUNT(*) AS n FROM ocr_calls')) +
+    (await count("SELECT COUNT(*) AS n FROM write_ops WHERE request_hash = 'receipt-ocr'"));
+  const sentKey = (index = 0) =>
+    new Headers(calls[index]?.init.headers as Record<string, string>).get('x-goog-api-key');
+
+  it('운영자의 키나 사용 코드가 없어도, 코드가 걸려 있어도 내 키로만 인식한다', async () => {
+    for (const target of [h.env, env, { ...env, OCR_ACCESS_CODE: CODE }]) {
+      calls = [];
+      const reply = await ask('/api/ocr/scan', { env: target });
+      expect(reply.status).toBe(200);
+      expect(reply.body.draft.total).toBe('45000');
+      expect(calls).toHaveLength(1);
+      expect(sentKey()).toBe(OWN);
+      expect(calls[0]?.url).not.toContain(OWN);
+    }
+  });
+
+  it('방의 인식도 내 키로 한다. 초대키는 그대로 필요하고 확정한 방은 부르지 않는다', async () => {
+    const client = await newRoom();
+    const path = `/api/rooms/${client.roomId}/receipt-ocr`;
+    const headers = { 'X-Invite-Key': client.inviteKey };
+    expect((await ask(path)).status).toBe(401);
+    expect(calls).toHaveLength(0);
+    expect((await ask(path, { headers })).status).toBe(200);
+    expect(sentKey()).toBe(OWN);
+    expect(await ocrRows(client)).toBe(0);
+  });
+
+  it('운영자의 분당·하루 상한과 코드 제한을 쓰지 않고, 상한이 찬 주소에서도 쓴다', async () => {
+    const ip = newIp();
+    const keys: string[] = [];
+    const guard = { limit: ({ key }: { key: string }) => (keys.push(key), Promise.reject()) };
+    const target: Env = { ...env, OCR_ACCESS_CODE: CODE, OCR_VERIFY_RATE_LIMITER: guard };
+    const before = await usage();
+    for (let i = 0; i <= OCR_LIMITS.client.minute; i += 1) {
+      expect((await ask('/api/ocr/scan', { ip, env: target })).status).toBe(200);
+    }
+    expect(await usage()).toBe(before);
+    expect(keys).toEqual([]);
+  });
+
+  it('모든 API 가 쓰는 접속 주소별 제한은 적용한다', async () => {
+    const API_RATE_LIMITER = { limit: () => Promise.resolve({ success: false }) };
+    const reply = await ask('/api/ocr/scan', { env: { ...h.env, API_RATE_LIMITER } });
+    expect([reply.status, reply.body.error.code]).toEqual([429, 'RATE_LIMITED']);
+    expect(calls).toHaveLength(0);
+  });
+
+  const invalid = JSON.stringify({ error: { message: `API key not valid. ${OWN}` } });
+  it.each([
+    [401, 'no', 403, 'GEMINI_KEY_INVALID', INVALID, 1],
+    [403, 'no', 403, 'GEMINI_KEY_INVALID', INVALID, 1],
+    // Google 은 틀린 키에 400 으로도 답한다.
+    [400, invalid, 403, 'GEMINI_KEY_INVALID', INVALID, 1],
+    [429, `Quota exceeded ${OWN}`, 429, 'GEMINI_KEY_QUOTA', QUOTA, DEFAULT_GEMINI_MODELS.length],
+  ])(
+    'Google %i 을 알아듣게 알리고 키를 응답과 로그에 남기지 않는다',
+    async (status, text, expected, code, message, attempts) => {
+      respond = () => Promise.resolve(new Response(text, { status }));
+      const reply = await ask('/api/ocr/scan', { env });
+      expect(reply.status).toBe(expected);
+      expect(reply.body.error).toEqual({ code, message });
+      expect(calls).toHaveLength(attempts);
+      expect(calls.every((_, index) => sentKey(index) === OWN)).toBe(true);
+      const seen = JSON.stringify([errors.mock.calls, reply.body, [...reply.headers]]);
+      expect(seen).toContain(`HTTP_${status}`);
+      expect(seen).not.toContain(OWN);
+    },
+  );
+
+  it('키와 관계없는 400 과 연결 실패는 인식 실패로 알리고, 오류 원문의 키를 남기지 않는다', async () => {
+    respond = () => Promise.resolve(new Response('bad image', { status: 400 }));
+    expect((await ask('/api/ocr/scan')).body.error.code).toBe('OCR_FAILED');
+    respond = () => Promise.reject(new TypeError(`failed ${OWN}`));
+    const reply = await ask('/api/ocr/scan');
+    expect([reply.status, reply.body.error.code]).toEqual([502, 'OCR_FAILED']);
+    expect(JSON.stringify([errors.mock.calls, reply.body])).not.toContain(OWN);
+  });
+
+  it.each([
+    ['빈 값', ''],
+    ['짧은 값', 'short'],
+    ['가운데 공백', `${OWN} ${OWN}`],
+    ['탭', `${OWN}\t${OWN}`],
+    ['너무 긴 값', 'k'.repeat(201)],
+    ['ASCII 가 아닌 값', `${OWN}\u00e9`],
+  ])('%s 은 운영자의 키로 넘어가지 않고 400 이다', async (_name, own) => {
+    const reply = await ask('/api/ocr/scan', { own, env });
+    expect(reply.status).toBe(400);
+    expect(reply.body.error).toEqual({ code: 'GEMINI_KEY_INVALID', message: INVALID });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('DB 어디에도 키를 남기지 않는다', async () => {
+    await ask('/api/ocr/scan', { env });
+    for (const table of ['ocr_calls', 'write_ops', 'audit_logs', 'system_meta']) {
+      const { results } = await h.db.prepare(`SELECT * FROM ${table}`).all();
+      expect(JSON.stringify(results)).not.toContain(OWN);
+    }
+  });
+});

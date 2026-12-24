@@ -1,24 +1,21 @@
 import { useState } from 'react';
-import { DEFAULT_MY_NAME, myDefaultName, nameProblem } from '../../lib/quick';
-import { loadRoomDefaults, saveRoomDefaults } from '../../lib/room-defaults';
-import type { RoomDefaults } from '../../lib/room-defaults';
+import { DEFAULT_MY_NAME, nameProblem } from '../../lib/quick';
+import { loadRoomDefaults } from '../../lib/room-defaults';
 import { RoundingHint } from '../components/RoundingHint';
 import { Sheet } from '../components/Sheet';
 import { ErrorText, Segmented, Switch, TextInput } from '../components/ui';
 import { NAME_MAX } from '../../lib/text';
-import { storage } from '../services';
-import { useQuickStore } from '../stores/useQuickStore';
+import { useAccount } from '../hooks';
+import { account, storage } from '../services';
 
 export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
-  const [value, setValue] = useState(() => loadRoomDefaults(storage));
-  const change = (patch: Partial<RoomDefaults>): void => {
-    const next = { ...value, ...patch };
-    saveRoomDefaults(storage, next);
-    setValue(next);
-    useQuickStore.getState().applyDefaults(myDefaultName(value));
-  };
+  // 바꾸거나 다른 기기의 값을 받으면 useAccount 가 다시 그린다.
+  const signedIn = useAccount().username !== null;
+  const value = loadRoomDefaults(storage);
+  const change = account.changeRoomDefaults;
   // 입력 중인 글은 따로 둔다. 쓸 수 있는 이름과 빈 값만 저장한다.
-  const [name, setName] = useState(value.myName);
+  const [typed, setName] = useState<string | null>(null);
+  const name = typed ?? value.myName;
   const [nameError, setNameError] = useState<string | null>(null);
   const rename = (input: string): void => {
     setName(input);
@@ -32,7 +29,11 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
       <p className="text-sm text-sub">
         앞으로 새로 만드는 방에 적용돼요. 이미 만든 방은 바뀌지 않아요.
       </p>
-      <p className="text-sm text-sub">바꾸면 바로 저장돼요. 이 기기에만 저장해요.</p>
+      <p className="text-sm text-sub">
+        {signedIn
+          ? '계정에 암호화해 저장해요. 다른 기기에서도 그대로 이어져요.'
+          : '바꾸면 바로 저장돼요. 이 기기에만 저장해요.'}
+      </p>
       <TextInput
         label="내 기본 이름"
         placeholder={`비워 두면 "${DEFAULT_MY_NAME}"로 표시돼요`}

@@ -1,5 +1,6 @@
 /**
  * 영수증 자동 인식이나 말로 적기를 처음 쓸 때 사용 코드를 받는 시트. 지출 시트 위에 뜬다.
+ * 코드가 없는 사람은 아래 버튼으로 내 API 키 시트를 연다.
  * 코드는 둘이 함께 쓴다. 카메라나 마이크를 켜기 전에 서버에 먼저 확인하고, 틀리면 닫지 않고 바로 알린다.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -7,7 +8,8 @@ import { isSubmitEnter } from '../../../lib/ime';
 import { cleanOcrCode, OCR_CODE_MAX } from '../../../lib/ocr-code';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, INPUT_CLASS } from '../../components/ui';
-import { api } from '../../services';
+import { api, geminiKey } from '../../services';
+import { GeminiKeySheet } from '../GeminiKeySheet';
 import { writeMessage } from './useRoom';
 
 const OCR_CODE_ERROR = '코드가 맞지 않아요. 다시 확인해 주세요.';
@@ -28,6 +30,7 @@ export function OcrCodeSheet({
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(rejected ? OCR_CODE_ERROR : null);
+  const [keySheet, setKeySheet] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const cleaned = cleanOcrCode(code);
@@ -61,44 +64,62 @@ export function OcrCodeSheet({
     }
   };
 
+  /** 키를 등록했으면 코드가 필요 없으므로 함께 닫아 지출 입력으로 돌아간다. */
+  const closeKeySheet = (): void => {
+    setKeySheet(false);
+    if (geminiKey.getSnapshot().value !== '') onClose();
+  };
+
   return (
-    <Sheet
-      title={title}
-      onClose={onClose}
-      footer={
-        <Button variant="primary" disabled={cleaned === '' || busy} onClick={() => void submit()}>
-          {busy ? '확인 중…' : '확인'}
+    <>
+      <Sheet
+        title={title}
+        onClose={onClose}
+        footer={
+          <Button variant="primary" disabled={cleaned === '' || busy} onClick={() => void submit()}>
+            {busy ? '확인 중…' : '확인'}
+          </Button>
+        }
+      >
+        <p>
+          아직 일부 사용자에게만 열려 있어요. 안내받은 사용 코드를 한 번만 입력하면 이 기기에서 바로
+          쓸 수 있어요.
+        </p>
+        <input
+          ref={input}
+          autoFocus
+          type="text"
+          aria-label="사용 코드 입력"
+          placeholder="사용 코드 입력"
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="done"
+          maxLength={OCR_CODE_MAX}
+          readOnly={busy}
+          className={`${INPUT_CLASS} text-ink`}
+          value={code}
+          onChange={(event) => {
+            setCode(event.target.value);
+            setError(null);
+          }}
+          onKeyDown={(event) => {
+            if (isSubmitEnter(event.nativeEvent)) void submit();
+          }}
+        />
+        <ErrorText>{error}</ErrorText>
+        <Button
+          variant="plain"
+          className="px-0! text-sm! tracking-tight text-accent!"
+          aria-haspopup="dialog"
+          disabled={busy}
+          onClick={() => setKeySheet(true)}
+        >
+          사용 코드가 없나요? 내 Gemini API 키 등록하기
         </Button>
-      }
-    >
-      <p>
-        아직 일부 사용자에게만 열려 있어요. 안내받은 사용 코드를 한 번만 입력하면 이 기기에서 바로
-        쓸 수 있어요.
-      </p>
-      <input
-        ref={input}
-        autoFocus
-        type="text"
-        aria-label="사용 코드 입력"
-        placeholder="사용 코드 입력"
-        autoComplete="off"
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-        enterKeyHint="done"
-        maxLength={OCR_CODE_MAX}
-        readOnly={busy}
-        className={`${INPUT_CLASS} text-ink`}
-        value={code}
-        onChange={(event) => {
-          setCode(event.target.value);
-          setError(null);
-        }}
-        onKeyDown={(event) => {
-          if (isSubmitEnter(event.nativeEvent)) void submit();
-        }}
-      />
-      <ErrorText>{error}</ErrorText>
-    </Sheet>
+      </Sheet>
+      {keySheet && <GeminiKeySheet onClose={closeKeySheet} />}
+    </>
   );
 }

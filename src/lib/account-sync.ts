@@ -1,20 +1,31 @@
 /**
- * 로그인한 계정과 이 기기의 최근 방 목록·저장한 계좌·자주 쓰는 참여자를 맞춘다(BACKEND_0C.md §12).
+ * 로그인한 계정과 이 기기의 최근 방 목록·저장한 계좌·자주 쓰는 참여자·새 방 기본 설정·내 Gemini API 키를
+ * 맞춘다(BACKEND_0C.md §12).
  *
  * - 로그인하지 않았으면 아무 요청도 하지 않는다. 방 화면은 늘 이 기기의 목록만 읽는다.
  * - 이 기기에 있던 것은 사용자가 합치기를 고른 때에만 계정에 보낸다. 함께 쓰는 기기에서 남의 방 링크와
  *   계좌가 내 계정에 섞이지 않는다. 합치지 않은 방은 held 에 적어 두고 다시 열어도 보내지 않는다.
- * - 바뀐 방의 표시를 localStorage 에 남기고 보낸다. 연결이 끊겨도 다음에 다시 보낸다.
+ * - 바뀐 방과 새 방 기본 설정의 표시를 localStorage 에 남기고 보낸다. 연결이 끊겨도 다음에 다시 보낸다.
  * - 밀린 변경을 모두 보낸 뒤에 받는다. 그래서 받은 것이 곧 최신이다.
  */
 import { ApiError } from './api';
 import type { ApiClient } from './api';
 import type { AccountView, SyncedRoom } from './api-types';
+import { mergeGeminiKey, remoteGeminiKey } from './gemini-key-store';
+import type { GeminiKeyStore } from './gemini-key-store';
 import { isToken } from './ids';
 import { mergePeople, remotePeople } from './people';
 import type { PeopleStore } from './people';
 import { MAX_RECENT_ROOMS, roomPriority } from './recent-rooms';
 import type { RecentRoom, RecentRooms } from './recent-rooms';
+import {
+  fromSyncedDefaults,
+  hasLocalDefaults,
+  loadRoomDefaults,
+  saveRoomDefaults,
+  toSyncedDefaults,
+} from './room-defaults';
+import type { RoomDefaults } from './room-defaults';
 import { mergeAccounts, remoteAccounts } from './saved-account';
 import type { SavedAccountStore } from './saved-account';
 import { isRecord, safeText, STORAGE_KEYS } from './storage';
@@ -30,8 +41,10 @@ interface SyncState {
   readonly known: readonly string[];
   /** 로그인하기 전부터 이 기기에 있었고 합치기를 고르지 않은 방. */
   readonly held: readonly string[];
-  /** 이 기기의 계좌와 자주 쓰는 참여자를 계정으로 옮겨야 한다. */
+  /** 이 기기의 계좌, 자주 쓰는 참여자, 설정을 계정으로 옮겨야 한다. */
   readonly presets: boolean;
+  /** 새 방 기본 설정을 보내야 한다. */
+  readonly defaults: boolean;
   /** 마지막으로 모두 맞춘 시각. */
   readonly syncedAt: number | null;
 }
@@ -52,6 +65,8 @@ export interface AccountSnapshot {
   readonly heldRooms: number;
   /** 이 기기에만 있는 계좌나 자주 쓰는 참여자가 있다. */
   readonly localPresets: boolean;
+  /** 이 기기에만 있는 새 방 기본 설정이나 API 키가 있다. */
+  readonly localSettings: boolean;
   /** 이 기기의 데이터를 지운 횟수. 바뀌면 화면을 새로 그린다. */
   readonly wipes: number;
 }
@@ -62,6 +77,7 @@ export interface AccountSyncOptions {
   readonly rooms: RecentRooms;
   readonly savedAccounts: SavedAccountStore;
   readonly people: PeopleStore;
+  readonly geminiKey: GeminiKeyStore;
   /** 서버가 준 표시용 쿠키가 있는지. */
   readonly hasSession: () => boolean;
   /** 표시용 쿠키를 지운다. 세션 쿠키는 HttpOnly 라 서버만 지울 수 있다. */
@@ -100,12 +116,16 @@ const isRejected = (error: unknown): boolean =>
   error.status < 500 &&
   ![401, 426, 429].includes(error.status);
 
+/** 이름을 입력하는 동안 글자마다 보내지 않는다. */
+const DEFAULTS_DELAY_MS = 500;
+
 export function createAccountSync({
   api,
   storage,
   rooms,
   savedAccounts,
   people,
+  geminiKey,
   hasSession,
   forgetSession,
   wipe,
@@ -116,6 +136,9 @@ export function createAccountSync({
   let running = 0;
   let wipes = 0;
   let hasRecoveryCode: boolean | null = null;
+  let defaultsTimer: ReturnType<typeof setTimeout> | undefined;
+  // 앱을 닫은 사이 로그인이 끝났으면 계정의 설정을 쓰지 않는다.
+  if (!hasSession()) storage.remove(STORAGE_KEYS.accountDefaults);
 
   const read = (): SyncState | null => {
     if (!hasSession()) return null;
@@ -129,6 +152,7 @@ export function createAccountSync({
       held: tokens(value.held),
       // 예전 화면은 로그인한 기기에도 계좌를 적어 두었다(account 표시). 계정으로 옮기고 기기에서 지운다.
       presets: value.presets === true || typeof value.account === 'boolean',
+      defaults: value.defaults === true,
       syncedAt: typeof value.syncedAt === 'number' ? value.syncedAt : null,
     };
   };
@@ -139,12 +163,16 @@ export function createAccountSync({
     return {
       username: state?.username ?? null,
       waiting:
-        state !== null && (state.saved.length > 0 || state.removed.length > 0 || state.presets),
+        state !== null &&
+        (state.saved.length > 0 || state.removed.length > 0 || state.presets || state.defaults),
       busy: running > 0,
       syncedAt: state?.syncedAt ?? null,
       hasRecoveryCode: state ? hasRecoveryCode : null,
       heldRooms: held.length > 0 ? rooms.list().filter((r) => held.includes(r.roomId)).length : 0,
       localPresets: savedAccounts.hasLocal() || people.hasLocal(),
+      localSettings:
+        geminiKey.hasLocal() ||
+        (storage.read(STORAGE_KEYS.accountDefaults) === null && hasLocalDefaults(storage)),
       wipes,
     };
   };
@@ -162,7 +190,21 @@ export function createAccountSync({
   };
 
   const hasLocalData = (): boolean =>
-    rooms.list().length > 0 || savedAccounts.hasLocal() || people.hasLocal();
+    rooms.list().length > 0 ||
+    savedAccounts.hasLocal() ||
+    people.hasLocal() ||
+    geminiKey.hasLocal() ||
+    hasLocalDefaults(storage);
+
+  /** 다른 계정으로 바뀌거나 로그아웃했다. 계정에서 받은 값을 잊는다. */
+  const forgetAccountData = (): void => {
+    storage.remove(STORAGE_KEYS.accountDefaults);
+    hasRecoveryCode = null;
+    savedAccounts.reset();
+    people.reset();
+    geminiKey.reset();
+    notify();
+  };
 
   /** 로그인한 직후. merge 면 이 기기에 있던 것을 모두 보낼 것으로, 아니면 이 기기에만 둘 것으로 적는다. */
   const begin = (username: string, merge: boolean): void => {
@@ -174,22 +216,17 @@ export function createAccountSync({
       known: [],
       held: merge ? [] : here,
       presets: merge,
+      defaults: false,
       syncedAt: null,
     };
     storage.write(STORAGE_KEYS.accountSync, state);
-    hasRecoveryCode = null;
-    savedAccounts.reset();
-    people.reset();
-    notify();
+    forgetAccountData();
   };
 
   /** 이 기기의 목록은 그대로 둔다. */
   const end = (): void => {
     storage.remove(STORAGE_KEYS.accountSync);
-    hasRecoveryCode = null;
-    savedAccounts.reset();
-    people.reset();
-    notify();
+    forgetAccountData();
   };
 
   /** 서버가 확실히 거절한 변경은 버린다(기기에는 남는다). 나머지 실패는 그대로 던진다. */
@@ -236,6 +273,20 @@ export function createAccountSync({
     }
   };
 
+  const pushDefaults = async (): Promise<void> => {
+    while (read()?.defaults === true) {
+      const current = () => toSyncedDefaults(loadRoomDefaults(storage));
+      const sent = current();
+      await settle(api.putSettings({ room_defaults: sent }));
+      // 보내는 사이에 또 바꿨으면 표시를 남겨 한 번 더 보낸다.
+      if (JSON.stringify(current()) === JSON.stringify(sent)) update(() => ({ defaults: false }));
+    }
+  };
+  const push = async (): Promise<void> => {
+    await pushRooms();
+    await pushDefaults();
+  };
+
   const apply = (view: AccountView): void => {
     const state = read();
     if (!state) return;
@@ -266,6 +317,11 @@ export function createAccountSync({
     hasRecoveryCode = view.has_recovery_code;
     savedAccounts.setRemote(remoteAccounts(view));
     people.setRemote(remotePeople(view));
+    geminiKey.setRemote(remoteGeminiKey(view));
+    const defaults = view.settings?.room_defaults;
+    if (defaults && !state.defaults) {
+      storage.write(STORAGE_KEYS.accountDefaults, fromSyncedDefaults(defaults));
+    }
     const hostKeys = new Map(view.rooms.map((room) => [room.room_id, room.host_key]));
     update((latest) => ({
       username: view.username,
@@ -284,6 +340,16 @@ export function createAccountSync({
     // 읽지 못한 계정의 값을 이 기기의 값으로 덮지 않는다.
     if (!savedAccounts.getSnapshot().unreadable) await savedAccounts.moveToAccount(mergeAccounts);
     if (!people.getSnapshot().unreadable) await people.moveToAccount(mergePeople);
+    if (!geminiKey.getSnapshot().unreadable) {
+      await geminiKey.moveToAccount(mergeGeminiKey);
+      // 계정에 이미 저장한 설정이 있으면 계정의 것을 쓴다.
+      const moving =
+        hasLocalDefaults(storage) && storage.read(STORAGE_KEYS.accountDefaults) === null;
+      if (moving) {
+        storage.write(STORAGE_KEYS.accountDefaults, loadRoomDefaults(storage));
+        update(() => ({ defaults: true }));
+      }
+    }
     update(() => ({ presets: false }));
   };
 
@@ -315,14 +381,14 @@ export function createAccountSync({
         if (wipes !== started || !hasSession()) return;
         begin(username, false);
       }
-      await pushRooms();
+      await push();
       if (pull || read()?.presets === true) {
         const view = await api.getAccount();
         if (wipes !== started) return;
         apply(view);
         await movePresets();
-        // 받아 보니 다시 보내야 하는 방(계정의 값이 깨진 방)이 있을 수 있다.
-        await pushRooms();
+        // 받아 보니 다시 보내야 하는 것(계정의 값이 깨진 방, 옮긴 설정)이 있을 수 있다.
+        await push();
       }
       update(() => ({ syncedAt: now() }));
     } catch (error) {
@@ -365,9 +431,11 @@ export function createAccountSync({
   });
   savedAccounts.onExpired(end);
   people.onExpired(end);
+  geminiKey.onExpired(end);
   // 로그인하지 않은 동안 저장한 것도 합칠 수 있는 데이터다.
   savedAccounts.subscribe(notify);
   people.subscribe(notify);
+  geminiKey.subscribe(notify);
 
   const enter = <T extends { username: string }>(
     request: () => Promise<T>,
@@ -396,6 +464,20 @@ export function createAccountSync({
       const pending = state.saved.includes(roomId);
       if (pending) return running > 0 ? 'saving' : 'local';
       return state.known.includes(roomId) && !state.held.includes(roomId) ? 'saved' : 'local';
+    },
+    /** 로그인했으면 계정에도 저장한다. 연결이 없으면 표시가 남아 다음에 보낸다. */
+    changeRoomDefaults(patch: Partial<RoomDefaults>): void {
+      const next = { ...loadRoomDefaults(storage), ...patch };
+      if (read()) {
+        storage.write(STORAGE_KEYS.accountDefaults, next);
+        update(() => ({ defaults: true }));
+        clearTimeout(defaultsTimer);
+        defaultsTimer = setTimeout(() => background(false), DEFAULTS_DELAY_MS);
+      } else {
+        storage.remove(STORAGE_KEYS.accountDefaults);
+        saveRoomDefaults(storage, next);
+      }
+      notify();
     },
     /** 앱을 열거나 다시 볼 때 부른다. */
     refresh(): void {
@@ -443,8 +525,8 @@ export function createAccountSync({
     /** forget 이면 이 기기의 데이터도 지운다. 계정에 모두 보낸 뒤에만 지운다. */
     signOut: ({ forget }: { forget: boolean }): Promise<void> =>
       enqueue(async () => {
-        if (forget) await pushRooms();
-        else await pushRooms().catch(() => {});
+        if (forget) await push();
+        else await push().catch(() => {});
         await api.signOut();
         if (forget) {
           wipes += 1;
