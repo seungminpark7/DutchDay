@@ -81,8 +81,8 @@ async function capture(
   source.connect(node);
   // 출력에 이어야 처리가 도는 브라우저가 있다. 두 노드 모두 소리를 내보내지 않으므로 조용하다.
   node.connect(context.destination);
-  // iOS 는 마이크를 쓰는 동안 재생을 허락한다. 멈춘 채로 시작했을 때만 깨운다.
-  if (context.state === 'suspended') await context.resume().catch(() => {});
+  // iOS 는 멈춘 채로 시작할 수 있다. resume 이 끝나지 않는 경우가 있어 기다리지 않는다.
+  if (context.state === 'suspended') void context.resume().catch(() => {});
 }
 
 function parseMessage(data: unknown): Record<string, unknown> {

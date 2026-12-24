@@ -48,10 +48,12 @@ class FakeSocket {
 let track: { stop: ReturnType<typeof vi.fn>; addEventListener: ReturnType<typeof vi.fn> };
 let contexts: { closed: boolean }[];
 let speak: (length?: number) => void;
+let contextState: string;
 let getUserMedia: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   FakeSocket.last = null;
+  contextState = 'running';
   contexts = [];
   track = { stop: vi.fn(), addEventListener: vi.fn() };
   getUserMedia = vi.fn(() => Promise.resolve({ getTracks: () => [track] }));
@@ -63,7 +65,8 @@ beforeEach(() => {
   vi.stubGlobal(
     'AudioContext',
     class {
-      state = 'running';
+      state = contextState;
+      resume = () => new Promise<void>(() => {});
       sampleRate = 16_000;
       destination = node;
       closed = false;
@@ -161,6 +164,14 @@ it('연결되기 전에 끝내도 들은 것을 모두 보낸다. 함수 없이 
   expect(live.kinds()).toEqual(['setup', 'activityStart', 'audio', 'activityEnd']);
   live.reply({ serverContent: { turnComplete: true } });
   await expect(session.result).resolves.toBeNull();
+});
+
+it('멈춘 채 시작한 AudioContext 의 resume 이 끝나지 않아도 듣기를 시작한다', async () => {
+  contextState = 'suspended';
+  const { session, onRecording } = start();
+  await socket();
+  expect(onRecording).toHaveBeenCalledOnce();
+  session.cancel();
 });
 
 it('권한 거부, 마이크 없음, 지원하지 않는 브라우저는 토큰을 쓰지 않는다', async () => {
