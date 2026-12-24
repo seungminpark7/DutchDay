@@ -92,8 +92,9 @@ export function ReceiptScan({
     else open(source);
   };
 
+  // AutoFill 의 격자에 바로 놓인다. 버튼 둘은 첫 줄, 나머지는 order-1 로 아래 줄 전체를 쓴다.
   return (
-    <div className="flex flex-col gap-1">
+    <>
       {(
         [
           ['camera', '영수증 사진', camera, RECEIPT_INPUT],
@@ -114,35 +115,37 @@ export function ReceiptScan({
           }}
         />
       ))}
-      <div className="flex gap-2">
-        {(
-          [
-            ['camera', '영수증 촬영', Camera],
-            ['photo', '사진 선택', Image],
-          ] as const
-        ).map(([source, label, Icon]) => (
-          <Button
-            key={source}
-            className="flex flex-1 items-center justify-center gap-2 px-2!"
-            disabled={busy || paused}
-            onClick={() => start(source)}
-          >
-            <Icon aria-hidden size={20} className="shrink-0" />
-            {label}
-          </Button>
-        ))}
-      </div>
-      {busy && (
-        <p role="status" className="font-semibold">
-          영수증을 읽는 중…
-        </p>
+      {(
+        [
+          ['camera', '영수증 촬영', Camera],
+          ['photo', '사진 선택', Image],
+        ] as const
+      ).map(([source, label, Icon]) => (
+        <Button
+          key={source}
+          className="flex items-center justify-center gap-1.5 px-1! whitespace-nowrap"
+          disabled={busy || paused}
+          onClick={() => start(source)}
+        >
+          <Icon aria-hidden size={20} className="shrink-0" />
+          {label}
+        </Button>
+      ))}
+      {(busy || verified || error !== null) && (
+        <div className="order-1 col-span-full flex flex-col gap-1">
+          {busy && (
+            <p role="status" className="font-semibold">
+              영수증을 읽는 중…
+            </p>
+          )}
+          {verified && !busy && (
+            <p role="status" className="text-sm font-semibold text-receive">
+              코드를 확인했어요. 화면이 열리지 않으면 버튼을 다시 눌러 주세요.
+            </p>
+          )}
+          <ErrorText>{error}</ErrorText>
+        </div>
       )}
-      {verified && !busy && (
-        <p role="status" className="text-sm font-semibold text-receive">
-          코드를 확인했어요. 화면이 열리지 않으면 버튼을 다시 눌러 주세요.
-        </p>
-      )}
-      <ErrorText>{error}</ErrorText>
       {asking && (
         <OcrCodeSheet
           title="영수증 자동 인식 (시범 기능)"
@@ -156,6 +159,6 @@ export function ReceiptScan({
           }}
         />
       )}
-    </div>
+    </>
   );
 }

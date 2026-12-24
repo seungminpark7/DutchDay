@@ -2,6 +2,7 @@ import { Smartphone } from 'lucide-react';
 import { useState, useSyncExternalStore } from 'react';
 import { Sheet } from '../components/Sheet';
 import { Button } from '../components/ui';
+import { isIos } from '../install';
 import { install } from '../services';
 
 const GUIDES = [
@@ -18,7 +19,12 @@ const GUIDES = [
   },
   {
     browser: '아이폰 Safari',
-    steps: ['아래쪽 공유 버튼을 눌러요', '‘홈 화면에 추가’를 눌러요'],
+    safari: true,
+    steps: [
+      'Safari 하단(또는 ‘⋯’ 메뉴)의 공유 버튼(□↑)을 눌러요',
+      '공유 메뉴에서 ‘더 보기(∨)’를 누르거나 위로 올려 ‘홈 화면에 추가’를 눌러요',
+      '‘웹 앱으로 열기’가 켜져 있는지 확인하고 오른쪽 위 ‘추가’를 눌러요',
+    ],
     note: '추가한 앱에는 Safari의 최근 정산 방이 보이지 않을 수 있어요. 로그인하거나 방 링크로 다시 들어가면 이어져요.',
   },
 ];
@@ -28,6 +34,10 @@ export function InstallGuide() {
   const state = useSyncExternalStore(install.subscribe, install.getState);
   const [open, setOpen] = useState(false);
   if (state === 'hidden') return null;
+  // 아이폰·아이패드에서는 Safari 방법을 맨 위에 둔다.
+  const guides = isIos(navigator)
+    ? [...GUIDES].sort((a, b) => Number(b.safari ?? false) - Number(a.safari ?? false))
+    : GUIDES;
   return (
     <>
       <Button
@@ -43,7 +53,7 @@ export function InstallGuide() {
             쓰고 있는 브라우저의 방법을 따라 해 주세요. 카카오톡처럼 앱 안에서 열었다면 먼저
             Chrome이나 Safari로 열어 주세요.
           </p>
-          {GUIDES.map(({ browser, steps, note }) => (
+          {guides.map(({ browser, steps, note }) => (
             <section key={browser} className="rounded-xl bg-page p-3">
               <h3 className="font-bold">{browser}</h3>
               <ol className="mt-1 flex list-decimal flex-col gap-1 pl-5">

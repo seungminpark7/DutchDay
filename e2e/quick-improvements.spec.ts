@@ -109,7 +109,9 @@ test('빠른 정산: 사용 코드를 확인한 뒤 영수증으로 내용과 �
   await openQuick(page);
   const photo = { name: 'r.png', mimeType: 'image/png', buffer: await page.screenshot() };
   await expect(page.getByRole('button', { name: '사진 선택' })).toBeVisible();
-  await expect(page.getByText('사진은 인식을 위해 Google AI로 전송되며')).toBeVisible();
+  await expect(
+    page.getByText('사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요.'),
+  ).toBeVisible();
   await expectCleanLayout(page, '빠른 정산 · 영수증 버튼');
 
   await page.getByRole('button', { name: '영수증 촬영' }).click();

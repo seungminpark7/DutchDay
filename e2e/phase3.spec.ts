@@ -168,7 +168,7 @@ test('영수증: 키가 없는 서버에서는 버튼이 없고, 인식 결과�
   await page.getByRole('button', { name: '지출 추가' }).click();
 
   await expect(addSheet).toContainText(
-    '사진은 인식을 위해 Google AI로 전송되며 저장되지 않습니다.',
+    '사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요.',
   );
   const chooser = page.waitForEvent('filechooser');
   await scanButton.click();

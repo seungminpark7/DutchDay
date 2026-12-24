@@ -17,6 +17,14 @@ type InstallWindow = Pick<Window, 'addEventListener' | 'matchMedia'> & {
   readonly navigator: object;
 };
 
+/** iPhone·iPad. iPadOS 의 Safari 는 Mac 이라고 알려서 터치 지점 수로 가른다. */
+export function isIos({
+  userAgent,
+  maxTouchPoints,
+}: Pick<Navigator, 'userAgent' | 'maxTouchPoints'>): boolean {
+  return /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+}
+
 export function createInstallFlow(target: InstallWindow) {
   const standalone = target.matchMedia('(display-mode: standalone)');
   /** iOS Safari 만 주는 값. */

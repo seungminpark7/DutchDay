@@ -228,3 +228,19 @@ export async function expectCleanLayout(page: Page, screen: string): Promise<voi
   expect.soft(found.overflow, `${screen}: 가로 넘침`).toEqual([]);
   expect.soft(found.small, `${screen}: 44px 미만 터치 영역`).toEqual([]);
 }
+
+/** 영수증 인식과 말로 적기를 켠 서버처럼 답하게 한다. */
+export const quickStatus = (page: Page, requiresCode: boolean) =>
+  page.route('**/api/ocr/status', (route) =>
+    route.fulfill({
+      json: { ocr_enabled: true, voice_enabled: true, ocr_requires_code: requiresCode },
+    }),
+  );
+export const roomStatus = (page: Page) =>
+  page.route(/\/api\/rooms\/[\w-]+$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const json = { ...((await response.json()) as object), ocr_enabled: true, voice_enabled: true };
+    return route.fulfill({ response, json });
+  });
