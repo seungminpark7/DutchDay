@@ -28,6 +28,7 @@ import {
   confirmIn,
   lockRoom,
   openQuick,
+  manageMember,
 } from './helpers';
 import type { Room } from './helpers';
 
@@ -300,6 +301,8 @@ test('4) 총무 키는 주소창에서 지워지고, 초대 키로는 총무 작
   ]) {
     await expect(settings.getByRole('button', { name, exact: true })).toHaveCount(0);
   }
+  // 고칠 수 있는 항목이 없으면 '관리'도 없다.
+  await expect(settings.getByRole('button', { name: / (관리|닫기)$/ })).toHaveCount(0);
 
   const before = await roomView(host, room);
   const [me, other] = before.members;
@@ -367,7 +370,7 @@ test('5) 계좌와 카카오페이 링크는 가려서 보내고 저장소에 �
   const room = await newRoom(host);
   await addExpense(host, '30000', '저녁');
   const settings = await openSettings(host);
-  const me = settings.getByRole('listitem', { name: '지영' });
+  const me = await manageMember(settings, '지영');
   await me.getByRole('button', { name: '계좌 · 카카오페이 등록' }).click();
   await me.getByLabel('은행').selectOption('국민');
   await me.getByLabel('계좌번호').fill(FAKE_ACCOUNT);

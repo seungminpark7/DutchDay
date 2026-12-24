@@ -216,7 +216,7 @@ test('정산표 이미지: 잔액 0 은 주고받을 돈 없음, 다 보낸 사�
     await page.getByRole('button', { name: '표(이미지) 공유' }).click();
     const card = page.getByRole('dialog', { name: '정산표 이미지' });
     await expect(card.getByRole('img', { name: '정산표 이미지 미리보기' })).toBeVisible();
-    await card.getByRole('button', { name: '닫기' }).click();
+    await card.getByRole('button', { name: '닫기', exact: true }).click();
     return drawn();
   };
   const before = await share();

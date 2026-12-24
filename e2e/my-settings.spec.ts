@@ -49,7 +49,7 @@ test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 �
   await saved.getByRole('button', { name: /삭제$/ }).click();
   await confirmIn(accounts, '지우기');
   await expect(saved).toHaveCount(0);
-  await accounts.getByRole('button', { name: '닫기' }).click();
+  await accounts.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(accounts).toBeHidden();
 
   await menu.getByRole('button', { name: '자주 쓰는 참여자 · 그룹' }).click();
@@ -57,7 +57,7 @@ test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 �
   await people.getByLabel('저장할 이름').fill('민수');
   await people.getByLabel('저장할 이름').press('Enter');
   await expect(people.getByRole('list', { name: '저장한 참여자' })).toContainText('민수');
-  await people.getByRole('button', { name: '닫기' }).click();
+  await people.getByRole('button', { name: '닫기', exact: true }).click();
 
   await menu.getByRole('button', { name: '새 방 기본 설정' }).click();
   const defaults = page.getByRole('dialog', { name: '새 방 기본 설정' });
@@ -68,10 +68,10 @@ test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 �
   await defaults.getByRole('button', { name: '올림', exact: true }).click();
   await defaults.getByRole('switch', { name: /^송금 횟수 줄이기/ }).click();
   await defaults.getByRole('switch', { name: /^참여자 지출 총무 승인/ }).click();
-  await defaults.getByRole('button', { name: '닫기' }).click();
+  await defaults.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(defaults).toBeHidden();
   await expectCleanLayout(page, '계정 시트 · 내 설정');
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
 
   await createRoom(page);
   const settings = await openSettings(page);

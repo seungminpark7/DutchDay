@@ -18,6 +18,7 @@ import {
   storageDump,
   confirmIn,
   lockRoom,
+  manageMember,
 } from './helpers';
 
 const box = async (target: Locator) => {
@@ -33,7 +34,7 @@ async function turnOnApproval(page: Page): Promise<void> {
   await toggle.click();
   await settings.getByRole('button', { name: '방 설정 저장' }).click();
   await expect(settings.getByText('저장했어요.')).toBeVisible();
-  await settings.getByRole('button', { name: '닫기' }).click();
+  await settings.getByRole('button', { name: '닫기', exact: true }).click();
 }
 
 test('총무 승인: 참여자 지출은 대기 → 확정 막힘 → 승인하면 정산, 반려하면 삭제', async ({
@@ -51,7 +52,7 @@ test('총무 승인: 참여자 지출은 대기 → 확정 막힘 → 승인하�
   await guest.getByRole('button', { name: '지출 추가' }).click();
   const sheet = guest.getByRole('dialog', { name: '지출 추가' });
   await expect(sheet).toContainText('이 방은 총무가 승인한 지출만 정산에 넣어요.');
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   await addExpense(guest, '9000', '택시');
   await expect(guest.getByText('저장했어요. 총무가 승인하면 정산에 들어가요.')).toBeVisible();
   await addExpense(guest, '6000', '간식');
@@ -134,7 +135,7 @@ test('이 기기에 계좌 저장하기: 켜고 저장할 때만 남고, 불러�
   });
   const openForm = async (name: '계좌 · 카카오페이 등록' | '계좌 · 카카오페이 수정') => {
     const settings = await openSettings(page);
-    const me = settings.getByRole('listitem', { name: '지영' });
+    const me = await manageMember(settings, '지영');
     await me.getByRole('button', { name }).click();
     return me;
   };

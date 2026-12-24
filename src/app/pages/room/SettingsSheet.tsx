@@ -21,6 +21,7 @@ import { RoundingHint } from '../../components/RoundingHint';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, Segmented, Switch, TextInput } from '../../components/ui';
 import { useAccount, useRoomSave } from '../../hooks';
+import { leaveSheetHistory, replaceSheetUrl } from '../../sheet-history';
 import { api, appUrl, reissues, rooms, storage } from '../../services';
 import { showToast } from '../../toasts';
 import { MemberSettings } from './MemberSettings';
@@ -176,11 +177,7 @@ function LinkSection({ session }: { session: RoomSession }) {
     try {
       await reissueKeys({ api, rooms, reissues }, roomId, keys, view.room.version, target);
       // 주소에 남은 옛 키를 지운다. 새 키는 저장돼 있다.
-      window.history.replaceState(
-        window.history.state,
-        '',
-        `${window.location.pathname}${window.location.search}#/room/${roomId}`,
-      );
+      replaceSheetUrl(`${window.location.pathname}${window.location.search}#/room/${roomId}`);
       setDone(target);
       reload();
     } catch (caught) {
@@ -268,6 +265,7 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
         current = progress;
         setPlan(progress);
       });
+      await leaveSheetHistory();
       await navigate(`/room/${current.roomId}`);
     } catch (caught) {
       setPlan(current);
@@ -332,6 +330,7 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
     reissues.remove(roomId);
     createExpenseDrafts(storage, roomId).clearAll();
     showToast('방을 삭제했어요.');
+    await leaveSheetHistory();
     await navigate('/', { replace: true });
   };
 

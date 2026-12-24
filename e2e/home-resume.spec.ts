@@ -32,7 +32,7 @@ test('홈에서 빠른 정산에 다시 들어오면 이어서 할지 새로 시
   await expect(sheet(page)).toContainText('4명 · 지출 1건 · 총 12,000원');
   await expect(sheet(page)).toContainText('이어서 계산할까요, 새로 시작할까요?');
   await expectCleanLayout(page, '홈 · 하던 정산');
-  await sheet(page).getByRole('button', { name: '닫기' }).click();
+  await sheet(page).getByRole('button', { name: '닫기', exact: true }).click();
   await expect(sheet(page)).toHaveCount(0);
   await expect(card(page)).toBeVisible();
 

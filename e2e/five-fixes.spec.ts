@@ -16,6 +16,7 @@ import {
   openTab,
   PAY_LINK,
   watchErrors,
+  manageMember,
 } from './helpers';
 
 const CHECKBOX = '내 대표 계좌 함께 넣기 (국민 ···0000)';
@@ -81,7 +82,7 @@ test('새 방: 대표 계좌가 기본으로 함께 저장되고, 끄면 저장�
   await expectCleanLayout(page, '홈 · 새 방');
   await createRoom(page);
   let settings = await openSettings(page);
-  let me = settings.getByRole('listitem', { name: '지영' });
+  let me = await manageMember(settings, '지영');
   await expect(me).toContainText('국민 ****0000 · 김지영 · 카카오페이');
   await expect(me.getByRole('button', { name: QUICK_FILL })).toHaveCount(0);
 
@@ -93,7 +94,7 @@ test('새 방: 대표 계좌가 기본으로 함께 저장되고, 끄면 저장�
   await page.getByRole('button', { name: '방 만들기' }).click();
   await expect(page.getByRole('tablist')).toBeVisible();
   settings = await openSettings(page);
-  me = settings.getByRole('listitem', { name: '지영' });
+  me = await manageMember(settings, '지영');
   await expect(me).toContainText('계좌 없음');
 
   // 한 번 눌러 바로 넣는다.
@@ -128,7 +129,7 @@ test('정산 확정은 총무의 정산 현황 맨 아래에 있고 설정과 �
   const settings = await openSettings(page);
   await expect(settings.getByRole('button', { name: '정산 확정하기' })).toHaveCount(0);
   await expect(settings.getByRole('button', { name: '방 즉시 삭제' })).toBeVisible();
-  await settings.getByRole('button', { name: '닫기' }).click();
+  await settings.getByRole('button', { name: '닫기', exact: true }).click();
 
   const [context, guest] = await newPhone(browser);
   await allowClipboard(context, browserName);

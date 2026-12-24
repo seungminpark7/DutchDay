@@ -45,7 +45,7 @@ describe('홈의 빠른 정산 카드', () => {
     expect(screen.getByText('빠른 정산 화면')).toBeTruthy();
   });
 
-  it('지출 없이 참여자만 2명 이상이어도 묻고, 지우고 새로 시작하면 참여자를 비운다', () => {
+  it('지출 없이 참여자만 2명 이상이어도 묻고, 지우고 새로 시작하면 참여자를 비운다', async () => {
     addFriends();
     open();
     expect(screen.getByRole('link', { name: /빠른 정산/ }).textContent).toContain(
@@ -56,11 +56,11 @@ describe('홈의 빠른 정산 카드', () => {
     expect(sheet.textContent).toContain('4명 · 아직 지출 없음');
     expect(sheet.textContent).not.toContain('지출 0건');
     press('지우고 새로 시작');
-    expect(screen.getByText('빠른 정산 화면')).toBeTruthy();
+    expect(await screen.findByText('빠른 정산 화면')).toBeTruthy();
     expect(useQuickStore.getState().draft.members).toHaveLength(1);
   });
 
-  it('지출이 있으면 요약을 보여 주고, 이어서 하면 초안을 남긴다', () => {
+  it('지출이 있으면 요약을 보여 주고, 이어서 하면 초안을 남긴다', async () => {
     expect(addExpense()).toBeNull();
     open();
     openQuick();
@@ -68,16 +68,16 @@ describe('홈의 빠른 정산 카드', () => {
     expect(sheet.textContent).toContain('1명 · 지출 1건 · 총 12,000원');
     expect(sheet.textContent).toContain('이어서 계산할까요, 새로 시작할까요?');
     press('이어서 하기');
-    expect(screen.getByText('빠른 정산 화면')).toBeTruthy();
+    expect(await screen.findByText('빠른 정산 화면')).toBeTruthy();
     expect(useQuickStore.getState().draft.expenses).toHaveLength(1);
   });
 
-  it('지우고 새로 시작하면 초안을 비우고 들어간다', () => {
+  it('지우고 새로 시작하면 초안을 비우고 들어간다', async () => {
     addExpense();
     open();
     openQuick();
     press('지우고 새로 시작');
-    expect(screen.getByText('빠른 정산 화면')).toBeTruthy();
+    expect(await screen.findByText('빠른 정산 화면')).toBeTruthy();
     expect(useQuickStore.getState().draft.expenses).toEqual(createDraft().expenses);
   });
 
