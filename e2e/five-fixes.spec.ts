@@ -1,0 +1,192 @@
+/** 금액 맞춤 설명, 요약 복사의 계좌, 대표 계좌 연동, 확정 위치, 반려 확인. */
+import { expect, test } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import {
+  addExpense,
+  allowClipboard,
+  confirmIn,
+  createRoom,
+  expectCleanLayout,
+  expenseRow,
+  FAKE_ACCOUNT,
+  joinRoom,
+  newPhone,
+  openQuick,
+  openSettings,
+  openTab,
+  PAY_LINK,
+  watchErrors,
+} from './helpers';
+
+const CHECKBOX = '내 대표 계좌 함께 넣기 (국민 ···0000)';
+const QUICK_FILL = '대표 계좌 바로 넣기';
+
+/** 로그인하지 않은 사람이 이 기기에 저장해 둔 대표 계좌. */
+const saveAccount = (page: Page) =>
+  page.addInitScript(
+    ([accountNo, kakaopayLink]) => {
+      localStorage.setItem(
+        'dutchday:saved-account:v1',
+        JSON.stringify([{ bank: '국민', accountNo, holder: '김지영', kakaopayLink }]),
+      );
+    },
+    [FAKE_ACCOUNT, PAY_LINK],
+  );
+
+/** 글이 한 줄에 그려졌는지. */
+async function expectOneLine(line: Locator): Promise<void> {
+  await expect(line).toBeVisible();
+  const rows = await line.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+  });
+  expect(rows, (await line.textContent()) ?? '').toBe(1);
+}
+
+const HINT = /^(1원 단위에서는|가장 가까운|\d+원 미만)/;
+
+test('금액 맞춤 설명은 단위와 방식을 따라가고 한 줄이다', async ({ page }) => {
+  await createRoom(page);
+  const settings = await openSettings(page);
+  const hint = settings.getByText(HINT);
+  await expect(hint).toHaveText('1원 단위에서는 끝자리 맞춤 없이 정확히 나눠요.');
+  for (const unit of ['10원', '100원', '1000원']) {
+    await settings.getByRole('button', { name: unit, exact: true }).click();
+    for (const mode of ['반올림', '내림', '올림']) {
+      await settings.getByRole('button', { name: mode, exact: true }).click();
+      await expect(hint).toContainText(unit);
+      await expectOneLine(hint);
+    }
+  }
+  await expectCleanLayout(page, '방 설정 · 금액 맞춤');
+
+  await page.goto('/#/quick');
+  await openQuick(page);
+  await page.getByRole('button', { name: '100원', exact: true }).click();
+  await expect(page.getByText(HINT)).toHaveText(
+    '가장 가까운 100원 단위로 맞춰요. (예: 1,250원 → 1,300원)',
+  );
+  await expectOneLine(page.getByText(HINT));
+  await expectCleanLayout(page, '빠른 정산 · 금액 맞춤');
+});
+
+test('새 방: 대표 계좌가 기본으로 함께 저장되고, 끄면 저장하지 않는다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await saveAccount(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: /여행·모임 정산 방/ }).click();
+  await expect(page.getByRole('checkbox', { name: CHECKBOX })).toBeChecked();
+  await expectCleanLayout(page, '홈 · 새 방');
+  await createRoom(page);
+  let settings = await openSettings(page);
+  let me = settings.getByRole('listitem', { name: '지영' });
+  await expect(me).toContainText('국민 ****0000 · 김지영 · 카카오페이');
+  await expect(me.getByRole('button', { name: QUICK_FILL })).toHaveCount(0);
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /여행·모임 정산 방/ }).click();
+  await page.getByLabel('방 이름').fill('부산 여행');
+  await page.getByLabel('참여자 닉네임').fill('지영');
+  await page.getByRole('checkbox', { name: CHECKBOX }).uncheck();
+  await page.getByRole('button', { name: '방 만들기' }).click();
+  await expect(page.getByRole('tablist')).toBeVisible();
+  settings = await openSettings(page);
+  me = settings.getByRole('listitem', { name: '지영' });
+  await expect(me).toContainText('계좌 없음');
+
+  // 한 번 눌러 바로 넣는다.
+  await expectCleanLayout(page, '방 설정 · 대표 계좌 바로 넣기');
+  await me.getByRole('button', { name: QUICK_FILL }).click();
+  await expect(me).toContainText('국민 ****0000 · 김지영 · 카카오페이');
+  await expect(me.getByRole('button', { name: QUICK_FILL })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('빠른 정산을 공유 방으로 저장할 때도 대표 계좌를 넣는다', async ({ page }) => {
+  await saveAccount(page);
+  await openQuick(page);
+  await page.getByRole('textbox', { name: '금액' }).fill('12000');
+  await page.getByRole('button', { name: '지출 추가' }).click();
+  await expect(page.getByRole('checkbox', { name: CHECKBOX })).toBeChecked();
+  await expectCleanLayout(page, '빠른 정산 · 공유 방으로 저장');
+  await page.getByRole('button', { name: '공유 방으로 저장' }).click();
+  await expect(page.getByRole('tablist')).toBeVisible();
+  const settings = await openSettings(page);
+  await expect(settings.getByRole('listitem').first()).toContainText('국민 ****0000 · 김지영');
+});
+
+test('정산 확정은 총무의 정산 현황 맨 아래에 있고 설정과 지출 내역에는 없다', async ({
+  page,
+  browser,
+  browserName,
+}) => {
+  const room = await createRoom(page);
+  await addExpense(page, '30000', '저녁');
+  await expect(page.getByRole('button', { name: '정산 확정하기' })).toHaveCount(0);
+  const settings = await openSettings(page);
+  await expect(settings.getByRole('button', { name: '정산 확정하기' })).toHaveCount(0);
+  await expect(settings.getByRole('button', { name: '방 즉시 삭제' })).toBeVisible();
+  await settings.getByRole('button', { name: '닫기' }).click();
+
+  const [context, guest] = await newPhone(browser);
+  await allowClipboard(context, browserName);
+  await joinRoom(guest, room, '민수');
+  await openTab(guest, '정산 현황');
+  await expect(guest.getByRole('button', { name: '정산 확정하기' })).toHaveCount(0);
+  await context.close();
+
+  await openTab(page, '정산 현황');
+  const panel = page.getByRole('tabpanel');
+  await expect(panel.getByRole('heading', { level: 2 }).last()).toHaveText('정산 확정');
+  await expectCleanLayout(page, '정산 현황 · 확정 전');
+  await panel.getByRole('button', { name: '정산 확정하기' }).click();
+  await confirmIn(panel, '확정하기');
+  await expect(panel).toContainText(/확정된 방이에요\. .+까지 보관한 뒤 삭제돼요\./);
+  await expectCleanLayout(page, '정산 현황 · 확정 후');
+  await panel.getByRole('button', { name: '확정 풀기' }).click();
+  await confirmIn(panel, '풀기');
+  await expect(panel.getByRole('button', { name: '정산 확정하기' })).toBeVisible();
+});
+
+test('반려를 누르면 두 버튼 줄이 확인 물음으로 바뀌고, 취소하면 돌아온다', async ({
+  page,
+  browser,
+}) => {
+  const room = await createRoom(page);
+  const settings = await openSettings(page);
+  await settings.getByRole('switch', { name: /참여자 지출 총무 승인/ }).click();
+  await settings.getByRole('button', { name: '방 설정 저장' }).click();
+  await expect(settings.getByText('저장했어요.')).toBeVisible();
+  const [context, guest] = await newPhone(browser);
+  await joinRoom(guest, room, '민수');
+  await addExpense(guest, '9000', '택시');
+  await context.close();
+  await page.reload();
+
+  const approve = page.getByRole('button', { name: '승인: 택시' });
+  const reject = page.getByRole('button', { name: '반려: 택시' });
+  // 카드가 떠오르는 움직임과 겹치지 않게 두 버튼을 한 번에 잰다.
+  const rowTop = await approve.evaluate((element) => {
+    const sibling = element.parentElement!.querySelector('[aria-label^="반려"]')!;
+    return sibling.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  });
+  expect(rowTop).toBe(0);
+  const a = await approve.boundingBox();
+
+  await reject.click();
+  const ask = page.getByRole('alertdialog', { name: '확인' });
+  await expect(ask).toContainText('이 지출을 반려할까요? 목록에서 지워져요.');
+  await expect(approve).toHaveCount(0);
+  await expect(reject).toHaveCount(0);
+  await expectOneLine(ask.getByRole('button', { name: '반려하기' }));
+  await expectCleanLayout(page, '지출 내역 · 반려 확인');
+  await ask.getByRole('button', { name: '취소' }).click();
+  await expect(approve).toBeVisible();
+  await expect(reject).toBeFocused();
+  expect((await approve.boundingBox())!.width).toBe(a!.width);
+
+  await reject.click();
+  await confirmIn(page, '반려하기');
+  await expect(expenseRow(page, '택시')).toHaveCount(0);
+});

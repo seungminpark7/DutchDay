@@ -15,6 +15,8 @@ import {
   openTab,
   registerHostAccount,
   watchErrors,
+  allowClipboard,
+  copied,
 } from './helpers';
 
 /** 390px 휴대폰에서 시트까지 잘리지 않는지 본다. */
@@ -236,9 +238,12 @@ test('빠른 정산: 이름 넣기 단계에서 자주 쓰는 참여자를 한 �
   }
 });
 
-test('빠른 정산: 저장한 계좌가 있으면 QR 을 보여 주고, 표에는 고른 때만 계좌를 넣는다', async ({
+test('빠른 정산: 저장한 계좌가 있으면 QR 을 보여 주고, 표와 요약 글에는 고른 때만 계좌를 넣는다', async ({
   page,
+  context,
+  browserName,
 }) => {
+  await allowClipboard(context, browserName);
   const errors = watchErrors(page);
   await page.addInitScript((accountNo) => {
     localStorage.setItem(
@@ -271,7 +276,18 @@ test('빠른 정산: 저장한 계좌가 있으면 QR 을 보여 주고, 표에�
   await expect(sheet).toContainText('계좌번호는 넣지 않았어요.');
   const without = (await natural(preview)).height;
   await sheet.getByRole('button', { name: '닫기' }).click();
+  // 토글은 복사·표 버튼 위에 있고, 켠 때에만 요약 글에도 계좌가 들어간다.
+  const copy = page.getByRole('button', { name: /카톡 정산 요약 복사|복사했어요/ });
+  const toggleBox = await toggle.boundingBox();
+  const copyBox = await copy.boundingBox();
+  expect(toggleBox!.y + toggleBox!.height).toBeLessThanOrEqual(copyBox!.y);
+  await expect(toggle).toContainText('요약 복사와 표(이미지)에 함께 넣어요.');
+  await copy.click();
+  await expect.poll(() => copied(page)).toContain('민수 → 나');
+  expect(await copied(page)).not.toContain(FAKE_ACCOUNT);
   await toggle.click();
+  await copy.click();
+  await expect.poll(() => copied(page)).toContain(`- 나: 국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
   await page.getByRole('button', { name: '표(이미지) 공유' }).click();
   await expect(sheet).toContainText('계좌번호가 들어간 표예요.');
   await expect.poll(async () => (await natural(preview)).height).toBeGreaterThan(without);

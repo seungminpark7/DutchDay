@@ -36,6 +36,7 @@ import { Button, Card, ErrorText, Switch, Won } from '../../components/ui';
 import { api } from '../../services';
 import { showToast } from '../../toasts';
 import { ExportCard } from './ExportCard';
+import { LockCard } from './LockCard';
 import { canSend, useWrite } from './session';
 import type { RoomSession } from './session';
 import { usePayInfo } from './usePayInfo';
@@ -521,7 +522,7 @@ export function SettlementTab({
             ) : (
               <p className="text-sm text-sub">
                 확정 전이라 금액이 바뀔 수 있어요.
-                {isHost && ' 받기 전에 설정에서 확정하세요.'}
+                {isHost && ' 받기 전에 아래에서 확정하세요.'}
               </p>
             )}
             {isHost && !room.is_locked ? (
@@ -591,6 +592,7 @@ export function SettlementTab({
           <ExportCard session={session} />
         </>
       )}
+      {isHost && <LockCard session={session} />}
     </>
   );
 }

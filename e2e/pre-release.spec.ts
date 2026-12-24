@@ -7,7 +7,6 @@ import {
   copied,
   createRoom,
   expenseRow,
-  openSettings,
   openTab,
   confirmIn,
   lockRoom,
@@ -15,9 +14,7 @@ import {
 import type { Room } from './helpers';
 
 async function lock(page: Page): Promise<void> {
-  const settings = await openSettings(page);
-  await lockRoom(settings);
-  await settings.getByRole('button', { name: '닫기' }).click();
+  await lockRoom(page);
 }
 
 const balance = (page: Page, name: string) =>

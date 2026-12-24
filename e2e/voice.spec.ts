@@ -10,7 +10,6 @@ import {
   expenseRow,
   lockRoom,
   openQuick,
-  openSettings,
   quickStatus,
   roomStatus,
   VERSION_HEADER,
@@ -212,7 +211,7 @@ test('정산 방: 말한 내용으로 분할 결제와 빠진 사람을 채우�
   expect(errors).toEqual([]);
 
   // 확정한 방에서는 보이지 않는다.
-  await lockRoom(await openSettings(page));
+  await lockRoom(page);
   await page.reload();
   await expect(page.getByRole('tablist')).toBeVisible();
   await expect(page.getByRole('button', { name: '말로 적기' })).toHaveCount(0);

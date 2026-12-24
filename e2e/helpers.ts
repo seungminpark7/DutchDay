@@ -73,14 +73,24 @@ export const storedRoom = (page: Page, roomId: string) =>
     return list.find((room) => room.roomId === id);
   }, roomId);
 
-/** 홈의 2필드(방 이름, 닉네임) 폼으로 방을 만든다. 첫 닉네임이 총무다. */
-export async function createRoom(page: Page, names = ['지영', '민수', '수진']): Promise<Room> {
+/**
+ * 홈의 2필드(방 이름, 닉네임) 폼으로 방을 만든다. 첫 닉네임이 총무다.
+ * withoutAccount 는 저장해 둔 대표 계좌를 넣는 체크를 끈다.
+ */
+export async function createRoom(
+  page: Page,
+  names = ['지영', '민수', '수진'],
+  { withoutAccount = false } = {},
+): Promise<Room> {
   await page.goto('/');
   await page.getByRole('button', { name: /여행·모임 정산 방/ }).click();
   await page.getByLabel('방 이름').fill('제주 여행');
   for (const name of names) {
     await page.getByLabel('참여자 닉네임').fill(name);
     await page.getByLabel('참여자 닉네임').press('Enter');
+  }
+  if (withoutAccount) {
+    await page.getByRole('checkbox', { name: /^내 대표 계좌 함께 넣기/ }).uncheck();
   }
   await page.getByRole('button', { name: '방 만들기' }).click();
   await expect(page.getByRole('tablist')).toBeVisible();
@@ -147,10 +157,15 @@ export const confirmIn = (scope: Page | Locator, label: string): Promise<void> =
     .getByRole('button', { name: label, exact: true })
     .click();
 
-export async function lockRoom(settings: Locator): Promise<void> {
-  await settings.getByRole('button', { name: '정산 확정하기' }).click();
-  await confirmIn(settings, '확정하기');
-  await expect(settings.getByRole('button', { name: '확정 해제' })).toBeVisible();
+/** 정산 현황 맨 아래에서 확정하고, 보고 있던 탭으로 돌아온다. */
+export async function lockRoom(page: Page): Promise<void> {
+  const before = await page.getByRole('tab', { selected: true }).textContent();
+  await openTab(page, '정산 현황');
+  const panel = page.getByRole('tabpanel');
+  await panel.getByRole('button', { name: '정산 확정하기' }).click();
+  await confirmIn(panel, '확정하기');
+  await expect(panel.getByRole('button', { name: '확정 풀기' })).toBeVisible();
+  if (before?.includes('지출 내역')) await openTab(page, '지출 내역');
 }
 
 /** CSP 가 막은 것과 잡히지 않은 오류를 모은다. */

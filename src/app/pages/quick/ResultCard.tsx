@@ -48,20 +48,31 @@ export function quickSummary(draft: QuickDraft, title: string) {
     toName: name(line.toId),
     amountKrw: line.amountKrw,
   }));
-  const text = buildSummaryText({
-    title,
-    memberCount: draft.members.length,
-    expenses: draft.expenses.map((expense) => ({
-      label: [expense.roundLabel, expense.title].filter(Boolean).join(' '),
-      amountKrw: expense.amountKrw,
-      payerName: payerName(expense),
-      participantCount: expenseShares(expense).length,
-    })),
-    transfers,
-    appliedUnit: rounding.appliedUnit,
-  });
+  /** account 는 내 계좌를 넣기로 한 때만 넘긴다. */
+  const text = (account: SavedAccount | null = null): string =>
+    buildSummaryText({
+      title,
+      memberCount: draft.members.length,
+      expenses: draft.expenses.map((expense) => ({
+        label: [expense.roundLabel, expense.title].filter(Boolean).join(' '),
+        amountKrw: expense.amountKrw,
+        payerName: payerName(expense),
+        participantCount: expenseShares(expense).length,
+      })),
+      transfers,
+      appliedUnit: rounding.appliedUnit,
+      payment:
+        account && draft.members[0]
+          ? { name: draft.members[0].name, lines: accountLines(account) }
+          : null,
+    });
   return { balances, transfers, rounding, text, name, payerName };
 }
+
+const accountLines = (account: SavedAccount): string[] => [
+  `${account.bank} ${account.accountNo} (예금주 ${account.holder})`,
+  ...(isKakaoPayLink(account.kakaopayLink) ? [`카카오페이 ${account.kakaopayLink}`] : []),
+];
 
 type QuickSummary = ReturnType<typeof quickSummary>;
 
@@ -89,17 +100,7 @@ export function quickShareCard(
     })),
     accounts:
       account && me && transfers.some((line) => line.toId === me.id)
-        ? [
-            {
-              name: me.name,
-              lines: [
-                `${account.bank} ${account.accountNo} (예금주 ${account.holder})`,
-                ...(isKakaoPayLink(account.kakaopayLink)
-                  ? [`카카오페이 ${account.kakaopayLink}`]
-                  : []),
-              ],
-            },
-          ]
+        ? [{ name: me.name, lines: accountLines(account) }]
         : [],
     items: includeItems
       ? draft.expenses.map((expense) => ({
@@ -175,6 +176,8 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   const [withAccount, setWithAccount] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const usable = account !== null && receiving;
+  /** 요약 글과 표에 넣을 계좌. */
+  const shared = usable && withAccount ? account : null;
   const canQr = usable && tossUrl(account.bank, account.accountNo, 1) !== null;
   const hero = heroOf(
     transfers.map((line) => ({
@@ -255,21 +258,21 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
           균등 분할에서 남는 1원은 정해진 순서의 사람이 더 내요. 반올림 잔액은 총무가 맡아요.
         </p>
       </details>
-      <CopyButton label="카톡 정산 요약 복사" text={text} />
       {usable && (
         <Switch
           label="내 계좌번호 넣기"
-          description="표(이미지)에만 넣어요."
+          description="요약 복사와 표(이미지)에 함께 넣어요."
           checked={withAccount}
           onChange={setWithAccount}
         />
       )}
+      <CopyButton label="카톡 정산 요약 복사" text={text(shared)} />
       <ShareImageButton
         accounts={usable && withAccount}
         build={(includeItems) =>
           quickShareCard(draft, title, summary, {
             includeItems,
-            account: usable && withAccount ? account : null,
+            account: shared,
             today: localDate(new Date()),
           })
         }

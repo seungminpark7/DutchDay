@@ -213,9 +213,7 @@ test('4) 확정 → 부분 송금해도 남은 금액 불변 → 확인·취소'
   await createRoom(page);
   await addExpense(page, '9000', '택시');
 
-  let settings = await openSettings(page);
-  await lockRoom(settings);
-  await settings.getByRole('button', { name: '닫기' }).click();
+  await lockRoom(page);
 
   await expect(page.getByText('정산이 확정돼 지출을 바꿀 수 없어요.')).toBeVisible();
   await expect(page.getByRole('button', { name: '지출 추가' })).toBeDisabled();
@@ -234,9 +232,7 @@ test('4) 확정 → 부분 송금해도 남은 금액 불변 → 확인·취소'
   await expect(status).toContainText('확인 완료0원확인 대기3,000원남은 금액3,000원');
   await expect(bob).toContainText('남은 금액 3,000원');
 
-  settings = await openSettings(page);
-  await expect(settings.getByRole('button', { name: '확정 해제' })).toBeVisible();
-  await settings.getByRole('button', { name: '닫기' }).click();
+  await expect(page.getByRole('tabpanel').getByRole('button', { name: '확정 풀기' })).toBeVisible();
 
   const record = page.getByRole('listitem', { name: '민수 → 지영 3,000원' });
   await record.getByRole('button', { name: '받음 확인' }).click();

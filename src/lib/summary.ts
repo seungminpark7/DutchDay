@@ -16,6 +16,8 @@ export interface SummaryInput {
     readonly amountKrw: number;
   }[];
   readonly appliedUnit: number;
+  /** 넣기로 한 때만 넘긴다. 받는 사람 이름과 계좌·카카오페이 줄. */
+  readonly payment?: { readonly name: string; readonly lines: readonly string[] } | null;
 }
 
 export type SummaryExpense = SummaryInput['expenses'][number];
@@ -38,7 +40,9 @@ export function buildSummaryText({
   expenses,
   transfers,
   appliedUnit,
+  payment = null,
 }: SummaryInput): string {
+  const [first, ...rest] = payment?.lines ?? [];
   const total = expenses.reduce((sum, expense) => sum + expense.amountKrw, 0);
   return [
     `[DutchDay 정산] ${title}`,
@@ -50,6 +54,9 @@ export function buildSummaryText({
       : transfers.map(
           (line) => `- ${line.fromName} → ${line.toName}: ${formatWon(line.amountKrw)}`,
         )),
+    ...(payment && first !== undefined
+      ? ['', '■ 입금 안내', `- ${payment.name}: ${first}`, ...rest.map((line) => `  ${line}`)]
+      : []),
     '',
     '■ 지출 내역',
     ...expenses.map(expenseLine),

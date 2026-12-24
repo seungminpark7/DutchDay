@@ -68,10 +68,9 @@ test('총무 승인: 참여자 지출은 대기 → 확정 막힘 → 승인하�
   await expect(page.getByRole('listitem', { name: '민수 → 지영', exact: true })).toContainText(
     '10,000원',
   );
-  const settings = await openSettings(page);
-  await expect(settings.getByText('승인 대기 지출 2건을 지출 내역에서 먼저')).toBeVisible();
-  await expect(settings.getByRole('button', { name: '정산 확정하기' })).toBeDisabled();
-  await settings.getByRole('button', { name: '닫기' }).click();
+  const panel = page.getByRole('tabpanel');
+  await expect(panel.getByText('승인 대기 지출 2건을 지출 내역에서 먼저')).toBeVisible();
+  await expect(panel.getByRole('button', { name: '정산 확정하기' })).toBeDisabled();
 
   await openTab(page, '지출 내역');
   await page.getByRole('button', { name: '승인: 택시' }).click();
@@ -80,8 +79,7 @@ test('총무 승인: 참여자 지출은 대기 → 확정 막힘 → 승인하�
   await confirmIn(page, '반려하기');
   await expect(expenseRow(page, '간식')).toHaveCount(0);
   await expect(page.getByText('승인 대기')).toHaveCount(0);
-  await openSettings(page);
-  await lockRoom(settings);
+  await lockRoom(page);
   await context.close();
 });
 
@@ -175,7 +173,7 @@ test('이 기기에 계좌 저장하기: 켜고 저장할 때만 남고, 불러�
   ]);
 
   // 다른 방에서 불러온다. 저장을 누르기 전에는 아무것도 보내지 않는다.
-  await createRoom(page);
+  await createRoom(page, undefined, { withoutAccount: true });
   patches.length = 0;
   form = await openForm('계좌 · 카카오페이 등록');
   await form.getByRole('button', { name: '국민 ·0000 불러오기' }).click();

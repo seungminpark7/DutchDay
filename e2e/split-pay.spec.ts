@@ -6,7 +6,6 @@ import {
   expectCleanLayout,
   expenseRow,
   lockRoom,
-  openSettings,
   openTab,
   storedRoom,
   VERSION_HEADER,
@@ -225,9 +224,7 @@ test('정산표 이미지: 잔액 0 은 주고받을 돈 없음, 다 보낸 사�
   expect(before).not.toContain('정산 없음');
   expect(before).not.toContain('송금 완료');
 
-  const settings = await openSettings(page);
-  await lockRoom(settings);
-  await settings.getByRole('button', { name: '닫기' }).click();
+  await lockRoom(page);
   await payAll(page, room);
   await page.reload();
   const after = await share();

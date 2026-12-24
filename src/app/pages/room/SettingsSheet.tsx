@@ -7,17 +7,17 @@ import type { PatchRoomBody } from '../../../lib/api-types';
 import { buildClonePlan } from '../../../lib/clone';
 import { createExpenseDrafts } from '../../../lib/expense-form';
 import { publishRoom } from '../../../lib/flows';
-import { localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { buildRoomLink } from '../../../lib/links';
 import type { PublishPlan } from '../../../lib/publish';
 import { publishSteps } from '../../../lib/publish';
 import { reissueKeys } from '../../../lib/reissue';
 import type { ReissueTarget } from '../../../lib/reissue';
-import { dateLabel, isPending } from '../../../lib/room-view';
+import { isPending } from '../../../lib/room-view';
 import { textProblem, textProblemMessage, TITLE_MAX } from '../../../lib/text';
 import { ConfirmButton } from '../../components/Confirm';
 import { CopyButton } from '../../components/CopyButton';
+import { RoundingHint } from '../../components/RoundingHint';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, Segmented, Switch, TextInput } from '../../components/ui';
 import { useAccount, useRoomSave } from '../../hooks';
@@ -110,6 +110,7 @@ function RoomForm({
           ]}
           onChange={setMode}
         />
+        <RoundingHint unit={unit} mode={mode} />
         <Switch
           label="송금 횟수 줄이기"
           description="켜면 친구끼리 직접 보내 송금 횟수를 줄여요. 끄면 총무 한 명에게 모아서 정산해요."
@@ -138,76 +139,6 @@ function RoomForm({
           저장했어요.
         </p>
       )}
-    </>
-  );
-}
-
-function LockSection({ session }: { session: RoomSession }) {
-  const { roomId, view, keys } = session;
-  const { room, transfers, expenses } = view;
-  const { busy, error, run } = useWrite(session);
-  const waiting = expenses.filter(isPending).length;
-  const pending = transfers.filter((item) => item.status === 'pending').length;
-
-  if (room.is_locked) {
-    return (
-      <>
-        <p className="text-sm text-sub">
-          확정된 방이에요. {dateLabel(localDate(new Date(room.expires_at)))}까지 보관한 뒤 삭제돼요.
-        </p>
-        <ErrorText>{error}</ErrorText>
-        <ConfirmButton
-          disabled={busy}
-          question="확정을 해제하면 고정해 둔 송금 계획이 무효가 돼요. 기록한 송금은 남아요. 해제할까요?"
-          confirmLabel="해제하기"
-          onConfirm={() =>
-            void run(() =>
-              api.unlockRoom(roomId, keys, { opId: createToken(), version: room.version }),
-            ).then((ok) => {
-              if (ok) showToast('정산 확정을 해제했어요.');
-            })
-          }
-        >
-          확정 해제
-        </ConfirmButton>
-      </>
-    );
-  }
-  return (
-    <>
-      <p className="text-sm text-sub">
-        확정하면 지금의 송금 계획을 고정하고 지출을 잠가요. 확정한 방은 30일 뒤 삭제돼요.
-      </p>
-      {pending > 0 && (
-        <p role="status" className="text-sm font-semibold text-send">
-          확인 대기 송금 {pending}건을 먼저 확인하거나 취소해 주세요.
-        </p>
-      )}
-      {waiting > 0 && (
-        <p role="status" className="text-sm font-semibold text-send">
-          승인 대기 지출 {waiting}건을 지출 내역에서 먼저 승인하거나 반려해 주세요.
-        </p>
-      )}
-      <ErrorText>{error}</ErrorText>
-      <ConfirmButton
-        disabled={busy || pending > 0 || waiting > 0}
-        danger={false}
-        question="지금 내용으로 정산을 확정할까요? 30일 뒤 방이 삭제돼요."
-        confirmLabel="확정하기"
-        onConfirm={() =>
-          void run(() =>
-            api.lockRoom(roomId, keys, {
-              opId: createToken(),
-              version: room.version,
-              revision: room.revision,
-            }),
-          ).then((ok) => {
-            if (ok) showToast('정산을 확정했어요.');
-          })
-        }
-      >
-        정산 확정하기
-      </ConfirmButton>
     </>
   );
 }
@@ -467,11 +398,6 @@ export function SettingsSheet({
           엑셀 · CSV 파일로 넣기
         </Button>
       </Section>
-      {isHost && (
-        <Section title="정산 확정">
-          <LockSection session={session} />
-        </Section>
-      )}
       <Section title="링크">
         <LinkSection session={session} />
       </Section>

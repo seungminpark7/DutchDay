@@ -21,14 +21,17 @@ import { visitLabels } from '../../lib/recent-rooms';
 import { loadRoomDefaults } from '../../lib/room-defaults';
 import type { RecentRoom } from '../../lib/recent-rooms';
 import { STORAGE_KEYS } from '../../lib/storage';
+import { putNewHostAccount } from '../../lib/saved-account';
 import { TITLE_MAX } from '../../lib/text';
 import { ConfirmPanel } from '../components/Confirm';
+import { MyAccountCheckbox } from '../components/MyAccountCheckbox';
 import { NameAdder } from '../components/NameAdder';
 import { PeoplePicker } from '../components/PeoplePicker';
 import { Sheet } from '../components/Sheet';
 import { Button, Card, ErrorText, INPUT_CLASS, TextInput } from '../components/ui';
-import { useAccount } from '../hooks';
-import { account, api, pendingLinks, rooms, storage, tabStorage } from '../services';
+import { useAccount, usePresets } from '../hooks';
+import { ACCOUNT_NOT_SAVED } from '../messages';
+import { account, api, pendingLinks, rooms, savedAccounts, storage, tabStorage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 import { showToast } from '../toasts';
 import { AccountSheet } from './AccountSheet';
@@ -44,6 +47,8 @@ function CreateRoomForm() {
   const [error, setError] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const mine = usePresets(savedAccounts).value[0];
+  const [withAccount, setWithAccount] = useState(true);
 
   const change = (next: CreateForm): void => {
     saveCreateForm(storage, next);
@@ -73,6 +78,16 @@ function CreateRoomForm() {
     try {
       await publishRoom(api, rooms, plan.value);
       saveCreateForm(storage, emptyCreateForm());
+      const host = plan.value.room.body.members[0];
+      if (mine && withAccount && host) {
+        const { roomId, inviteKey, hostKey } = plan.value;
+        // 방은 이미 만들어졌다. 계좌를 넣지 못해도 방으로 들어간다.
+        await putNewHostAccount(
+          api,
+          { roomId, inviteKey, hostKey, memberId: host.member_id },
+          mine,
+        ).catch(() => showToast(ACCOUNT_NOT_SAVED));
+      }
       await navigate(`/room/${plan.value.roomId}`);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : '방을 만들지 못했어요.');
@@ -123,6 +138,7 @@ function CreateRoomForm() {
           return result;
         }}
       />
+      {mine && <MyAccountCheckbox account={mine} checked={withAccount} onChange={setWithAccount} />}
       <ErrorText>{error}</ErrorText>
       <Button variant="primary" onClick={() => void create()}>
         {busy ? '만드는 중…' : '방 만들기'}
