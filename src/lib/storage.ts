@@ -83,6 +83,7 @@ export const STORAGE_KEYS = {
   ocrCode: 'dutchday:ocr-code:v1',
   savedAccount: 'dutchday:saved-account:v1',
   people: 'dutchday:people:v1',
+  roomDefaults: 'dutchday:room-defaults:v1',
   accountSync: 'dutchday:account-sync:v1',
   /** 연결 없이 이 기기를 지웠다. 연결되면 서버의 세션을 끝낸다. */
   pendingSignOut: 'dutchday:pending-sign-out:v1',

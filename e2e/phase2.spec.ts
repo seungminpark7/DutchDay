@@ -205,7 +205,7 @@ test('카카오페이: 허용한 주소만 등록하고, 링크가 있는 사람
   const button = pay.getByRole('link', { name: '카카오페이로 송금' });
   await expect(button).toHaveAttribute('href', LINK);
   await expect(button).toHaveAttribute('rel', /noopener/);
-  await expect(pay.getByRole('alert')).toContainText('카카오페이 링크');
+  await expect(pay.getByRole('alert')).toContainText('등록·변경된 카카오페이예요');
   expect(await storageDump(guest)).not.toContain('qr.kakaopay.com');
   await context.close();
 });

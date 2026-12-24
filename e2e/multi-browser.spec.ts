@@ -87,7 +87,7 @@ test('방의 두 탭과 지출·송금·설정 시트', async ({ page, browser }
   await expect(page.getByRole('heading', { name: '이렇게 보내세요' })).toBeVisible();
   await expectCleanLayout(page, '정산 현황');
 
-  await page.getByRole('button', { name: '민수 → 지영 송금하기' }).click();
+  await page.getByRole('button', { name: '민수 → 지영 받기 · QR' }).click();
   const pay = page.getByRole('dialog', { name: '민수 → 지영' });
   await expect(pay.getByRole('link', { name: '토스로 송금' })).toBeVisible();
   await expectCleanLayout(page, '송금 시트');

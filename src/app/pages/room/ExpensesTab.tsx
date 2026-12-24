@@ -173,7 +173,7 @@ export function ExpensesTab({
         <button
           type="button"
           disabled={locked}
-          className="flex min-h-14 items-center gap-2 rounded-full bg-primary px-6 text-[19px] font-bold text-white shadow-lg"
+          className="flex min-h-12 items-center gap-2 rounded-full bg-primary px-6 text-base font-bold text-white shadow-lg"
           onClick={onAdd}
         >
           <Plus aria-hidden />

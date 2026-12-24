@@ -11,6 +11,7 @@ import {
   progressTotals,
   totalOf,
   transferGap,
+  transferAction,
   transferLabel,
 } from '../room-view';
 import { PLAIN_EXPENSE, token } from './memory';
@@ -264,5 +265,14 @@ describe('송금 줄과 잔액 맞추기', () => {
     expect(isSettled([line(1000, 0)], amy)).toBe(true);
     expect(isSettled([line(600, 400)], amy)).toBe(false);
     expect(isSettled([line(1000, 0)], bob)).toBe(false);
+  });
+});
+
+describe('이체 줄의 버튼 글', () => {
+  it('보낼 돈, 받을 돈, 친구끼리를 가른다', () => {
+    expect(transferAction('a', 'a', 'b')).toBe('송금하기');
+    expect(transferAction('b', 'a', 'b')).toBe('받기 · QR');
+    expect(transferAction('c', 'a', 'b')).toBe('송금 안내 · 기록');
+    expect(transferAction('', 'a', 'b')).toBe('송금 안내 · 기록');
   });
 });

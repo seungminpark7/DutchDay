@@ -103,14 +103,18 @@ function Room({ roomId }: { roomId: string }) {
 
   const ready = state.status === 'ready' ? state : null;
   const members = ready?.view.members ?? [];
-  // 지출을 적기 시작한 방에는 안내를 더 보이지 않는다. 지출을 지워도 되살아나지 않게 저장한다.
+  // 총무 링크가 계정에 남는 총무에게는, 지출을 적기 시작하면 안내를 더 보이지 않는다. 지출을 지워도
+  // 되살아나지 않게 저장이 끝나면 적어 둔다. 링크를 직접 보관해야 하면 '보관했어요'를 누를 때까지 둔다.
+  const save = useRoomSave(roomId);
   const hasExpense = (ready?.view.expenses.length ?? 0) > 0;
-  if (keyGuide && hasExpense) setKeyGuide(false);
+  const autoHide = hasExpense && (save === 'saved' || save === 'saving');
+  const settled = hasExpense && save === 'saved';
+  if (keyGuide && settled) setKeyGuide(false);
   useEffect(() => {
-    if (hasExpense && rooms.get(roomId)?.showKeyGuide) {
+    if (settled && rooms.get(roomId)?.showKeyGuide) {
       rooms.remember({ roomId, showKeyGuide: false });
     }
-  }, [roomId, hasExpense]);
+  }, [roomId, settled]);
   // 초대 링크로 들어온 사람은 총무일 수 없다. 총무가 넘어간 방에 남은 옛 선택도 쓰지 않는다.
   const chosen = activeMembers(members).find(
     (member) => member.member_id === myId && (ready?.isHost || !member.is_host),
@@ -194,7 +198,7 @@ function Room({ roomId }: { roomId: string }) {
               </p>
             )}
             {notice && <Toast notice={notice} onClose={() => setNotice(null)} />}
-            {keyGuide && (
+            {keyGuide && !autoHide && (
               <KeyGuide
                 roomId={roomId}
                 keys={ready.keys}

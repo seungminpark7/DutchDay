@@ -29,7 +29,7 @@ export function CopyButton({
         disabled={disabled}
         onClick={() => void copyText(text).then((ok) => setResult({ text, ok }))}
       >
-        {current?.ok ? <Check aria-hidden size={20} /> : <Copy aria-hidden size={20} />}
+        {current?.ok ? <Check aria-hidden size={16} /> : <Copy aria-hidden size={16} />}
         {label}
       </Button>
       <p role="status" className="text-sm text-sub empty:hidden">

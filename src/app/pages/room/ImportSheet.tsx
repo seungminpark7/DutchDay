@@ -248,7 +248,7 @@ export function ImportSheet({
               disabled={busy}
               onClick={() => void downloadTemplate()}
             >
-              <FileDown aria-hidden size={20} />
+              <FileDown aria-hidden size={16} />
               양식 내려받기
             </Button>
             <p className="text-sm text-sub">

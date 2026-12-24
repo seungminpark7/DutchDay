@@ -183,7 +183,7 @@ test('복사 문구: 1인칭이 없고 새 섹션 제목과 환불 표기를 쓴
   await expect(record).toContainText('여행 전에 총무에게 맡긴 돈이에요.');
   await record.getByRole('button', { name: '닫기' }).click();
   // 송금 시트의 호칭도 같다.
-  await page.getByRole('button', { name: '민수 → 총무 송금하기' }).click();
+  await page.getByRole('button', { name: '민수 → 총무 받기 · QR' }).click();
   await expect(page.getByRole('dialog', { name: '민수 → 총무' })).toContainText('총무님의 계좌가');
 });
 

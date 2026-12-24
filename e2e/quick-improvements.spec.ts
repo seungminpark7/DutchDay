@@ -145,7 +145,7 @@ test('설정: 송금 수단과 분담 비율을 나누고, 이름이 나인 사�
 
   await me.getByRole('button', { name: '기본 분담 비율' }).click();
   await expect(me).toContainText(
-    '커플(2인분)·아이(0.5인분)처럼 새 지출을 기본으로 나눌 비율이에요.',
+    '이미 적은 지출은 바뀌지 않고, 앞으로 추가하는 새 지출부터 적용돼요.',
   );
   await expect(me.getByLabel('카카오페이 송금 링크 (선택)')).toHaveCount(0);
   await expectCleanLayout(page, '설정 · 분담 비율');

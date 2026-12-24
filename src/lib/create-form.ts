@@ -4,6 +4,8 @@ import { buildPublishPlan } from './publish';
 import type { PublishPlan } from './publish';
 import { MAX_MEMBERS, nameProblem } from './quick';
 import type { Result } from './quick';
+import { PLAIN_DEFAULTS } from './room-defaults';
+import type { RoomDefaults } from './room-defaults';
 import { isRecord, safeText, STORAGE_KEYS } from './storage';
 import type { JsonStorage } from './storage';
 import { textProblem, textProblemMessage, TITLE_MAX } from './text';
@@ -39,12 +41,33 @@ export function addNames(names: readonly string[], input: string): Result<string
   return { ok: true, value: next };
 }
 
-const sameRoom = (plan: PublishPlan, title: string, names: readonly string[]): boolean =>
+const settingsOf = (defaults: RoomDefaults) => ({
+  rounding_unit: defaults.roundingUnit,
+  rounding_mode: defaults.roundingMode,
+  transfer_mode: defaults.mergeTransfers ? ('min' as const) : ('hub' as const),
+  require_expense_approval: defaults.requireApproval,
+});
+
+const sameRoom = (
+  plan: PublishPlan,
+  title: string,
+  names: readonly string[],
+  settings: ReturnType<typeof settingsOf>,
+): boolean =>
   plan.room.body.title === title &&
+  // 예전 화면이 남긴 요청에는 설정이 없다. 처음 값으로 본다.
+  Object.entries(settingsOf(PLAIN_DEFAULTS)).every(
+    ([key, plain]) =>
+      (plan.room.body[key as keyof typeof settings] ?? plain) ===
+      settings[key as keyof typeof settings],
+  ) &&
   plan.room.body.members.length === names.length &&
   plan.room.body.members.every((member, index) => member.name === names[index]);
 
-export function planRoomCreation(form: CreateForm): Result<PublishPlan> {
+export function planRoomCreation(
+  form: CreateForm,
+  defaults: RoomDefaults = PLAIN_DEFAULTS,
+): Result<PublishPlan> {
   const problem = textProblem(form.title, TITLE_MAX);
   if (problem) {
     const message =
@@ -57,7 +80,8 @@ export function planRoomCreation(form: CreateForm): Result<PublishPlan> {
   if (!names.ok) return names;
   if (names.value.length === 0) return { ok: false, message: '내 닉네임부터 넣어 주세요.' };
   const title = form.title.trim();
-  if (form.pending && sameRoom(form.pending, title, names.value)) {
+  const settings = settingsOf(defaults);
+  if (form.pending && sameRoom(form.pending, title, names.value, settings)) {
     return { ok: true, value: form.pending };
   }
   return {
@@ -67,6 +91,7 @@ export function planRoomCreation(form: CreateForm): Result<PublishPlan> {
       {
         title,
         mode: 'trip',
+        ...settings,
         members: names.value.map((name) => ({ member_id: createToken(), name })),
       },
       [],

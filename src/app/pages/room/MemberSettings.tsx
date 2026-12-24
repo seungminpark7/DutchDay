@@ -13,128 +13,19 @@ import { ONE_PORTION, portionLabel, PORTIONS } from '../../../lib/expense-form';
 import { withHonorific } from '../../../lib/names';
 import { ALIAS_MAX, MAX_SAVED_ACCOUNTS } from '../../../lib/preset-limits';
 import { activeMembers, isPending, poolOf } from '../../../lib/room-view';
-import { accountLabel, aliasProblem, putAccount, removeAccount } from '../../../lib/saved-account';
+import { aliasProblem, putAccount } from '../../../lib/saved-account';
 import type { SavedAccount, SavedAccounts } from '../../../lib/saved-account';
 import { ConfirmButton } from '../../components/Confirm';
 import { NameAdder } from '../../components/NameAdder';
+import { SavedAccountList } from '../../components/SavedAccountList';
 import { Button, Checkbox, ErrorText, SelectInput, TextInput, Won } from '../../components/ui';
-import { failureMessage, useAccount, usePresets, useTask } from '../../hooks';
+import { failureMessage, useAccount, usePresets } from '../../hooks';
 import { api, savedAccounts } from '../../services';
 import { showToast } from '../../toasts';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
 
 const KAKAO_PROBLEM = 'https://qr.kakaopay.com/ 으로 시작하는 링크만 넣을 수 있어요.';
-
-/** 저장한 계좌를 골라 폼에 넣는다. 대표 계좌가 맨 위에 온다. */
-function SavedAccountList({
-  disabled,
-  signedIn,
-  onLoad,
-  onRemoved,
-}: {
-  disabled: boolean;
-  signedIn: boolean;
-  onLoad: (saved: SavedAccount) => void;
-  onRemoved: (id: string) => void;
-}) {
-  const { value, loading, unreadable } = usePresets(savedAccounts);
-  const { busy, error, run } = useTask();
-  if (loading) {
-    return (
-      <p role="status" className="text-sm text-sub">
-        계정에 저장한 계좌를 불러오는 중…
-      </p>
-    );
-  }
-  if (unreadable) {
-    return (
-      <p role="alert" className="text-sm font-semibold text-send">
-        계정에 저장한 계좌를 읽지 못했어요. 다시 저장하면 새 내용으로 바뀌어요.
-      </p>
-    );
-  }
-  if (value.length === 0) return null;
-  const place = signedIn ? '내 계정' : '이 기기';
-  return (
-    <div className="flex flex-col gap-2">
-      <p className="text-sm font-semibold text-sub">
-        저장한 계좌 {value.length}/{MAX_SAVED_ACCOUNTS}
-      </p>
-      <ul aria-label="저장한 계좌" className="flex flex-col gap-2">
-        {value.map((saved) => {
-          const label = accountLabel(saved);
-          return (
-            <li
-              key={saved.id}
-              aria-label={label}
-              className="flex flex-col gap-2 rounded-xl border border-line bg-card p-3"
-            >
-              <p className="font-semibold">
-                {label}
-                {saved.isDefault && (
-                  <span className="ml-2 text-xs font-bold text-accent">대표 계좌</span>
-                )}
-                <span className="block text-sm font-normal text-sub">
-                  {saved.bank} · {saved.holder}
-                  {saved.kakaopayLink !== '' && ' · 카카오페이'}
-                </span>
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  className="shrink-0 whitespace-nowrap"
-                  disabled={disabled || busy}
-                  aria-label={`${label} 불러오기`}
-                  onClick={() => onLoad(saved)}
-                >
-                  불러오기
-                </Button>
-                {!saved.isDefault && (
-                  <Button
-                    variant="plain"
-                    className="shrink-0 whitespace-nowrap"
-                    disabled={disabled || busy}
-                    aria-label={`${label} 대표로 지정`}
-                    onClick={() =>
-                      void run(() =>
-                        savedAccounts.change((now) => {
-                          const target = now.find((item) => item.id === saved.id);
-                          return target ? putAccount(now, { ...target, isDefault: true }) : now;
-                        }),
-                      )
-                    }
-                  >
-                    대표로 지정
-                  </Button>
-                )}
-                <ConfirmButton
-                  variant="danger"
-                  className="shrink-0 whitespace-nowrap"
-                  disabled={disabled || busy}
-                  aria-label={`${label} ${signedIn ? '계정에서 삭제' : '기기에서 삭제'}`}
-                  question={`${place}에 저장한 계좌를 지울까요? 방에 등록한 계좌는 남아요.`}
-                  confirmLabel="지우기"
-                  onConfirm={() =>
-                    void run(() =>
-                      savedAccounts.change((now) => removeAccount(now, saved.id)),
-                    ).then((ok) => {
-                      if (!ok) return;
-                      onRemoved(saved.id);
-                      showToast('저장한 계좌를 삭제했어요.');
-                    })
-                  }
-                >
-                  {signedIn ? '계정에서 삭제' : '기기에서 삭제'}
-                </ConfirmButton>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <ErrorText>{error}</ErrorText>
-    </div>
-  );
-}
 
 function AccountForm({
   session,
@@ -373,7 +264,7 @@ function RatioForm({
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
       <p className="text-sm text-sub">
-        커플(2인분)·아이(0.5인분)처럼 새 지출을 기본으로 나눌 비율이에요.
+        이미 적은 지출은 바뀌지 않고, 앞으로 추가하는 새 지출부터 적용돼요.
       </p>
       <SelectInput
         label="새 지출의 기본 인분"

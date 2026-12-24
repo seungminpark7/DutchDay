@@ -6,18 +6,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatDigits, parseAmount } from '../../../lib/amount';
 import { ApiError } from '../../../lib/api';
 import type { TransferSheetView } from '../../../lib/api-types';
-import { changedRecently, tossUrl, transferClipboard } from '../../../lib/banks';
-import { formatWon, localDate } from '../../../lib/format';
+import { recentChangeNotice, tossUrl, transferClipboard } from '../../../lib/banks';
+import { formatWon } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { withHonorific } from '../../../lib/names';
-import { dateLabel, memberName } from '../../../lib/room-view';
+import { memberName } from '../../../lib/room-view';
 import { copyNow } from '../../clipboard';
 import { AmountInput } from '../../components/AmountInput';
 import { CopyButton } from '../../components/CopyButton';
 import { Sheet } from '../../components/Sheet';
 import { TossQr } from '../../components/TossQr';
-import { Button, Chip, ErrorText, Won } from '../../components/ui';
+import { BUTTON_STYLES, Button, Chip, ErrorText, PRESS, Won } from '../../components/ui';
 import { api } from '../../services';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
@@ -118,6 +118,14 @@ export function TransferSheet({
           : null;
   const url = account && amount > 0 ? tossUrl(account.bank_name, account.account_no, amount) : null;
   const qr = showQr && url !== null;
+  const showKakao = !qr && kakaoLink !== null && amount > 0;
+  const changed = loaded
+    ? recentChangeNotice(
+        account?.account_updated_at ?? null,
+        showKakao ? (kakao?.updated_at ?? null) : null,
+        loaded.at,
+      )
+    : null;
   const sender = view.settlement.balances.find((row) => row.member_id === from);
 
   const record = async (): Promise<void> => {
@@ -196,7 +204,9 @@ export function TransferSheet({
                 {account.bank_name} {account.account_no}
               </p>
               <p>예금주 {account.account_holder}</p>
-              <p className="text-sm font-semibold text-send">보내기 전 이름을 확인해 주세요.</p>
+              {changed === null && (
+                <p className="text-sm font-semibold text-send">보내기 전 이름을 확인해 주세요.</p>
+              )}
             </div>
           ) : (
             <p className="rounded-xl bg-page p-3">
@@ -206,10 +216,9 @@ export function TransferSheet({
                 : '총무에게 등록을 부탁하거나 직접 물어봐 주세요.'}
             </p>
           )}
-          {account && changedRecently(account.account_updated_at, loaded.at) && (
-            <p role="alert" className="rounded-xl border border-send p-3 font-semibold text-send">
-              {dateLabel(localDate(new Date(account.account_updated_at ?? 0)))}에 등록·변경된
-              계좌예요. 맞는 계좌인지 확인해 주세요.
+          {changed !== null && (
+            <p role="alert" className="text-sm font-semibold text-send">
+              {changed}
             </p>
           )}
           {qr && account && url && (
@@ -237,7 +246,7 @@ export function TransferSheet({
           {!qr && account && url && (
             <a
               href={url}
-              className="flex min-h-13 items-center justify-center rounded-xl bg-primary text-[19px] font-bold text-white transition-transform duration-200 active:scale-[0.98]"
+              className={`flex items-center justify-center rounded-xl px-4 ${PRESS} active:scale-[0.98] ${BUTTON_STYLES.primary}`}
               onClick={() => {
                 // 링크가 열리기 전에 먼저 복사한다.
                 copyNow(transferClipboard(account.bank_name, account.account_no, amount));
@@ -247,22 +256,13 @@ export function TransferSheet({
               토스로 송금
             </a>
           )}
-          {!qr && kakao && kakaoLink && amount > 0 && (
+          {showKakao && (
             <>
-              {changedRecently(kakao.updated_at, loaded.at) && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-send p-3 font-semibold text-send"
-                >
-                  {dateLabel(localDate(new Date(kakao.updated_at ?? 0)))}에 등록·변경된 카카오페이
-                  링크예요. 받는 사람 이름을 꼭 확인해 주세요.
-                </p>
-              )}
               <a
                 href={kakaoLink}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="flex min-h-13 items-center justify-center rounded-xl border border-line bg-card text-[19px] font-bold text-ink"
+                className={`flex items-center justify-center rounded-xl px-4 ${PRESS} active:scale-[0.98] ${BUTTON_STYLES.secondary}`}
                 onClick={() => {
                   copyNow(String(amount));
                   opened.current = amount;

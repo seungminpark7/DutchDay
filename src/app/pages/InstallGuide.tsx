@@ -35,7 +35,7 @@ export function InstallGuide() {
         className="flex items-center justify-center gap-2 text-sm"
         onClick={() => void install.prompt().then((shown) => setOpen(!shown))}
       >
-        <Smartphone aria-hidden size={18} className="shrink-0" />홈 화면에 앱처럼 추가하기
+        <Smartphone aria-hidden size={16} className="shrink-0" />홈 화면에 앱처럼 추가하기
       </Button>
       {open && (
         <Sheet title="홈 화면에 앱처럼 추가하기" onClose={() => setOpen(false)}>

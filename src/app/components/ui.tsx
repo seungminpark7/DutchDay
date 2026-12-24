@@ -13,14 +13,14 @@ import { formatWon } from '../../lib/format';
 export const PRESS = 'transition-transform duration-200 enabled:active:scale-[0.98]';
 
 /**
- * primary 는 흰 글자 대 #3182F6 대비가 3.7:1 이라, WCAG 의 큰 글자 기준(19px 굵게, 3:1)으로 쓴다.
- * 모든 버튼과 입력은 터치 영역 44px 이상이다.
+ * primary 는 흰 글자 대 #1B64DA 대비가 5.4:1 이라 일반 글자 기준(4.5:1)을 넘는다.
+ * 모든 버튼과 입력은 터치 영역 44px 이상이다. 버튼처럼 보이는 링크도 이 모양을 쓴다.
  */
-const BUTTON_STYLES = {
-  primary: 'min-h-13 bg-primary text-[19px] font-bold text-white',
-  secondary: 'min-h-11 border border-line bg-card font-semibold text-accent',
-  plain: 'min-h-11 font-semibold text-sub',
-  danger: 'min-h-11 font-semibold text-send',
+export const BUTTON_STYLES = {
+  primary: 'min-h-12 bg-primary text-base font-bold text-white',
+  secondary: 'min-h-11 border border-line bg-card text-[15px] font-semibold text-accent',
+  plain: 'min-h-11 text-[15px] font-semibold text-sub',
+  danger: 'min-h-11 text-[15px] font-semibold text-send',
 } as const;
 
 export function Button({

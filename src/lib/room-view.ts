@@ -206,3 +206,10 @@ export function breakdownOf(expenses: readonly RoomExpense[], memberId: string):
       : [];
   });
 }
+
+/** 이체 줄의 버튼 글. 내가 보낼 돈, 내가 받을 돈, 총무가 여는 친구끼리의 줄을 가른다. */
+export function transferAction(me: string, fromId: string, toId: string): string {
+  if (me !== '' && fromId === me) return '송금하기';
+  if (me !== '' && toId === me) return '받기 · QR';
+  return '송금 안내 · 기록';
+}

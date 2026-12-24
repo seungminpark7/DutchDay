@@ -46,7 +46,7 @@ test('좁은 화면에서도 금액은 숫자 중간에서 줄이 바뀌지 않�
   await expectWholeAmounts(page);
   await openTab(page, '정산 현황');
   await page.getByText('항목별 산출 근거').click();
-  const send = page.getByRole('button', { name: '민수 → 지영 송금하기' });
+  const send = page.getByRole('button', { name: '민수 → 지영 받기 · QR' });
   await expect(send).toBeVisible();
   await expectWholeAmounts(page);
   await send.click();
@@ -106,7 +106,7 @@ test('화면을 내린 채 한 일의 안내는 화면 위에 남는다', async 
   await createRoom(page);
   await addExpense(page, '30000', '저녁');
   await openTab(page, '정산 현황');
-  const send = page.getByRole('button', { name: '민수 → 지영 송금하기' });
+  const send = page.getByRole('button', { name: '민수 → 지영 받기 · QR' });
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await send.click();
   const sheet = page.getByRole('dialog', { name: '민수 → 지영' });

@@ -62,7 +62,7 @@ export function ExportCard({ session: { roomId, view, keys, refresh } }: { sessi
         disabled={busy}
         onClick={() => void download()}
       >
-        <Download aria-hidden size={20} />
+        <Download aria-hidden size={16} />
         {busy ? '만드는 중…' : '엑셀(.xlsx) 내려받기'}
       </Button>
     </Card>

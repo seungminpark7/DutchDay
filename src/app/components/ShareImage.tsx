@@ -92,7 +92,7 @@ function Preview({
           className="flex shrink-0 items-center justify-center gap-2"
           onClick={() => share(ready.file)}
         >
-          <Share2 aria-hidden size={20} />
+          <Share2 aria-hidden size={16} />
           단톡방에 공유
         </Button>
       )}
@@ -104,7 +104,7 @@ function Preview({
           if (ready) downloadBlob(ready.file, ready.file.name);
         }}
       >
-        <Download aria-hidden size={20} />표 저장하기
+        <Download aria-hidden size={16} />표 저장하기
       </Button>
     </>
   );
@@ -129,7 +129,7 @@ export function ShareImageButton({
         disabled={pending}
         onClick={() => setOpen(true)}
       >
-        <Image aria-hidden size={20} />
+        <Image aria-hidden size={16} />
         표(이미지) 공유
       </Button>
       {open && (

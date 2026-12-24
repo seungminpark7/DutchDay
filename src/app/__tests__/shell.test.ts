@@ -66,7 +66,7 @@ describe('컬러 토큰 대비', () => {
     },
   );
 
-  it('primary 버튼의 흰 글자는 큰 글자 기준 3:1 이상 (19px 굵게로만 쓴다)', () => {
-    expect(contrast('#ffffff', color('primary'))).toBeGreaterThanOrEqual(3);
+  it('primary 버튼의 흰 글자는 일반 글자 기준 4.5:1 이상', () => {
+    expect(contrast('#ffffff', color('primary'))).toBeGreaterThanOrEqual(4.5);
   });
 });

@@ -18,6 +18,7 @@ import { parseRoomLink } from '../../lib/links';
 import { addPeople } from '../../lib/people';
 import { DEFAULT_MY_NAME, MAX_MEMBERS } from '../../lib/quick';
 import { visitLabels } from '../../lib/recent-rooms';
+import { loadRoomDefaults } from '../../lib/room-defaults';
 import type { RecentRoom } from '../../lib/recent-rooms';
 import { STORAGE_KEYS } from '../../lib/storage';
 import { TITLE_MAX } from '../../lib/text';
@@ -57,7 +58,7 @@ function CreateRoomForm() {
   };
 
   const create = async (): Promise<void> => {
-    const plan = planRoomCreation(form);
+    const plan = planRoomCreation(form, loadRoomDefaults(storage));
     if (!plan.ok) return setError(plan.message);
     setError(null);
     setBusy(true);
