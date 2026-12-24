@@ -240,8 +240,9 @@ export function getRoom(state: RoomState, env: Env, author: string | null): Resp
     })),
     transfers,
     settlement: buildSettlement(state),
-    // 화면은 false 면 영수증 촬영 버튼을 숨긴다. 키 자체는 내보내지 않는다.
+    // 화면은 false 면 영수증 촬영과 '말로 적기' 버튼을 숨긴다. 키 자체는 내보내지 않는다.
     ocr_enabled: Boolean(env.GEMINI_API_KEY),
+    voice_enabled: Boolean(env.GEMINI_API_KEY),
     ocr_requires_code: ocrRequiresCode(env),
   });
 }

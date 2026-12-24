@@ -1,6 +1,6 @@
 /**
- * 영수증 자동 인식을 처음 쓸 때 사용 코드를 받는 시트. 지출 시트 위에 뜬다.
- * 카메라를 열기 전에 서버에 먼저 확인하고, 틀리면 닫지 않고 바로 알린다.
+ * 영수증 자동 인식이나 말로 적기를 처음 쓸 때 사용 코드를 받는 시트. 지출 시트 위에 뜬다.
+ * 코드는 둘이 함께 쓴다. 카메라나 마이크를 켜기 전에 서버에 먼저 확인하고, 틀리면 닫지 않고 바로 알린다.
  */
 import { useEffect, useRef, useState } from 'react';
 import { isSubmitEnter } from '../../../lib/ime';
@@ -13,10 +13,12 @@ import { writeMessage } from './useRoom';
 const OCR_CODE_ERROR = '코드가 맞지 않아요. 다시 확인해 주세요.';
 
 export function OcrCodeSheet({
+  title,
   rejected,
   onVerified,
   onClose,
 }: {
+  title: string;
   /** 저장해 둔 코드를 서버가 거부해서 다시 묻는지. */
   rejected: boolean;
   /** 서버가 확인한 코드. */
@@ -50,7 +52,7 @@ export function OcrCodeSheet({
     setError(null);
     try {
       const { ok } = await api.verifyOcrCode(cleaned);
-      // 확인하는 동안 닫았으면 카메라를 열지 않는다.
+      // 확인하는 동안 닫았으면 카메라나 마이크를 켜지 않는다.
       if (!mounted.current) return;
       if (ok) return onVerified(cleaned);
       reject(OCR_CODE_ERROR);
@@ -61,7 +63,7 @@ export function OcrCodeSheet({
 
   return (
     <Sheet
-      title="영수증 자동 인식 (시범 기능)"
+      title={title}
       onClose={onClose}
       footer={
         <Button variant="primary" disabled={cleaned === '' || busy} onClick={() => void submit()}>

@@ -14,7 +14,7 @@
 | `X-Host-Key` | 방장키. 초대키 권한을 포함한다 |
 | `X-Client-Version` | 모든 API에 필수. 화면의 API 세대(정수). 서버의 `MIN_CLIENT_VERSION`보다 낮거나 없으면 426 |
 | `X-Author-Key` | 선택. 지출 추가·수정·삭제와 방 조회. 기기가 방마다 만든 무작위 키이며 자기가 올린 지출인지 확인한다(§11) |
-| `X-OCR-Passcode` | `receipt-ocr`, `/api/ocr/scan`, `/api/ocr/verify`에서 사용 코드. 퍼센트 인코딩 |
+| `X-OCR-Passcode` | `receipt-ocr`, `/api/ocr/scan`, `/api/ocr/verify`, `/api/voice/token`에서 사용 코드. 퍼센트 인코딩 |
 | `X-Op-Id` | 모든 쓰기에 필수. 클라이언트가 만든 요청 ID(멱등성) |
 | `X-Base-Version` | 수정·삭제·잠금·해제·키 재발급. 화면에서 보던 항목의 `version` |
 | `X-Base-Revision` | 이체 생성, 잠금. 화면에서 보던 방의 `revision` |
@@ -47,7 +47,7 @@
 | `POST /:roomId/transfers` | 초대. `confirmed`로 만들면 방장 | `transfer_id, from_member_id, to_member_id, amount_krw, transfer_type, status?`(기본 `pending`) |
 | `PATCH /:roomId/transfers/:id` | 방장. 확인 대기의 취소만 초대 | `status`: `confirmed` 또는 `cancelled` |
 
-방 밖의 경로는 `POST /api/ocr/verify`, `GET /api/ocr/status`, `POST /api/ocr/scan`(§10.1)과 `/api/account`(§12)다.
+방 밖의 경로는 `POST /api/ocr/verify`, `GET /api/ocr/status`, `POST /api/ocr/scan`(§10.1), `POST /api/voice/token`(§10.4)과 `/api/account`(§12)다.
 
 - `expense_date`는 사용자의 현지 날짜 `YYYY-MM-DD`다. 서버는 시간대를 모르므로 채워 주지 않는다. `title`은 60자, `round_label`은 20자까지이며 `null`로 비운다. 지출은 날짜, 생성 시각 순으로 돌려준다.
 - 계좌는 멤버마다 하나다. 방 조회는 `members[].bank`에 `account_no_masked`만 담는다. 멤버를 삭제하면 계좌도 지운다.
@@ -204,7 +204,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - 모델 폴백은 `src/worker/gemini.ts`다. 요청 본문(base64)은 한 번만 만들어 모든 시도가 같이 쓰고, 호출 상한도 한 번만 센다. 규칙과 설정은 `docs/DEPLOY_0C.md` §5.3.
 - 오류: 403 `OCR_CODE_INVALID`, 422 `OCR_NO_RECEIPT`, 429 `OCR_QUOTA`(Google 한도), 502 `OCR_FAILED`.
 - **방 없는 인식**(빠른 정산): `POST /api/ocr/scan`은 방 확인·키·확정 여부만 빼고 `receipt-ocr`과 같은 함수(`routes/receipt.ts`의 `recognize`)를 거친다. 본문과 응답 형식도 같다. 화면은 내용과 원화 금액만 채우며 외화 영수증은 금액을 비워 두고 알린다.
-- `GET /api/ocr/status`는 `{ ocr_enabled, ocr_requires_code }`만 돌려준다. 빠른 정산이 버튼을 보일지 정하며 D1과 Gemini를 쓰지 않는다.
+- `GET /api/ocr/status`는 `{ ocr_enabled, voice_enabled, ocr_requires_code }`만 돌려준다. `voice_enabled`는 `ocr_enabled`처럼 키 설정 여부이며 방 조회에도 있다. 빠른 정산이 버튼을 보일지 정하며 D1과 Gemini를 쓰지 않는다.
 
 ### 10.2 호출 상한
 
@@ -213,7 +213,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 | 방 | 5 | 30 (최근 24시간) |
 | 접속 주소(IP) | 5 | 40 (UTC 날짜) |
 
-- 접속 주소의 상한은 방의 `receipt-ocr`과 방 없는 `/api/ocr/scan`을 합쳐 센다. 사용 코드를 짐작하지 못하게 하는 `OCR_VERIFY_RATE_LIMITER`도 두 경로가 같은 키를 쓴다.
+- 접속 주소의 상한은 방의 `receipt-ocr`, 방 없는 `/api/ocr/scan`, `/api/voice/token`을 합쳐 센다. 사용 코드를 짐작하지 못하게 하는 `OCR_VERIFY_RATE_LIMITER`도 세 경로가 같은 키를 쓴다.
 - 방 없는 호출은 `write_ops`가 방 ID를 요구해서 `ocr_calls`(마이그레이션 `0006`)에 한 행을 적는다. 열은 무작위 ID, `entity_id`와 같은 값, 시각뿐이다. 만료 정리가 하루 지난 행을 지운다(Cron이 없는 Preview에는 남는다).
 - 방의 호출은 `write_ops`에 호출 한 번당 한 행을 적는다(`request_hash = 'receipt-ocr'`). `commitWrite`를 거치지 않는 예외이며 `write.ts`의 `reserveOcrCall`만 쓴다. 세기와 적기가 한 문장이라 동시 요청도 상한을 넘지 못한다. 방의 `revision`·만료 시각·`audit_logs`는 바뀌지 않는다.
 - IP는 저장하지 않는다. `entity_id`는 `ocr:` + HMAC-SHA256(키 = `GEMINI_API_KEY`, `날짜|IP`)다. 날짜가 들어 있어 날이 바뀌면 같은 주소인지 알 수 없다.
@@ -223,6 +223,20 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 - 서버에는 새 API가 없다. 화면이 방 조회 결과로 만든다. 계좌번호·카카오페이 링크는 사용자가 켠 경우에만 `transfer-sheet`를 받아 메모리에서 글·파일에 넣는다.
 - 엑셀은 `write-excel-file`(버전 고정)을 내려받을 때 동적 import한다. 글자 칸은 `neutralizeFormula`를 거치고 수식 칸은 만들지 않는다.
+
+### 10.4 말로 적기 (Gemini Live API)
+
+정산 방과 빠른 정산의 지출 입력에서 말한 내용으로 폼을 채운다. 저장은 사용자가 확인하고 누를 때만 한다. D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다.
+
+1. 화면이 마이크를 켠 뒤 `POST /api/voice/token`에 `{ members: [이름, …] }`(1~50개, 이름마다 20자)을 보낸다. 방 키는 받지 않는다.
+2. Worker는 키 설정(503 `OCR_DISABLED`) → 사용 코드(403 `OCR_CODE_INVALID`) → 본문(400) → 호출 상한(§10.2, 429 `RATE_LIMITED`) 순서로 확인하고 `v1beta/auth_tokens`로 토큰을 만들어 `{ token, model, expiresAt }`을 돌려준다. Google의 한도는 429 `OCR_QUOTA`, 나머지 실패는 502 `OCR_FAILED`다. 로그는 `VOICE_`로 시작하는 코드뿐이다.
+3. 화면은 토큰으로 `BidiGenerateContentConstrained`에 직접 붙어 16kHz PCM을 보낸다(`src/app/voice-live.ts`). 음성은 Worker를 거치지 않는다. 최대 20초이며, 끝나면(성공·실패·취소) 마이크·AudioContext·WebSocket을 모두 닫는다.
+4. 함수 호출 `fill_expense`의 인자를 `src/lib/voice-draft.ts`가 다시 검사해 폼에 채운다. 참여자와 맞지 않는 이름, 외화, 맞지 않는 합계는 채우지 않거나 안내로 알린다.
+
+- 토큰은 한 번만 쓸 수 있고 1분 안에 연결해야 하며 3분 뒤 만료된다. 모델·지시문·함수를 `bidiGenerateContentSetup`으로 묶고 `fieldMask`를 비워, 화면이 보낸 설정은 쓰이지 않는다. 키는 응답에 없다.
+- **응답 형식은 `TEXT`가 아니라 `AUDIO`다.** 공식 문서는 native audio 모델(`gemini-4-live` 포함)이 `AUDIO`만 지원한다고 적는다([capabilities](https://aistudio.google.com/docs/live-api/capabilities)의 Limitations, 2026-12-24 확인). 결과는 함수 호출의 JSON으로 받고 소리 데이터는 재생하지 않고 버리므로 현장에서 소리가 나지 않는다. Live API는 `responseSchema`도 지원하지 않는다.
+- **말의 끝은 `audioStreamEnd`가 아니라 `activityEnd`로 알린다.** 자동 음성 감지는 약 0.8초만 쉬어도 말이 끝난 것으로 보므로 껐다. 끈 상태에서는 `audioStreamEnd`를 보내지 않고 `activityStart`·`activityEnd`를 쓴다.
+- 정적 자산의 CSP `connect-src`에 `wss://generativelanguage.googleapis.com`, `Permissions-Policy`에 `microphone=(self)`를 더했다. AudioWorklet은 CSP 때문에 `blob:`이 아니라 파일(`voice-worklet.js`)로 읽고, 쓸 수 없으면 ScriptProcessorNode를 쓴다.
 
 ## 11. 참여자 지출 총무 승인
 

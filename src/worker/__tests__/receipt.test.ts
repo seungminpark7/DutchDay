@@ -821,10 +821,19 @@ describe('방 없는 인식 (빠른 정산)', () => {
           { ...target, DB: undefined as unknown as D1Database },
         )
       ).json();
-    expect(await status(h.env)).toEqual({ ocr_enabled: false, ocr_requires_code: false });
-    expect(await status(env)).toEqual({ ocr_enabled: true, ocr_requires_code: false });
+    expect(await status(h.env)).toEqual({
+      ocr_enabled: false,
+      voice_enabled: false,
+      ocr_requires_code: false,
+    });
+    expect(await status(env)).toEqual({
+      ocr_enabled: true,
+      voice_enabled: true,
+      ocr_requires_code: false,
+    });
     expect(await status({ ...env, OCR_ACCESS_CODE: CODE })).toEqual({
       ocr_enabled: true,
+      voice_enabled: true,
       ocr_requires_code: true,
     });
   });

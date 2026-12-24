@@ -13,6 +13,7 @@ import type {
   SyncedPeople,
   SyncedRoom,
   TransferSheetView,
+  VoiceToken,
   WriteResult,
 } from './api-types';
 
@@ -179,12 +180,21 @@ export function createApiClient(
     verifyOcrCode(code: string) {
       return request<{ ok: boolean }>('POST', '/api/ocr/verify', codeHeader(code));
     },
-    /** 방이 없는 빠른 정산이 영수증 버튼을 보일지 정한다. */
+    /** 방이 없는 빠른 정산이 영수증과 '말로 적기' 버튼을 보일지 정한다. */
     getOcrStatus() {
-      return request<{ ocr_enabled: boolean; ocr_requires_code: boolean }>(
-        'GET',
-        '/api/ocr/status',
-        {},
+      return request<{
+        ocr_enabled: boolean;
+        voice_enabled?: boolean;
+        ocr_requires_code: boolean;
+      }>('GET', '/api/ocr/status', {});
+    },
+    /** '말로 적기'의 일회용 토큰. 음성은 서버를 거치지 않고 Google 로 바로 간다. */
+    createVoiceToken(members: readonly string[], code: string | null = null) {
+      return request<VoiceToken>(
+        'POST',
+        '/api/voice/token',
+        code === null ? {} : codeHeader(code),
+        { members },
       );
     },
     /** 방 없이 인식한다. 사진은 요청 본문으로만 보내고 어디에도 저장하지 않는다. */

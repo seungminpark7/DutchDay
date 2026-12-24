@@ -1,4 +1,4 @@
-/** 영수증 자동 인식의 사용 코드. 이 기기에만 두고 receipt-ocr 요청의 헤더로만 보낸다. */
+/** 영수증 자동 인식과 말로 적기의 사용 코드. 이 기기에만 두고 요청의 헤더로만 보낸다. */
 import { STORAGE_KEYS } from './storage';
 import type { JsonStorage } from './storage';
 

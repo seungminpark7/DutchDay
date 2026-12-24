@@ -1,9 +1,10 @@
 # 정적 자산의 보안 헤더(Workers Static Assets). /api/* 의 헤더는 src/worker/http.ts 가 붙인다.
 # worker-src 의 blob: 은 엑셀 파일이 클 때 압축을 푸는 워커(fflate) 때문이다.
+# connect-src 의 wss: 는 '말로 적기'가 일회용 토큰으로 Gemini Live API 에 바로 붙기 때문이다. 마이크도 이때만 쓴다.
 # style-src 의 'unsafe-inline' 은 React 의 style 속성(시트 높이) 때문이다. 스크립트에는 허용하지 않는다.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://generativelanguage.googleapis.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=()
+  Permissions-Policy: camera=(self), microphone=(self), geolocation=(), payment=(), usb=()

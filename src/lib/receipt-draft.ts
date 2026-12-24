@@ -34,7 +34,8 @@ const itemsMemo = (items: ReceiptDraft['items']): string =>
     })
     .join(' · ');
 
-const toMemo = (text: string): string =>
+/** 인식한 글자를 메모 칸에 넣을 수 있게 다듬는다. */
+export const toMemo = (text: string): string =>
   [...neutralizeFormula(redactAccountNumbers(text))].slice(0, MEMO_MAX).join('').trim();
 
 export function fillFromReceipt(
