@@ -1,7 +1,7 @@
 # DutchDay 단일 Worker: 정적 자산 + /api/* + Cron. 배포 절차는 docs/DEPLOY_0C.md.
 #
 # D1 바인딩과 속도 제한은 환경 사이에 상속되지 않으므로 환경마다 직접 선언한다.
-# production 의 database_id 는 아직 플레이스홀더다. scripts/check_infra.py --deploy 가 실제 배포 전에 막는다.
+# scripts/check_infra.py --deploy 는 플레이스홀더 database_id 가 남아 있으면 실제 배포 전에 막는다.
 
 # 최상위 설정은 로컬 개발(wrangler dev)과 테스트 전용이다. 배포는 반드시 --env 를 붙인다.
 name = "dutchday-local"
@@ -66,7 +66,7 @@ crons = ["10 19 * * *"]
 [[env.production.d1_databases]]
 binding = "DB"
 database_name = "dutchday-production"
-database_id = "00000000-0000-4000-8000-000000000002"
+database_id = "ec3aef00-4859-4080-b1dd-adbb9991d3e6"
 migrations_dir = "migrations"
 
 [[env.production.ratelimits]]

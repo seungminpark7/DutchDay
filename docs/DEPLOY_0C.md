@@ -1,17 +1,17 @@
 # D1 생성·연결·배포 절차 (Phase 0-C)
 
-2026-12-23 기준 상태:
+2026-12-24 기준 상태:
 
 - **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0007_expense_payers.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. OCR 시크릿 두 개를 등록하기 전에는 영수증 인식이 꺼져 있다(§5).
-- **Production**: D1을 만들지 않았고 배포도 하지 않았다. `database_id`는 형식만 맞는 플레이스홀더다.
+- **Production**: D1 `dutchday-production`을 만들어 연결했다. `main`에 병합되면 `ci-deploy.yml`의 `deploy` job이 빠진 마이그레이션을 적용한 뒤 Worker를 https://dutchday.aroli77.workers.dev 에 배포한다(§4). OCR 시크릿은 Cloudflare Dashboard에서 따로 등록한다(§5).
 
 | 환경 | Worker | D1 | database_id | Cron |
 | --- | --- | --- | --- | --- |
 | 최상위(로컬 전용) | `dutchday-local` | `dutchday-local` | `…000000000000` (바꾸지 않음) | 없음 |
 | `preview` | `dutchday-preview` | `dutchday-preview` | `950aa836-…` (실제 값) | 없음 |
-| `production` | `dutchday` | `dutchday-production` | `…000000000002` → 교체 | 매일 19:10 UTC |
+| `production` | `dutchday` | `dutchday-production` | `ec3aef00-…` (실제 값) | 매일 19:10 UTC |
 
-`python3 scripts/check_infra.py --deploy`는 어느 환경이든 플레이스홀더가 남아 있으면 실패한다. Production D1을 만들기 전에는 항상 실패하므로 Production 배포 직전에 실행한다.
+`python3 scripts/check_infra.py --deploy`는 어느 환경이든 플레이스홀더가 남아 있으면 실패한다. `deploy` job이 Production 배포 직전에 실행한다.
 
 ## 1. 로컬 확인
 
@@ -25,14 +25,14 @@ npm run deploy:dry-run
 
 ## 2. D1 만들기 (최초 1회, 사용자 승인 후)
 
-Preview는 끝났다. Production만 남았다.
+Preview와 Production 모두 만들었다. 새로 만들 때는 다음과 같다.
 
 ```
 npx wrangler login
-npx wrangler d1 create dutchday-production
+npx wrangler d1 create <DB 이름>
 ```
 
-명령이 출력한 `database_id`를 `wrangler.toml`의 `[[env.production.d1_databases]]`에 넣는다. Preview와 달라야 하며 같으면 CI가 실패한다. `database_id`는 시크릿이 아니므로 커밋해도 된다.
+명령이 출력한 `database_id`를 `wrangler.toml`의 해당 환경 `d1_databases`에 넣는다. 환경끼리 달라야 하며 같으면 CI가 실패한다. `database_id`는 시크릿이 아니므로 커밋해도 된다.
 
 `ratelimits`의 `namespace_id`(8101~8103, 8201~8203)는 계정 안에서 겹치지 않는 임의의 정수다. 계정에서 이미 쓰는 번호라면 바꾼다.
 
@@ -78,6 +78,8 @@ npx wrangler deploy --env preview
 
 ## 4. Production 배포
 
+`main`에 병합(push)되면 `CI & Deploy (Cloudflare Worker)`의 `verify`가 통과한 뒤 `deploy` job이 자동으로 배포한다. 직접 할 때는 다음과 같다.
+
 ```
 npm ci && npm run build
 npx wrangler d1 migrations apply DB --env production --remote
@@ -91,7 +93,7 @@ npx wrangler deploy --env production
 - 보안 헤더는 `public/_headers`가 `dist/`로 복사돼 붙는다. 외부 주소의 스크립트·글꼴·이미지를 쓰게 되면 CSP도 함께 고친다.
 - 정적 자산 폴더는 빌드 결과인 `dist/`다. Phase 0-A 시험 페이지(`public/spike.html`)는 저장소에만 두고 빌드에서 뺀다. 실기기 시험은 `Deploy Spike (manual)` 워크플로로 한다.
 - 화면을 고치며 볼 때는 `npx wrangler dev`를 띄운 채 `npm run dev`를 쓴다(`/api`는 8787로 넘긴다).
-- GitHub Actions로 배포하려면 저장소 Secrets에 `CLOUDFLARE_API_TOKEN`(Workers 편집 + D1 편집 권한)과 `CLOUDFLARE_ACCOUNT_ID`를 넣고 `ci-deploy.yml`의 `deploy` job 주석을 푼다.
+- 자동 배포는 저장소 Secrets의 `CLOUDFLARE_API_TOKEN`(Workers 편집 + D1 편집 권한)과 `CLOUDFLARE_ACCOUNT_ID`를 쓴다.
 
 ## 5. 영수증 OCR과 말로 적기 설정 (선택)
 

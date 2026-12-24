@@ -1,6 +1,6 @@
 name: CI & Deploy (Cloudflare Worker)
 
-# 모든 검증 단계는 필수다. 배포 job 은 실제 D1 을 만든 뒤 켠다(docs/DEPLOY_0C.md).
+# 모든 검증 단계는 필수다. main 에 병합되면 검증 뒤 Production 을 배포한다(docs/DEPLOY_0C.md).
 
 on:
   pull_request:
@@ -72,27 +72,41 @@ jobs:
           WRANGLER_SEND_METRICS: 'false'
         run: npm run deploy:dry-run
 
-  # 배포 job. 실제 D1 ID 를 넣고 사용자가 승인한 뒤 주석을 해제한다.
-  #
-  # deploy:
-  #   needs: verify
-  #   if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-  #   runs-on: ubuntu-latest
-  #   env:
-  #     CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-  #     CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-  #     WRANGLER_SEND_METRICS: 'false'
-  #   steps:
-  #     - uses: actions/checkout@v7
-  #     - uses: actions/setup-node@v7
-  #       with:
-  #         node-version: '22.x'
-  #         cache: npm
-  #     - run: python3 scripts/check_infra.py --deploy
-  #     - run: npm ci
-  #     - run: npm run build
-  #     - run: npx --no-install wrangler d1 migrations apply DB --env production --remote
-  #     - run: npx --no-install wrangler deploy --env production
-  #
-  # Preview 환경(wrangler 설정의 env.preview)은 별도 D1 을 쓰고
-  # triggers.crons = [] 로 cron 을 끈다.
+  # Production 배포. 마이그레이션 → Worker 순서다.
+  # Preview 환경은 별도 D1 을 쓰며 `Deploy Preview (manual)` 워크플로로 배포한다.
+  deploy:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+          cache: npm
+
+      - name: Deploy preflight (placeholder D1 check)
+        run: python3 scripts/check_infra.py --deploy
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (Vite + PWA)
+        run: npm run build
+
+      # Cloudflare 시크릿은 wrangler 를 부르는 단계에만 넘긴다.
+      - name: Apply D1 migrations (production)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --no-install wrangler d1 migrations apply DB --env production --remote
+
+      - name: Deploy Worker (production)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --no-install wrangler deploy --env production
