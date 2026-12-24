@@ -37,7 +37,7 @@ export function GeminiKeySheet({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Sheet title="AI 인식 · 내 API 키" onClose={onClose}>
+    <Sheet title="영수증 · 음성 입력 설정" onClose={onClose}>
       <p className="text-sm text-sub">계정에 암호화해 저장해요. 다른 기기에서도 그대로 이어져요.</p>
       {loading && syncing && (
         <p role="status" className="text-sm text-sub">
@@ -69,7 +69,7 @@ export function GeminiKeySheet({ onClose }: { onClose: () => void }) {
         }}
       >
         <PasswordInput
-          label="Gemini API 키"
+          label="Google API 키"
           placeholder={saved === '' ? '키 붙여넣기' : '새 키로 바꾸려면 붙여넣기'}
           autoComplete="off"
           maxLength={GEMINI_KEY_MAX + 20}
@@ -89,7 +89,7 @@ export function GeminiKeySheet({ onClose }: { onClose: () => void }) {
         aria-label="API 키 발급 안내"
         className="flex flex-col gap-2 rounded-xl border border-line p-3"
       >
-        <h3 className="font-bold">무료로 Gemini API 키 발급받는 법 (카드 등록 불필요)</h3>
+        <h3 className="font-bold">무료로 Google API 키 발급받는 법 (카드 등록 불필요)</h3>
         <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm">
           <li className="break-words">
             Google AI Studio({GEMINI_KEY_PAGE})에 Google 계정으로 로그인해요.

@@ -200,7 +200,7 @@ curl -s -X POST "$BASE/api/voice/token" -H 'X-Client-Version: 6' -H 'Content-Typ
 
 ### 5.6 내 Gemini API 키
 
-시크릿, 마이그레이션, `wrangler.toml` 설정이 필요 없다. **로그인 전용이다.** 로그인한 사용자가 'AI 인식 · 내 API 키'에 자기 키를 등록하면 `GEMINI_API_KEY`와 `OCR_ACCESS_CODE`가 없어도 영수증 인식과 말로 적기를 쓴다. 키가 없는 사람의 흐름은 §5.1~5.5 그대로다. 설계는 `BACKEND_0C.md` §10.5.
+시크릿, 마이그레이션, `wrangler.toml` 설정이 필요 없다. **로그인 전용이다.** 로그인한 사용자가 '영수증 · 음성 입력 설정'에 자기 키를 등록하면 `GEMINI_API_KEY`와 `OCR_ACCESS_CODE`가 없어도 영수증 인식과 말로 적기를 쓴다. 키가 없는 사람의 흐름은 §5.1~5.5 그대로다. 설계는 `BACKEND_0C.md` §10.5.
 
 - 운영자의 키, 사용 코드, 호출 상한을 쓰지 않는다. 모델 설정(`GEMINI_MODELS`, `GEMINI_LIVE_MODEL`)은 함께 쓴다.
 - 남용은 `API_RATE_LIMITER`(접속 대역당 분당 120회)만 막는다.

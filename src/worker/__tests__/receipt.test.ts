@@ -897,7 +897,7 @@ describe('내 Gemini API 키 (X-Gemini-Api-Key)', () => {
   /** 진짜 키가 아니다. */
   const OWN = `AIza${'-own-test-key'.repeat(2)}`;
   const CODE = 'test-code';
-  const INVALID = '등록한 Gemini API 키가 올바르지 않거나 권한이 없어요. 키를 확인해 주세요.';
+  const INVALID = '등록한 Google API 키가 올바르지 않거나 권한이 없어요. 키를 확인해 주세요.';
   const QUOTA = '등록한 API 키의 호출 한도를 초과했어요. 잠시 후 다시 시도해 주세요.';
 
   const ask = async (

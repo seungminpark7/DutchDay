@@ -124,8 +124,8 @@ export function OcrCodeSheet({
           onClick={() => setSheet(signedIn.username === null ? 'signIn' : 'key')}
         >
           {signedIn.username === null
-            ? '사용 코드가 없나요? 로그인하고 내 Gemini API 키 등록하기'
-            : '사용 코드가 없나요? 내 Gemini API 키 등록하기'}
+            ? '사용 코드가 없나요? 로그인하고 내 Google API 키 등록하기'
+            : '사용 코드가 없나요? 내 Google API 키 등록하기'}
         </Button>
       </Sheet>
       {sheet === 'signIn' && <AccountSheet account={signedIn} onClose={closeSignIn} />}

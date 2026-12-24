@@ -39,7 +39,7 @@ export const ownKeyInvalid = (status = 403): HttpError =>
   new HttpError(
     status,
     'GEMINI_KEY_INVALID',
-    '등록한 Gemini API 키가 올바르지 않거나 권한이 없어요. 키를 확인해 주세요.',
+    '등록한 Google API 키가 올바르지 않거나 권한이 없어요. 키를 확인해 주세요.',
   );
 export const ownKeyQuota = (): HttpError =>
   new HttpError(

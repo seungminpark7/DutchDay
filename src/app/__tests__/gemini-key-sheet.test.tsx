@@ -6,10 +6,10 @@ import { account, geminiKey, ownGeminiKey } from '../services';
 
 /** 진짜 키가 아니다. */
 const OWN = `AIza${'-own-test-key'.repeat(2)}`;
-const TITLE = 'AI 인식 · 내 API 키';
+const TITLE = '영수증 · 음성 입력 설정';
 const CODE_TITLE = '영수증 자동 인식 (시범 기능)';
-const SIGN_IN_FIRST = '사용 코드가 없나요? 로그인하고 내 Gemini API 키 등록하기';
-const REGISTER = '사용 코드가 없나요? 내 Gemini API 키 등록하기';
+const SIGN_IN_FIRST = '사용 코드가 없나요? 로그인하고 내 Google API 키 등록하기';
+const REGISTER = '사용 코드가 없나요? 내 Google API 키 등록하기';
 
 /** 로그인과 설정 저장만 흉내 낸다. */
 let saved: string | null = null;
@@ -76,7 +76,7 @@ it('로그인하지 않으면 로그인 시트로 안내하고, 로그인하면 
 
   // 로그인하지 않고 닫으면 사용 코드 시트로 돌아온다. 키 입력 칸은 어디에도 없다.
   const login = screen.getByRole('dialog', { name: '로그인' });
-  expect(screen.queryByLabelText('Gemini API 키')).toBeNull();
+  expect(screen.queryByLabelText('Google API 키')).toBeNull();
   click(login, '닫기');
   await gone('로그인');
   expect(screen.queryByRole('dialog', { name: TITLE })).toBeNull();
@@ -92,7 +92,7 @@ it('로그인하지 않으면 로그인 시트로 안내하고, 로그인하면 
   await gone('로그인');
   within(code).getByRole('button', { name: REGISTER });
 
-  const input = within(sheet).getByLabelText('Gemini API 키');
+  const input = within(sheet).getByLabelText('Google API 키');
   expect(input.getAttribute('type')).toBe('password');
   fireEvent.change(input, { target: { value: '짧은 키' } });
   click(sheet, '키 저장');
@@ -121,7 +121,7 @@ it('무료 발급 안내와 새 탭 링크, 로그인 계정 저장 안내를 �
   const dialog = screen.getByRole('dialog', { name: TITLE });
   const guide = within(dialog).getByRole('region', { name: 'API 키 발급 안내' });
   expect(within(guide).getByRole('heading').textContent).toBe(
-    '무료로 Gemini API 키 발급받는 법 (카드 등록 불필요)',
+    '무료로 Google API 키 발급받는 법 (카드 등록 불필요)',
   );
   expect(within(guide).getAllByRole('listitem')).toHaveLength(3);
   const link = within(guide).getByRole('link', { name: 'Google AI Studio 열기' });

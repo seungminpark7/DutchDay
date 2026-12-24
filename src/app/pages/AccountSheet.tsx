@@ -351,7 +351,7 @@ const SETTINGS = [
   { id: 'accounts', label: '내 계좌 · 카카오페이' },
   { id: 'people', label: '자주 쓰는 참여자 · 그룹' },
   { id: 'defaults', label: '새 방 기본 설정' },
-  { id: 'key', label: 'AI 인식 · 내 API 키' },
+  { id: 'key', label: '영수증 · 음성 입력 설정' },
 ] as const;
 type Setting = (typeof SETTINGS)[number]['id'];
 

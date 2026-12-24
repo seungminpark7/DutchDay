@@ -15,9 +15,9 @@ import {
 /** 진짜 키가 아니다. */
 const OWN = `AIza${'-own-test-key'.repeat(2)}`;
 const MASKED = 'AIza...-key';
-const KEY_SHEET = 'AI 인식 · 내 API 키';
-const REGISTER = '사용 코드가 없나요? 내 Gemini API 키 등록하기';
-const SIGN_IN_FIRST = '사용 코드가 없나요? 로그인하고 내 Gemini API 키 등록하기';
+const KEY_SHEET = '영수증 · 음성 입력 설정';
+const REGISTER = '사용 코드가 없나요? 내 Google API 키 등록하기';
+const SIGN_IN_FIRST = '사용 코드가 없나요? 로그인하고 내 Google API 키 등록하기';
 const CODE_SHEET = '영수증 자동 인식 (시범 기능)';
 const PASSWORD = 'correct-horse-9';
 const DRAFT = { total: '45000', currency: 'KRW', merchant: '식당', date: null, items: [] };
@@ -114,7 +114,7 @@ const close = (dialog: Locator): Promise<void> =>
   dialog.getByRole('button', { name: '닫기', exact: true }).click();
 
 async function saveKey(keys: Locator): Promise<void> {
-  await keys.getByLabel('Gemini API 키', { exact: true }).fill(OWN);
+  await keys.getByLabel('Google API 키', { exact: true }).fill(OWN);
   await keys.getByRole('button', { name: '키 저장' }).click();
   await expect(keys.getByRole('region', { name: '등록된 키' })).toContainText(MASKED);
 }
@@ -166,7 +166,7 @@ test('방: 로그인하지 않으면 로그인 시트를 거쳐 키를 등록하
   // 뒤로가기는 로그인 시트만 닫고, 키를 넣는 칸은 어디에도 없다.
   const login = page.getByRole('dialog', { name: '로그인' });
   await expect(login).toBeVisible();
-  await expect(page.getByLabel('Gemini API 키', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Google API 키', { exact: true })).toHaveCount(0);
   await checkLayout(page, login, '로그인 시트');
   await page.goBack();
   await expect(login).toBeHidden();
@@ -179,17 +179,17 @@ test('방: 로그인하지 않으면 로그인 시트를 거쳐 키를 등록하
   const keys = page.getByRole('dialog', { name: KEY_SHEET });
   await expect(keys).toContainText('계정에 암호화해 저장해요.');
   await expect(keys).not.toContainText('이 기기의 브라우저에 저장');
-  await expect(keys).toContainText('무료로 Gemini API 키 발급받는 법 (카드 등록 불필요)');
+  await expect(keys).toContainText('무료로 Google API 키 발급받는 법 (카드 등록 불필요)');
   await expect(keys.getByRole('listitem')).toHaveCount(3);
   await expect(keys.getByRole('link', { name: 'Google AI Studio 열기' })).toHaveAttribute(
     'href',
     'https://aistudio.google.com/apikey',
   );
-  await checkLayout(page, keys, '내 API 키 · 등록 전');
+  await checkLayout(page, keys, '입력 설정 · 등록 전');
   await saveKey(keys);
   await expect(keys).not.toContainText(OWN);
   expect(await storageDump(page)).not.toContain(OWN);
-  await checkLayout(page, keys, '내 API 키 · 등록 뒤');
+  await checkLayout(page, keys, '입력 설정 · 등록 뒤');
   await close(keys);
   await expect(keys).toBeHidden();
   await expect(ask).toBeHidden();
@@ -245,7 +245,7 @@ test('빠른 정산: 로그인하면 키가 없는 서버에서도 쓰고, 지�
   await saveKey(keys);
   await close(keys);
   await close(page.getByRole('dialog', { name: username }));
-  const message = '등록한 Gemini API 키가 올바르지 않거나 권한이 없어요. 키를 확인해 주세요.';
+  const message = '등록한 Google API 키가 올바르지 않거나 권한이 없어요. 키를 확인해 주세요.';
   await page.route('**/api/ocr/scan', (route) =>
     route.fulfill({ status: 403, json: { error: { code: 'GEMINI_KEY_INVALID', message } } }),
   );
@@ -313,10 +313,10 @@ test('계정: 내 키와 새 방 기본 설정이 다른 기기로 이어지고,
   await mine.getByRole('button', { name: KEY_SHEET }).click();
   const keys = page.getByRole('dialog', { name: KEY_SHEET });
   await expect(keys).toContainText('다른 기기에서도 그대로 이어져요.');
-  await keys.getByLabel('Gemini API 키', { exact: true }).fill(OWN);
+  await keys.getByLabel('Google API 키', { exact: true }).fill(OWN);
   await keys.getByRole('button', { name: '키 저장' }).click();
   await expect(keys).toContainText(MASKED);
-  await checkLayout(page, keys, '내 설정 · 내 API 키');
+  await checkLayout(page, keys, '내 설정 · 입력 설정');
   await close(keys);
   await checkLayout(page, mine, '계정 시트');
   await mine.getByRole('button', { name: '동기화', exact: true }).click();
