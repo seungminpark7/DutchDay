@@ -49,30 +49,34 @@ export function AutoFill({
   if (disabled) return null;
   return (
     <div className="flex flex-col gap-2">
-      <ReceiptScan
-        scan={scan}
-        requiresCode={requiresCode}
-        // 듣는 동안 카메라를 열면 마이크가 끊긴다.
-        paused={listening}
-        onStart={onStart}
-        onDisabled={() => setDisabled(true)}
-        onDraft={onReceipt}
-      />
-      {voice && (
-        <VoiceInput
-          names={names}
+      {/* 첫 줄은 버튼만 둔다. 상태·오류·녹음 카드는 order-1 로 그 아래 줄 전체를 쓴다. */}
+      <div
+        className={`grid gap-2 ${
+          voice ? 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px]' : 'grid-cols-2'
+        }`}
+      >
+        <ReceiptScan
+          scan={scan}
           requiresCode={requiresCode}
-          onActive={setListening}
+          // 듣는 동안 카메라를 열면 마이크가 끊긴다.
+          paused={listening}
+          onStart={onStart}
           onDisabled={() => setDisabled(true)}
-          onDraft={onVoice}
+          onDraft={onReceipt}
         />
-      )}
-      <p className="text-xs leading-relaxed text-sub">
-        사진은 인식을 위해 Google AI로 전송되며 저장되지 않습니다. 카드번호 등 개인정보가 가려지도록
-        촬영해 주세요.
         {voice && (
-          <span className="block">음성은 인식을 위해 Google AI로 전송되며 저장되지 않아요.</span>
+          <VoiceInput
+            names={names}
+            requiresCode={requiresCode}
+            onActive={setListening}
+            onDisabled={() => setDisabled(true)}
+            onDraft={onVoice}
+          />
         )}
+      </div>
+      <p className="text-xs leading-relaxed text-sub">
+        사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요. 촬영 시 카드번호
+        등 개인정보는 가려 주세요.
       </p>
     </div>
   );

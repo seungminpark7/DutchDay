@@ -2,23 +2,34 @@
 import { expect, test } from '@playwright/test';
 
 const LABEL = '홈 화면에 앱처럼 추가하기';
+/** WebKit 프로젝트의 기본 UA 는 Mac 이고 터치가 켜져 있어 아이패드로 보일 수 있어 정해 둔다. */
+const ANDROID =
+  'Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36';
+const IPHONE =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1';
 
-test('설치 창을 띄울 수 없는 브라우저에서는 세 가지 방법을 안내한다', async ({ page }) => {
-  // 엔진이 스스로 보내는 이벤트에 흔들리지 않게 막는다.
-  await page.addInitScript(() =>
-    window.addEventListener('beforeinstallprompt', (event) => event.stopImmediatePropagation()),
-  );
-  await page.goto('/');
-  await page.getByRole('button', { name: LABEL }).click();
-  const sheet = page.getByRole('dialog', { name: LABEL });
-  await expect(sheet.getByRole('heading', { level: 3 })).toHaveText([
-    'Chrome',
-    '삼성 인터넷',
-    '아이폰 Safari',
-  ]);
-  await sheet.getByRole('button', { name: '닫기' }).click();
-  await expect(sheet).toBeHidden();
-});
+for (const [device, userAgent, order] of [
+  ['안드로이드', ANDROID, ['Chrome', '삼성 인터넷', '아이폰 Safari']],
+  ['아이폰', IPHONE, ['아이폰 Safari', 'Chrome', '삼성 인터넷']],
+] as const) {
+  test.describe(device, () => {
+    test.use({ userAgent });
+
+    test('설치 창을 띄울 수 없는 브라우저에서는 세 가지 방법을 안내한다', async ({ page }) => {
+      // 엔진이 스스로 보내는 이벤트에 흔들리지 않게 막는다.
+      await page.addInitScript(() =>
+        window.addEventListener('beforeinstallprompt', (event) => event.stopImmediatePropagation()),
+      );
+      await page.goto('/');
+      await page.getByRole('button', { name: LABEL }).click();
+      const sheet = page.getByRole('dialog', { name: LABEL });
+      await expect(sheet.getByRole('heading', { level: 3 })).toHaveText([...order]);
+      await expect(sheet.getByText('‘웹 앱으로 열기’가 켜져 있는지 확인하고')).toBeVisible();
+      await sheet.getByRole('button', { name: '닫기' }).click();
+      await expect(sheet).toBeHidden();
+    });
+  });
+}
 
 test('설치 이벤트를 받은 브라우저에서는 누르면 바로 설치 창을 띄운다', async ({ page }) => {
   await page.goto('/');

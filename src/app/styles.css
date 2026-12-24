@@ -54,6 +54,26 @@
        wrap-anywhere 를 따로 쓴다. */
     overflow-wrap: break-word;
   }
+  /* iOS WebKit 의 기본 날짜 칸은 자기 크기를 고집해 낮게 눌리고 옆 칸을 덮는다. 같은 줄의 글자 칸과
+     높이·여백·테두리를 맞춘다. 여백과 테두리는 INPUT_CLASS 가 준다. */
+  input[type='date'] {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 2.75rem;
+  }
+  input[type='date']::-webkit-date-and-time-value {
+    margin: 0;
+    text-align: left;
+  }
+  input[type='date']::-webkit-datetime-edit {
+    padding: 0;
+  }
   button {
     cursor: pointer;
   }

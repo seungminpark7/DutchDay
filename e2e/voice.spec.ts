@@ -11,6 +11,8 @@ import {
   lockRoom,
   openQuick,
   openSettings,
+  quickStatus,
+  roomStatus,
   VERSION_HEADER,
   watchErrors,
 } from './helpers';
@@ -18,7 +20,7 @@ import {
 test.use({ viewport: { width: 390, height: 844 } });
 
 const VOICE_NOTICE = '말한 내용으로 채웠어요. 금액과 사람을 확인해 주세요.';
-const PRIVACY = '음성은 인식을 위해 Google AI로 전송되며 저장되지 않아요.';
+const PRIVACY = '사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요.';
 
 /** 엔진마다 다른 가짜 마이크 대신, 0.1초마다 소리를 내는 AudioContext 로 바꾼다. */
 async function fakeMicrophone(page: Page): Promise<void> {
@@ -125,21 +127,6 @@ const speak = async (scope: Page | Locator, page: Page): Promise<void> => {
   await expect(panel).toBeHidden();
 };
 
-const quickStatus = (page: Page, requiresCode: boolean) =>
-  page.route('**/api/ocr/status', (route) =>
-    route.fulfill({
-      json: { ocr_enabled: true, voice_enabled: true, ocr_requires_code: requiresCode },
-    }),
-  );
-const roomStatus = (page: Page) =>
-  page.route(/\/api\/rooms\/[\w-]+$/, async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const response = await route.fetch();
-    if (!response.ok()) return route.fulfill({ response });
-    const json = { ...((await response.json()) as object), ocr_enabled: true, voice_enabled: true };
-    return route.fulfill({ response, json });
-  });
-
 const pressed = (scope: Page | Locator, group: string, name: string): Locator =>
   scope
     .getByRole('group', { name: group })
@@ -180,7 +167,9 @@ test('정산 방: 말한 내용으로 분할 결제와 빠진 사람을 채우�
   await expect(
     panel.getByText('예: 1차 삼겹살 8만 4천 원, 내가 냈고 민수 빼고 균등'),
   ).toBeVisible();
-  await expect(sheet.getByRole('button', { name: '영수증 촬영' })).toBeDisabled();
+  for (const name of ['영수증 촬영', '사진 선택', '말로 적기']) {
+    await expect(sheet.getByRole('button', { name })).toBeDisabled();
+  }
   await expectCleanLayout(page, '지출 추가 · 녹음 중');
   // 취소하면 마이크를 끄고 아무것도 채우지 않는다.
   await panel.getByRole('button', { name: '취소' }).click();

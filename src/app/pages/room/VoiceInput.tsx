@@ -103,18 +103,23 @@ export function VoiceInput({
     else void listen();
   };
 
+  // AutoFill 의 격자에 바로 놓인다. 마이크 버튼은 첫 줄에 남고 녹음 카드는 그 아래에 펼쳐진다.
   return (
-    <div className="flex flex-col gap-1">
-      {phase === 'idle' ? (
-        <Button className="flex items-center justify-center gap-2" onClick={start}>
-          <Mic aria-hidden size={20} className="shrink-0" />
-          말로 적기
-        </Button>
-      ) : (
+    <>
+      <Button
+        className="flex size-11 items-center justify-center px-0!"
+        aria-label="말로 적기"
+        title="말로 적기"
+        disabled={phase !== 'idle'}
+        onClick={start}
+      >
+        <Mic aria-hidden size={20} className="shrink-0" />
+      </Button>
+      {phase !== 'idle' && (
         <div
           role="group"
           aria-label="말로 적기"
-          className="flex flex-col gap-2 rounded-xl border border-line bg-page p-3"
+          className="order-1 col-span-full flex flex-col gap-2 rounded-xl border border-line bg-page p-3"
         >
           <div className="flex items-center justify-between gap-2 font-semibold">
             <p role="status" className="flex min-w-0 items-center gap-2">
@@ -155,7 +160,11 @@ export function VoiceInput({
           </div>
         </div>
       )}
-      <ErrorText>{error}</ErrorText>
+      {error !== null && (
+        <div className="order-1 col-span-full">
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
       {asking && (
         <OcrCodeSheet
           title="말로 적기 (시범 기능)"
@@ -168,6 +177,6 @@ export function VoiceInput({
           }}
         />
       )}
-    </div>
+    </>
   );
 }
