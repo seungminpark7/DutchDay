@@ -48,6 +48,8 @@ afterEach(async () => {
   cleanup();
   if (account.getSnapshot().username !== null) await account.signOut({ forget: true });
   saved = null;
+  // 닫힌 시트의 히스토리 정리(sheet-history 의 타이머)가 jsdom 이 사라지기 전에 끝나게 한다.
+  await new Promise((done) => setTimeout(done, 30));
 });
 
 const open = () =>

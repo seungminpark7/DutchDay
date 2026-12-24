@@ -97,7 +97,7 @@ npx wrangler deploy --env production
 - `MIN_CLIENT_VERSION`을 올린 Worker를 배포하면 옛 화면은 426을 받고 스스로 새로고침한다. 지금 값은 6이다(복수 결제자).
 - `--env` 없이 배포하지 않는다. 최상위 설정은 로컬 전용이다.
 - 보안 헤더는 `public/_headers`가 `dist/`로 복사돼 붙는다. 외부 주소의 스크립트·글꼴·이미지를 쓰게 되면 CSP도 함께 고친다.
-- 정적 자산 폴더는 빌드 결과인 `dist/`다. Phase 0-A 시험 페이지(`public/spike.html`)는 저장소에만 두고 빌드에서 뺀다. 실기기 시험은 `Deploy Spike (manual)` 워크플로로 한다.
+- 정적 자산 폴더는 빌드 결과인 `dist/`다.
 - 화면을 고치며 볼 때는 `npx wrangler dev`를 띄운 채 `npm run dev`를 쓴다(`/api`는 8787로 넘긴다).
 - 자동 배포는 저장소 Secrets의 `CLOUDFLARE_API_TOKEN`(Workers 편집 + D1 편집 권한)과 `CLOUDFLARE_ACCOUNT_ID`를 쓴다.
 
@@ -219,6 +219,48 @@ curl -s -X POST https://dutchday-preview.aroli77.workers.dev/api/voice/token -H 
 npx wrangler d1 execute DB --env production --remote --file scripts/admin-stats.sql
 ```
 
-- 집계 숫자만 나온다. `oldest_waiting_hours`가 48을 넘거나 `last_error_code`가 있으면 Cron 이상으로 본다.
+- 같은 집계와 계정·방 목록을 관리자 화면에서도 본다(§7). 이 SQL은 집계 숫자만 낸다. `oldest_waiting_hours`가 48을 넘거나 `last_error_code`가 있으면 Cron 이상으로 본다.
 - 계좌번호는 DB에 평문으로 저장된다. 개인정보 안내에 "운영자도 볼 수 없음"이라고 쓰지 않는다.
 - 삭제한 방도 D1 Time Travel 보관 기간(무료 플랜 7일) 안에는 복구할 수 있다. 개인정보 안내에 함께 적는다.
+
+## 7. 관리자 화면 (`dutchday-admin`)
+
+`admin/`은 메인 앱과 분리된 읽기 전용 Worker다. Production D1을 `SELECT`로만 읽고, Cron과 Preview 환경이 없다. 주소는 https://dutchday-admin.aroli77.workers.dev 다. 아래 설정을 마치기 전에는 모든 요청이 403이다.
+
+### 7.1 배포
+
+1. `main`에 병합한 뒤 GitHub Actions에서 `Deploy Admin (manual)`을 `main`으로 실행한다. 메인 앱 배포와 별개이며 `main`에 병합해도 자동으로 배포되지 않는다.
+2. 배포 직후 주소를 열어 403 "접근 권한이 없습니다."가 나오는지 본다(시크릿이 아직 없으므로 정상이다).
+
+마이그레이션은 메인 앱의 배포만 적용한다. 관리자 화면이 새 컬럼을 읽게 되면 메인 앱을 먼저 배포한다.
+
+### 7.2 Cloudflare Access 켜기
+
+대시보드의 메뉴 이름은 바뀔 수 있다. 2026-12-24에 Cloudflare 문서의 검색 결과로 확인했고 화면에서 직접 확인하지는 않았다.
+
+1. Cloudflare 대시보드 → **Workers & Pages** → `dutchday-admin` → **Access** 탭 → **Protect this Worker behind Access**. 탭이 없으면 **Domains** 탭(예전 화면은 Settings → Domains & Routes)의 `workers.dev` 줄에서 **Enable Cloudflare Access**를 누른다.
+2. 보호 범위는 Preview만이 아니라 **모든 트래픽**으로 한다.
+3. 정책은 Allow, Include → **Emails**에 관리자 이메일만 넣는다. 도메인 전체나 Everyone을 허용하지 않는다.
+4. 시크릿 창에서 주소를 열어 Access 로그인 화면이 먼저 뜨는지 확인한다.
+
+### 7.3 시크릿 등록
+
+`dutchday-admin` → **Settings** → **Variables and Secrets** → **Add** → 종류 **Secret**으로 넣고 **Deploy**를 누른다. 종류를 Text로 하면 다음 배포 때 지워진다. 값은 코드와 문서에 적지 않는다.
+
+| 이름 | 필수 | 값 |
+| --- | --- | --- |
+| `ADMIN_ALLOWED_EMAIL` | 필수 | 허용할 이메일. 여러 개는 쉼표로 구분한다. 대소문자는 가리지 않는다. 비어 있으면 모두 403 |
+| `CF_ACCESS_AUD` | 권장 | Access 애플리케이션의 AUD 태그. 있으면 다른 애플리케이션의 로그인을 거부한다 |
+| `CF_ACCESS_TEAM_DOMAIN` | 선택 | `<팀 이름>.cloudflareaccess.com`. `CF_ACCESS_AUD`와 함께 있으면 `Cf-Access-Jwt-Assertion`의 서명도 확인한다 |
+
+- Worker는 Access가 인증한 요청에만 생기는 `ctx.access`에서 이메일을 읽는다. 없으면 위의 두 값으로 JWT를 검증한다. `Cf-Access-Authenticated-User-Email` 헤더는 누구나 보낼 수 있어 읽지 않는다.
+- Access에 로그인했는데도 403이면 `ADMIN_ALLOWED_EMAIL`의 오타, `CF_ACCESS_AUD`가 지금 애플리케이션의 값인지, `CF_ACCESS_TEAM_DOMAIN`과 `CF_ACCESS_AUD`를 둘 다 넣었는지 차례로 본다.
+- Access를 끄면 허용 이메일이 등록돼 있어도 403이다.
+
+### 7.4 확인과 주의
+
+- 확인: 허용 이메일로 로그인하면 세 탭이 보이고, 정책에 임시로 넣은 다른 이메일은 403이다. `curl -s -o /dev/null -w '%{http_code}' https://dutchday-admin.aroli77.workers.dev -H 'Cf-Access-Authenticated-User-Email: <허용 이메일>'`이 200이면 안 된다.
+- 방 제목, 참여자 닉네임, 로그인 아이디가 보인다. 화면을 캡처해 나누지 않고, 개인정보 안내에 운영자가 볼 수 있음을 적는다. 계좌, 카카오페이 링크, 키와 해시, 계정에 암호화해 둔 값은 조회하지 않는다.
+- 검색과 집계는 표 전체를 읽는다. 데이터가 많아지면 D1의 하루 읽기 행 한도(무료 플랜 500만 행)를 Dashboard에서 본다.
+- 로컬: `npx wrangler dev -c admin/wrangler.toml`은 Access가 없어 403만 나온다. 동작은 `admin/src/__tests__/`로 확인한다.
+- Phase 0-A의 `dutchday-spike` Worker가 남아 있으면 Workers & Pages → `dutchday-spike` → Settings → Delete로 지운다.

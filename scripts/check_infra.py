@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""wrangler.toml, D1 마이그레이션, 운영 조회 SQL 을 검사한다. 문제가 있으면 종료 코드 1.
+"""wrangler.toml, D1 마이그레이션, 운영 조회 SQL, 관리자 Worker(admin/)를 검사한다. 문제가 있으면 종료 코드 1.
 
 사용법:
   python3 scripts/check_infra.py                     # 구조 검사
@@ -28,6 +28,17 @@ PRIVATE_COLUMNS = (
     "recovery_code_hash recovery_data_key author_key_hash call_id client_key "
     "host_member_id from_member_id to_member_id payer_id balances_json plan_json"
 ).split()
+# 관리자 Worker 의 소스에 나오면 안 되는 컬럼. 이름, 방 제목, 아이디는 볼 수 있다.
+ADMIN_PRIVATE_COLUMNS = (
+    "account_no account_holder bank_name kakaopay_link sealed data_key password_salt "
+    "password_verifier token_hash invite_key_hash host_key_hash recovery_code_hash "
+    "recovery_data_key author_key_hash"
+).split()
+WRITE_SQL = re.compile(
+    r"\b(INSERT\s+(OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM"
+    r"|(CREATE|DROP|ALTER)\s+(TABLE|INDEX|TRIGGER|VIEW))\b",
+    re.I,
+)
 
 
 def check_wrangler(config, deploy):
@@ -113,6 +124,35 @@ def check_stats(sql, db):
     return errors
 
 
+def check_admin(config, production_id, sources):
+    """관리자 Worker 는 Production 하나뿐이고 Cron 이 없으며 읽기만 한다."""
+    errors = []
+    envs = config.get("env", {})
+    if list(envs) != ["production"]:
+        errors.append("admin: 환경은 production 하나만 둡니다.")
+    production = envs.get("production", {})
+    if production.get("name") != "dutchday-admin":
+        errors.append("admin: env.production 의 name 은 dutchday-admin 이어야 합니다.")
+    databases = production.get("d1_databases", [])
+    if [(db.get("binding"), db.get("database_id")) for db in databases] != [("DB", production_id)]:
+        errors.append("admin: DB 바인딩은 메인 앱의 Production D1 하나여야 합니다.")
+    local = config.get("d1_databases", [{}])[0].get("database_id", "")
+    if not local.startswith(PLACEHOLDER_PREFIX):
+        errors.append("admin: 최상위(로컬) database_id 는 플레이스홀더여야 합니다.")
+    for name, scope in [("최상위", config), ("env.production", production)]:
+        if scope.get("triggers", {}).get("crons") != []:
+            errors.append(f"admin {name}: triggers.crons = [] 를 명시해야 합니다.")
+        if scope.get("preview_urls") is not False:
+            errors.append(f"admin {name}: preview_urls = false 를 명시해야 합니다.")
+    for name, text in sources.items():
+        for column in ADMIN_PRIVATE_COLUMNS:
+            if re.search(rf"\b{column}\b", text, re.I):
+                errors.append(f"{name}: 금지 컬럼 {column}")
+        if WRITE_SQL.search(text):
+            errors.append(f"{name}: SELECT 문만 쓸 수 있습니다.")
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="마이그레이션 불변 검사의 기준 커밋")
@@ -125,6 +165,14 @@ def main():
     errors += migration_errors
     if not migration_errors:
         errors += check_stats((ROOT / "scripts/admin-stats.sql").read_text(encoding="utf-8"), db)
+    admin_config = tomllib.loads((ROOT / "admin/wrangler.toml").read_text(encoding="utf-8"))
+    production = config.get("env", {}).get("production", {}).get("d1_databases", [{}])
+    sources = {
+        str(path.relative_to(ROOT)): path.read_text(encoding="utf-8")
+        for path in sorted((ROOT / "admin/src").rglob("*.ts"))
+        if "__tests__" not in path.parts
+    }
+    errors += check_admin(admin_config, production[0].get("database_id"), sources)
     if args.base:
         errors += check_immutable(args.base)
 

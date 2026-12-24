@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p src/worker && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.e2e.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/worker && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.e2e.json && tsc --noEmit -p admin",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "lint": "eslint .",
@@ -18,7 +18,7 @@
     "sync:docs": "python3 scripts/sync_ai_docs.py",
     "sync:docs:check": "python3 scripts/sync_ai_docs.py --check",
     "check:infra": "python3 scripts/check_infra.py",
-    "deploy:dry-run": "wrangler deploy --dry-run --env=\"\" && wrangler deploy --dry-run --env preview && wrangler deploy --dry-run --env production"
+    "deploy:dry-run": "wrangler deploy --dry-run --env=\"\" && wrangler deploy --dry-run --env preview && wrangler deploy --dry-run --env production && wrangler deploy --dry-run -c admin/wrangler.toml --env=\"\" && wrangler deploy --dry-run -c admin/wrangler.toml --env production"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
