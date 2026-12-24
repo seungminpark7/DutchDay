@@ -1,10 +1,16 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { publishSteps } from '../../../lib/publish';
+import { putNewHostAccount } from '../../../lib/saved-account';
 import { TITLE_MAX } from '../../../lib/text';
 import { ConfirmButton, ConfirmPanel } from '../../components/Confirm';
+import { MyAccountCheckbox } from '../../components/MyAccountCheckbox';
 import { Button, Card, ErrorText, TextInput } from '../../components/ui';
+import { usePresets } from '../../hooks';
+import { ACCOUNT_NOT_SAVED } from '../../messages';
+import { api, savedAccounts } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
+import { showToast } from '../../toasts';
 
 export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
   const navigate = useNavigate();
@@ -12,13 +18,33 @@ export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const { pending } = draft;
+  const mine = usePresets(savedAccounts).value[0];
+  const [withAccount, setWithAccount] = useState(true);
+  /** 방을 만든 뒤 계좌를 넣는 동안. 그 사이에 방이 하나 더 만들어지지 않게 막는다. */
+  const [finishing, setFinishing] = useState(false);
+  const busy = publishing || finishing;
 
   const save = async (): Promise<void> => {
     setAsking(false);
     setError(null);
+    // 저장이 끝나면 초안이 비워지므로 총무의 ID 와 키를 먼저 잡아 둔다.
+    const { inviteKey, hostKey, members } = draft;
+    const host = members[0];
+    setFinishing(true);
     const result = await publish(draft.title.trim() || fallbackTitle);
-    if (result.ok) await navigate(`/room/${result.value}`);
-    else setError(result.message);
+    if (!result.ok) {
+      setFinishing(false);
+      return setError(result.message);
+    }
+    if (mine && withAccount && host) {
+      // 방은 이미 만들어졌다. 계좌를 넣지 못해도 방으로 들어간다.
+      await putNewHostAccount(
+        api,
+        { roomId: result.value, inviteKey, hostKey, memberId: host.id },
+        mine,
+      ).catch(() => showToast(ACCOUNT_NOT_SAVED));
+    }
+    await navigate(`/room/${result.value}`);
   };
 
   return (
@@ -47,6 +73,11 @@ export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
           {publishSteps(pending)})
         </p>
       )}
+      {mine && (
+        <fieldset disabled={busy} className="min-w-0">
+          <MyAccountCheckbox account={mine} checked={withAccount} onChange={setWithAccount} />
+        </fieldset>
+      )}
       <ErrorText>{error}</ErrorText>
       {asking ? (
         <ConfirmPanel
@@ -59,14 +90,14 @@ export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
       ) : (
         <Button
           variant="primary"
-          disabled={publishing}
+          disabled={busy}
           onClick={() => {
             // "지출 추가"를 누르지 않은 입력은 저장되지 않으므로 먼저 알린다.
             if (pending === null && draft.form.amount !== '') setAsking(true);
             else void save();
           }}
         >
-          {publishing ? '저장 중…' : pending ? '이어서 저장' : '공유 방으로 저장'}
+          {busy ? '저장 중…' : pending ? '이어서 저장' : '공유 방으로 저장'}
         </Button>
       )}
       {pending && !publishing && (

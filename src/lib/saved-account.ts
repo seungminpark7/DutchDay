@@ -6,7 +6,7 @@
  * 불러오면 폼만 채우고 보내지 않는다. 방에서 받은 계좌를 여기에 적지 않는다.
  */
 import type { ApiClient } from './api';
-import type { AccountView, SyncedAccount } from './api-types';
+import type { AccountView, PatchMemberBody, SyncedAccount } from './api-types';
 import { accountProblem } from './banks';
 import type { AccountInput } from './banks';
 import { createToken, isToken } from './ids';
@@ -81,6 +81,36 @@ export function aliasProblem(alias: string): string | null {
 /** 목록에 보이는 이름. 번호는 끝 4자리만 보여 준다. */
 export const accountLabel = ({ alias, bank, accountNo }: SavedAccount): string =>
   `${alias || bank} ·${digits(accountNo).slice(-4)}`;
+
+/** 저장한 계좌를 알아볼 만큼만 보인다. 별칭이 아니라 은행 이름을 쓴다. */
+export const shortAccount = ({ bank, accountNo }: AccountInput): string =>
+  `${bank} ···${digits(accountNo).slice(-4)}`;
+
+/** 저장한 계좌를 방의 참여자 계좌로 보내는 본문. 링크가 없으면 방의 링크를 건드리지 않는다. */
+export const memberAccountPatch = (account: AccountDetails): PatchMemberBody => ({
+  bank: {
+    bank_name: account.bank,
+    account_no: account.accountNo,
+    account_holder: account.holder,
+  },
+  ...(isKakaoPayLink(account.kakaopayLink) && { kakaopay_link: account.kakaopayLink }),
+});
+
+/** 방금 만든 방의 총무에게 계좌를 넣는다. 새로 만든 참여자의 버전은 1이다. */
+export async function putNewHostAccount(
+  api: Pick<ApiClient, 'patchMember'>,
+  room: { roomId: string; inviteKey: string; hostKey: string; memberId: string },
+  account: AccountDetails,
+): Promise<void> {
+  const { roomId, inviteKey, hostKey, memberId } = room;
+  await api.patchMember(
+    roomId,
+    memberId,
+    { inviteKey, hostKey },
+    { opId: createToken(), version: 1 },
+    memberAccountPatch(account),
+  );
+}
 
 const FULL = `계좌는 ${MAX_SAVED_ACCOUNTS}개까지 저장할 수 있어요. 안 쓰는 계좌를 먼저 삭제해 주세요.`;
 

@@ -128,9 +128,11 @@ test('참여자 시점: 승인 전에는 정산에 없고 확정도 막히며, �
   await expect(line).toContainText('10,000원');
 
   await comeBack(page);
-  const settings = await openSettings(page);
-  await expect(settings.getByRole('button', { name: '정산 확정하기' })).toBeDisabled();
-  await settings.getByRole('button', { name: '닫기' }).click();
+  await openTab(page, '정산 현황');
+  await expect(
+    page.getByRole('tabpanel').getByRole('button', { name: '정산 확정하기' }),
+  ).toBeDisabled();
+  await openTab(page, '지출 내역');
   await page.getByRole('button', { name: '승인: 택시' }).click();
   await expect(page.getByText('승인 대기')).toHaveCount(0);
   await comeBack(guest);
@@ -288,10 +290,8 @@ test('확정한 방: 끝난 송금은 완료로, 확인을 기다리는 송금�
   await addExpense(page, '20000', '저녁');
   await registerHostAccount(page, room);
   await page.reload();
-  const settings = await openSettings(page);
-  await lockRoom(settings);
+  await lockRoom(page);
   await expect(page.getByText('정산을 확정했어요.')).toBeVisible();
-  await settings.getByRole('button', { name: '닫기' }).click();
 
   const [context, guest] = await newPhone(browser);
   await joinRoom(guest, room, '민수');

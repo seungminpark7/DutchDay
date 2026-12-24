@@ -487,8 +487,7 @@ test('6) 회비·외화·선차감·영수증 → 확정 스냅샷 → 전달 �
 
   await registerHostAccount(host, room);
   await host.reload();
-  const settings = await openSettings(host);
-  await lockRoom(settings);
+  await lockRoom(host);
 
   const view = await roomView(host, room);
   expect(view.settlement.basis).toBe('snapshot');

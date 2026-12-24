@@ -119,8 +119,7 @@ test('화면을 내린 채 한 일의 안내는 화면 위에 남는다', async 
 test('확정한 방의 지출 줄은 흐려지지 않는다', async ({ page }) => {
   await createRoom(page);
   await addExpense(page, '30000', '저녁');
-  const settings = await openSettings(page);
-  await lockRoom(settings);
+  await lockRoom(page);
   await page.reload();
   await expect(expenseRow(page, '저녁')).toBeDisabled();
   await expect(expenseRow(page, '저녁')).toHaveCSS('opacity', '1');

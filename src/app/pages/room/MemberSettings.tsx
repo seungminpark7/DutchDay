@@ -2,7 +2,7 @@
  * 참여자와 계좌 관리. 총무만 고칠 수 있고, 참여자는 읽기만 한다.
  * 계좌번호 입력값은 컴포넌트 상태에만 둔다. '계좌 저장하기'를 켜고 저장한 때만 기기(로그인했으면 계정)에 남긴다.
  */
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { PatchMemberBody, RoomMember } from '../../../lib/api-types';
 import { accountProblem, BANKS, HOLDER_MAX } from '../../../lib/banks';
 import { formatWon } from '../../../lib/format';
@@ -13,7 +13,7 @@ import { ONE_PORTION, portionLabel, PORTIONS } from '../../../lib/expense-form';
 import { withHonorific } from '../../../lib/names';
 import { ALIAS_MAX, MAX_SAVED_ACCOUNTS } from '../../../lib/preset-limits';
 import { activeMembers, isPending, poolOf } from '../../../lib/room-view';
-import { aliasProblem, putAccount } from '../../../lib/saved-account';
+import { aliasProblem, memberAccountPatch, putAccount } from '../../../lib/saved-account';
 import type { SavedAccount, SavedAccounts } from '../../../lib/saved-account';
 import { ConfirmButton } from '../../components/Confirm';
 import { NameAdder } from '../../components/NameAdder';
@@ -297,6 +297,8 @@ export function MemberSettings({ session }: { session: RoomSession }) {
   const waiting = view.expenses.filter(isPending);
   const { busy, error, run } = useWrite(session);
   const account = useWrite(session);
+  const quickFill = useWrite(session);
+  const mine = usePresets(savedAccounts).value[0];
   const [editing, setEditing] = useState<{ id: string; form: 'account' | 'ratio' } | null>(null);
   const poolLeft = poolOf(view).left;
   const [name, setName] = useState('');
@@ -376,16 +378,41 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                   ).map(([form, label]) => {
                     const expanded = editing?.id === member.member_id && editing.form === form;
                     return (
-                      <Button
-                        key={form}
-                        aria-expanded={expanded}
-                        onClick={() => {
-                          account.setError(null);
-                          setEditing(expanded ? null : { id: member.member_id, form });
-                        }}
-                      >
-                        {label}
-                      </Button>
+                      <Fragment key={form}>
+                        <Button
+                          aria-expanded={expanded}
+                          onClick={() => {
+                            account.setError(null);
+                            setEditing(expanded ? null : { id: member.member_id, form });
+                          }}
+                        >
+                          {label}
+                        </Button>
+                        {form === 'account' && mine && member.member_id === me && !member.bank && (
+                          <Button
+                            disabled={quickFill.busy}
+                            onClick={() =>
+                              void quickFill
+                                .run(() =>
+                                  api.patchMember(
+                                    roomId,
+                                    member.member_id,
+                                    keys,
+                                    { opId: createToken(), version: member.version },
+                                    memberAccountPatch(mine),
+                                  ),
+                                )
+                                .then((ok) => {
+                                  if (!ok) return;
+                                  setEditing(null);
+                                  showToast('대표 계좌를 넣었어요.');
+                                })
+                            }
+                          >
+                            대표 계좌 바로 넣기
+                          </Button>
+                        )}
+                      </Fragment>
                     );
                   })}
                   {!member.is_host && (
@@ -434,6 +461,7 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                   )}
                 </div>
               )}
+              {member.member_id === me && <ErrorText>{quickFill.error}</ErrorText>}
               {isHost && !member.is_host && (net !== 0 || pending || inWaiting) && (
                 <p className="text-sm text-sub">
                   {net !== 0 ? (

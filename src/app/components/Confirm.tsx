@@ -66,6 +66,7 @@ export function ConfirmButton({
   danger = true,
   onConfirm,
   disabled = false,
+  before,
   ...button
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & {
   variant?: 'secondary' | 'plain' | 'danger';
@@ -73,6 +74,8 @@ export function ConfirmButton({
   confirmLabel: string;
   danger?: boolean;
   onConfirm: () => void;
+  /** 같은 줄의 다른 버튼. 묻는 동안에는 함께 숨겨 물음이 그 줄을 대신한다. */
+  before?: ReactNode;
 }) {
   const [asking, setAsking] = useState(false);
   const trigger = useRef<HTMLSpanElement>(null);
@@ -85,9 +88,12 @@ export function ConfirmButton({
 
   if (!asking) {
     return (
-      <span ref={trigger} className="contents">
-        <Button {...button} disabled={disabled} onClick={() => setAsking(true)} />
-      </span>
+      <>
+        {before}
+        <span ref={trigger} className="contents">
+          <Button {...button} disabled={disabled} onClick={() => setAsking(true)} />
+        </span>
+      </>
     );
   }
   return (

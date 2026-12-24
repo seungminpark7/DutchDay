@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { loadRoomDefaults, saveRoomDefaults } from '../../lib/room-defaults';
 import type { RoomDefaults } from '../../lib/room-defaults';
+import { RoundingHint } from '../components/RoundingHint';
 import { Sheet } from '../components/Sheet';
 import { Segmented, Switch } from '../components/ui';
 import { storage } from '../services';
@@ -45,6 +46,7 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
         ]}
         onChange={(roundingMode) => change({ roundingMode })}
       />
+      <RoundingHint unit={value.roundingUnit} mode={value.roundingMode} />
       <Switch
         label="송금 횟수 줄이기"
         description="켜면 친구끼리 직접 보내 송금 횟수를 줄여요. 끄면 총무 한 명에게 모아서 정산해요."

@@ -37,17 +37,19 @@ function ApprovalButtons({ session, expense }: { session: RoomSession; expense: 
   return (
     <div className="flex flex-col gap-1 pb-2">
       <div className="flex flex-wrap gap-2">
-        <Button
-          className="flex-1 whitespace-nowrap"
-          aria-label={`승인: ${title}`}
-          disabled={busy}
-          onClick={() =>
-            void run(() => api.approveExpense(roomId, expense.expense_id, keys, options()))
-          }
-        >
-          승인
-        </Button>
         <ConfirmButton
+          before={
+            <Button
+              className="flex-1 whitespace-nowrap"
+              aria-label={`승인: ${title}`}
+              disabled={busy}
+              onClick={() =>
+                void run(() => api.approveExpense(roomId, expense.expense_id, keys, options()))
+              }
+            >
+              승인
+            </Button>
+          }
           variant="danger"
           className="flex-1 border border-line whitespace-nowrap"
           aria-label={`반려: ${title}`}
@@ -103,7 +105,9 @@ export function ExpensesTab({
       {locked && (
         <p role="status" className="rounded-2xl bg-card p-4 font-semibold text-accent">
           정산이 확정돼 지출을 바꿀 수 없어요.{' '}
-          {isHost ? '설정에서 확정을 해제해 주세요.' : '총무에게 확정 해제를 부탁해 주세요.'}
+          {isHost
+            ? '정산 현황 아래에서 확정을 풀어 주세요.'
+            : '총무에게 확정 해제를 부탁해 주세요.'}
         </p>
       )}
       {!isHost && !locked && room.require_expense_approval && expenses.length > 0 && (

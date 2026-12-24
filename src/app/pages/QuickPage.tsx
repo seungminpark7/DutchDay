@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { defaultQuickTitle } from '../../lib/format';
 import { isPristine } from '../../lib/quick-setup';
 import { ConfirmPanel } from '../components/Confirm';
+import { RoundingHint } from '../components/RoundingHint';
 import { Button, Card, Segmented, Switch } from '../components/ui';
 import { useQuickStore } from '../stores/useQuickStore';
 import { showToast } from '../toasts';
@@ -70,6 +71,8 @@ export function QuickPage() {
                 ]}
                 onChange={(roundingUnit) => update((current) => ({ ...current, roundingUnit }))}
               />
+              {/* 빠른 정산의 방식은 반올림으로 정해져 있다(lib/quick.ts). */}
+              <RoundingHint unit={draft.roundingUnit} mode="nearest" />
               <Switch
                 label="송금 횟수 줄이기"
                 description="켜면 친구끼리 직접 보내 송금 횟수를 줄여요. 끄면 총무 한 명에게 모아서 정산해요."
