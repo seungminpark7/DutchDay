@@ -1,7 +1,7 @@
 /**
  * 저장한 계좌와 자주 쓰는 참여자를 두는 곳.
  *
- * - 로그인하지 않았으면 이 기기의 localStorage 에만 둔다.
+ * - 로그인하지 않았으면 이 기기의 localStorage 에만 둔다. accountOnly 인 것은 두지도 않는다.
  * - 로그인했으면 계정(서버)에만 두고 받은 값은 메모리에만 있다. localStorage 에는 절대 쓰지 않는다.
  *   이 기기에 원래 있던 값은 건드리지 않고 보여 주지도 않는다. 합치기를 고른 때에만 계정으로 옮긴다.
  */
@@ -34,21 +34,24 @@ export interface PresetStoreOptions<T> {
   /** 손상된 값을 걸러 쓸 수 있는 것만 남긴다. */
   readonly parse: (value: unknown) => T;
   readonly signedIn: () => boolean;
+  /** 계정에만 두는 값. 로그인하지 않았으면 늘 비어 있고 바꿀 수 없다. 메모리 말고는 어디에도 쓰지 않는다. */
+  readonly accountOnly?: boolean;
   /** 계정의 값을 읽고 쓴다. */
   readonly load: () => Promise<RemotePresets<T>>;
   readonly put: (baseVersion: number, value: T) => Promise<{ version: number }>;
 }
 
 export function createPresetStore<T>(options: PresetStoreOptions<T>) {
-  const { storage, key, empty, isEmpty, parse, signedIn, load, put } = options;
+  const { storage, key, empty, isEmpty, parse, signedIn, accountOnly = false, load, put } = options;
   const listeners = new Set<() => void>();
   let remote: RemotePresets<T> | null = null;
   /** 다른 계정으로 바뀐 뒤에 늦게 온 답을 버린다. */
   let session = 0;
   let onExpired: () => void = () => {};
 
-  const local = (): T => parse(storage.read(key));
+  const local = (): T => (accountOnly ? empty : parse(storage.read(key)));
   const setLocal = (value: T): void => {
+    if (accountOnly) return;
     if (isEmpty(value)) storage.remove(key);
     else storage.write(key, value);
   };
@@ -96,6 +99,7 @@ export function createPresetStore<T>(options: PresetStoreOptions<T>) {
   /** edit 는 두 번 불릴 수 있다. 바꿀 수 없으면 PresetError 를 던진다. */
   const change = async (edit: (now: T) => T): Promise<void> => {
     if (!signedIn()) {
+      if (accountOnly) throw new PresetError('로그인한 뒤에 저장할 수 있어요.');
       setLocal(edit(local()));
       return notify();
     }

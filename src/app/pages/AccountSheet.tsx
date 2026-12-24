@@ -26,6 +26,7 @@ import { Button, Checkbox, ErrorText, Segmented, TextInput } from '../components
 import { useTask } from '../hooks';
 import { account } from '../services';
 import { showToast } from '../toasts';
+import { GeminiKeySheet } from './GeminiKeySheet';
 import { MyAccountsSheet } from './MyAccountsSheet';
 import { RoomDefaultsSheet } from './RoomDefaultsSheet';
 
@@ -350,6 +351,7 @@ const SETTINGS = [
   { id: 'accounts', label: '내 계좌 · 카카오페이' },
   { id: 'people', label: '자주 쓰는 참여자 · 그룹' },
   { id: 'defaults', label: '새 방 기본 설정' },
+  { id: 'key', label: '영수증 · 음성 입력 설정' },
 ] as const;
 type Setting = (typeof SETTINGS)[number]['id'];
 
@@ -397,6 +399,7 @@ function SignedIn({
   const left = [
     state.heldRooms > 0 && `최근 방 ${state.heldRooms}개`,
     state.localPresets && '저장 계좌·자주 쓰는 참여자',
+    state.localSettings && '새 방 기본 설정',
   ].filter((item) => item !== false);
 
   const finish = (message: string): void => {
@@ -416,8 +419,8 @@ function SignedIn({
     <div className="flex min-w-0 flex-col gap-3">
       <MySettings onOpen={onOpen} />
       <p className="text-sm text-sub">
-        최근 정산 방(방 이름과 링크), 저장한 계좌, 자주 쓰는 참여자를 이 계정에 암호화해 저장해요.
-        다른 기기에서 같은 아이디로 로그인하면 그대로 이어져요.
+        최근 정산 방(방 이름과 링크), 저장한 계좌, 자주 쓰는 참여자, 새 방 기본 설정, 내 API 키를 이
+        계정에 암호화해 저장해요. 다른 기기에서 같은 아이디로 로그인하면 그대로 이어져요.
       </p>
       <div className="flex items-center justify-between gap-3">
         <p role="status" className="min-w-0 flex-1 text-sm font-semibold">
@@ -518,7 +521,7 @@ function SignedIn({
         <PasswordGate
           danger
           question="계정을 삭제할까요?"
-          description="되돌릴 수 없어요. 계정에 저장한 방 목록, 계좌, 자주 쓰는 참여자가 바로 지워지고 모든 기기에서 로그아웃돼요. 만든 방과 이 기기의 목록은 그대로 남아요."
+          description="되돌릴 수 없어요. 계정에 저장한 방 목록, 계좌, 자주 쓰는 참여자, 설정과 API 키가 바로 지워지고 모든 기기에서 로그아웃돼요. 만든 방과 이 기기의 목록은 그대로 남아요."
           confirmLabel="계정 삭제"
           onCancel={() => setGate(null)}
           onConfirm={async (password) => {
@@ -633,6 +636,7 @@ export function AccountSheet({
       {setting === 'accounts' && <MyAccountsSheet onClose={closeSetting} />}
       {setting === 'people' && <PeopleSheet current={[]} onClose={closeSetting} />}
       {setting === 'defaults' && <RoomDefaultsSheet onClose={closeSetting} />}
+      {setting === 'key' && <GeminiKeySheet onClose={closeSetting} />}
     </>
   );
 }

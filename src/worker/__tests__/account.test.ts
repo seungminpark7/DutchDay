@@ -3,7 +3,7 @@ import { CLIENT_VERSION } from '../../lib/api';
 import worker from '../index';
 import { LOGIN_LIMITS, MAX_SESSIONS, MAX_USER_ROOMS, SESSION_TTL_MS } from '../limits';
 import { purgeExpired } from '../purge';
-import { readAll } from '../routes/account-data';
+import { readAll, savePeople, saveSettings } from '../routes/account-data';
 import { createRawKey, deriveMaster, PASSWORD_ITERATIONS, seal } from '../vault';
 import { createHarness, FAKE_ACCOUNT, newId, RoomClient, send } from './harness';
 import type { Harness, Reply } from './harness';
@@ -513,6 +513,7 @@ describe('동기화', () => {
         unreadable: false,
       },
       people: { version: people.body.version, ...PEOPLE, unreadable: false },
+      settings: { version: 0, room_defaults: null, gemini_api_key: null, unreadable: false },
     });
 
     const tables = ['users', 'user_sessions', 'user_rooms', 'user_saved_accounts', 'user_people'];
@@ -774,6 +775,114 @@ describe('동기화', () => {
   });
 });
 
+describe('새 방 기본 설정과 내 API 키', () => {
+  /** 진짜 키가 아니다. */
+  const OWN = `AIza${'-own-test-key'.repeat(2)}`;
+  const DEFAULTS = {
+    rounding_unit: 1000,
+    rounding_mode: 'ceil',
+    merge_transfers: true,
+    require_approval: true,
+    my_name: '김지영',
+  };
+  const put = (browser: Browser, body: unknown): Promise<Reply> =>
+    browser.call('PUT', '/settings', body);
+
+  it('보낸 항목만 바꿔 다른 기기로 잇고, DB 에는 암호문만 있다', async () => {
+    const { browser, username } = await member();
+    const people = await browser.call('PUT', '/people', { base_version: 0, ...PEOPLE });
+    expect((await put(browser, { room_defaults: DEFAULTS })).status).toBe(200);
+    const saved = await put(browser, { gemini_api_key: OWN });
+    const other = new Browser();
+    await other.signIn(username);
+    const { body } = await other.call('GET');
+    expect(body.settings).toEqual({
+      version: saved.body.version,
+      room_defaults: DEFAULTS,
+      gemini_api_key: OWN,
+      unreadable: false,
+    });
+    // 참여자와 한 줄을 쓰지만 참여자의 버전은 그대로라 다른 기기의 저장이 부딪히지 않는다.
+    expect(body.people).toEqual({ ...PEOPLE, version: people.body.version, unreadable: false });
+    const { results } = await h.db.prepare('SELECT * FROM user_people').all();
+    for (const secret of [OWN, '김지영', 'ceil']) {
+      expect(JSON.stringify(results)).not.toContain(secret);
+    }
+
+    expect((await put(other, { gemini_api_key: null })).status).toBe(200);
+    expect((await browser.call('GET')).body.settings).toMatchObject({
+      room_defaults: DEFAULTS,
+      gemini_api_key: null,
+    });
+  });
+
+  it('설정이 없던 예전 값도 그대로 읽고, 옛 화면이 참여자만 저장해도 설정이 남는다', async () => {
+    const userId = newId('user');
+    const key = await crypto.subtle.importKey('raw', new Uint8Array(32), 'AES-GCM', false, [
+      'encrypt',
+      'decrypt',
+    ]);
+    const session = { userId, username: 'x', tokenHash: '', key };
+    await h.db
+      .prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)')
+      .bind(userId, newName(), 'salt', 1000, 'f'.repeat(64), 'key', 1)
+      .run();
+    await h.db
+      .prepare('INSERT INTO user_people (user_id, sealed, saved_at) VALUES (?, ?, 5)')
+      .bind(userId, await seal(key, `people:${userId}`, JSON.stringify(PEOPLE)))
+      .run();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const view = async (): Promise<any> => (await readAll(h.db, session)).json();
+    expect(await view()).toMatchObject({
+      people: { ...PEOPLE, version: 5, unreadable: false },
+      settings: { version: 0, room_defaults: null, gemini_api_key: null, unreadable: false },
+    });
+    await saveSettings(h.db, session, 10, { room_defaults: DEFAULTS });
+    await savePeople(h.db, session, 20, { base_version: 5, names: ['하나'], groups: [] });
+    expect(await view()).toMatchObject({
+      people: { names: ['하나'], groups: [], version: 20 },
+      settings: { room_defaults: DEFAULTS, gemini_api_key: null },
+    });
+  });
+
+  it('참여자를 저장한 적 없는 계정도 쓰고, 동시에 보낸 다른 항목을 잃지 않는다', async () => {
+    const { browser } = await member();
+    const replies = await Promise.all([
+      put(browser, { room_defaults: DEFAULTS }),
+      put(browser, { gemini_api_key: OWN }),
+      browser.call('PUT', '/people', { base_version: 0, ...PEOPLE }),
+    ]);
+    expect(replies.map((reply) => reply.status)).toEqual([200, 200, 200]);
+    expect((await browser.call('GET')).body).toMatchObject({
+      people: PEOPLE,
+      settings: { room_defaults: DEFAULTS, gemini_api_key: OWN },
+    });
+  });
+
+  it('잘못된 값을 거부하고, 오류에 키를 넣지 않는다', async () => {
+    const { browser } = await member();
+    for (const body of [
+      {},
+      { memo: 1 },
+      { room_defaults: null },
+      { room_defaults: { ...DEFAULTS, rounding_unit: 5 } },
+      { room_defaults: { ...DEFAULTS, rounding_mode: 'x' } },
+      { room_defaults: { ...DEFAULTS, merge_transfers: 1 } },
+      { room_defaults: { ...DEFAULTS, my_name: '가'.repeat(21) } },
+      { room_defaults: { ...DEFAULTS, extra: 1 } },
+      { gemini_api_key: '' },
+      { gemini_api_key: `${OWN} ${OWN}` },
+      { gemini_api_key: 'k'.repeat(201) },
+      { gemini_api_key: 1 },
+    ]) {
+      const reply = await put(browser, body);
+      expect([reply.status, reply.body.error.code]).toEqual([400, 'INVALID_INPUT']);
+      expect(JSON.stringify(reply.body)).not.toContain(OWN);
+    }
+    expect((await browser.call('GET')).body.settings.version).toBe(0);
+  });
+});
+
 describe('탈퇴와 접근', () => {
   it('계정 삭제는 비밀번호를 다시 확인하고, 여러 번 틀리면 막는다', async () => {
     const { browser, username } = await member();
@@ -838,6 +947,7 @@ describe('탈퇴와 접근', () => {
       ['DELETE', `/rooms/${newId('room')}`],
       ['PUT', '/saved-accounts'],
       ['PUT', '/people'],
+      ['PUT', '/settings'],
       ['POST', '/recovery-code'],
       ['POST', '/logout-others'],
     ] as const;

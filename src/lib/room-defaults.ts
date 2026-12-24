@@ -1,8 +1,10 @@
 /**
- * 새 방을 만들 때 먼저 채우는 설정. 이 기기에만 둔다. 계정 동기화 API 는 정해진 항목만 받으므로
- * 계정에는 보내지 않는다. 이미 만든 방은 바꾸지 않는다.
+ * 새 방을 만들 때 먼저 채우는 설정. 이미 만든 방은 바꾸지 않는다.
+ *
+ * 로그인하지 않았으면 이 기기에만 둔다. 로그인하면 계정과 맞추고(account-sync.ts), 연결이 없어도 쓰도록
+ * accountDefaults 에 따로 적어 둔다. 계정에 저장한 적이 없으면 이 기기의 설정을 그대로 쓴다.
  */
-import type { RoundingMode, RoundingUnit } from './api-types';
+import type { RoundingMode, RoundingUnit, SyncedDefaults } from './api-types';
 import { isRecord, STORAGE_KEYS } from './storage';
 import type { JsonStorage } from './storage';
 import { NAME_MAX, textProblem } from './text';
@@ -33,8 +35,7 @@ const usableName = (value: unknown): string =>
   typeof value === 'string' && textProblem(value, NAME_MAX) === null ? value.trim() : '';
 
 /** 없거나 모르는 값은 처음 값으로 채운다. */
-export function loadRoomDefaults(storage: JsonStorage): RoomDefaults {
-  const value = storage.read(STORAGE_KEYS.roomDefaults);
+function parseRoomDefaults(value: unknown): RoomDefaults {
   if (!isRecord(value)) return PLAIN_DEFAULTS;
   return {
     roundingUnit: UNITS.find((unit) => unit === value.roundingUnit) ?? PLAIN_DEFAULTS.roundingUnit,
@@ -44,6 +45,34 @@ export function loadRoomDefaults(storage: JsonStorage): RoomDefaults {
     myName: usableName(value.myName),
   };
 }
+
+/** 지금 쓰는 설정. */
+export const loadRoomDefaults = (storage: JsonStorage): RoomDefaults =>
+  parseRoomDefaults(
+    storage.read(STORAGE_KEYS.accountDefaults) ?? storage.read(STORAGE_KEYS.roomDefaults),
+  );
+
+/** 이 기기에 처음 값이 아닌 설정이 있는지. */
+export const hasLocalDefaults = (storage: JsonStorage): boolean =>
+  JSON.stringify(parseRoomDefaults(storage.read(STORAGE_KEYS.roomDefaults))) !==
+  JSON.stringify(PLAIN_DEFAULTS);
+
+export const toSyncedDefaults = (defaults: RoomDefaults): SyncedDefaults => ({
+  rounding_unit: defaults.roundingUnit,
+  rounding_mode: defaults.roundingMode,
+  merge_transfers: defaults.mergeTransfers,
+  require_approval: defaults.requireApproval,
+  my_name: defaults.myName,
+});
+
+export const fromSyncedDefaults = (synced: SyncedDefaults): RoomDefaults =>
+  parseRoomDefaults({
+    roundingUnit: synced.rounding_unit,
+    roundingMode: synced.rounding_mode,
+    mergeTransfers: synced.merge_transfers,
+    requireApproval: synced.require_approval,
+    myName: synced.my_name,
+  });
 
 export const saveRoomDefaults = (storage: JsonStorage, defaults: RoomDefaults): void =>
   storage.write(STORAGE_KEYS.roomDefaults, defaults);

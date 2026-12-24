@@ -3,9 +3,11 @@ import { createAccountSync } from '../account-sync';
 import { ApiError } from '../api';
 import type { ApiClient } from '../api';
 import type { AccountView, SyncedAccount, SyncedPeople, SyncedRoom } from '../api-types';
+import { createGeminiKey } from '../gemini-key-store';
 import { createPeople, saveGroup } from '../people';
 import { MAX_SAVED_ACCOUNTS } from '../preset-limits';
 import { MAX_RECENT_ROOMS, createRecentRooms } from '../recent-rooms';
+import { loadRoomDefaults, PLAIN_DEFAULTS, saveRoomDefaults } from '../room-defaults';
 import { createSavedAccounts, putAccount, removeAccount } from '../saved-account';
 import { createJsonStorage, STORAGE_KEYS } from '../storage';
 import { memoryStore, token } from './memory';
@@ -28,6 +30,8 @@ class Server {
     groups: [],
     unreadable: false,
   };
+  /** undefined 면 설정이 생기기 전의 계정이다. */
+  settings: AccountView['settings'];
   unreadableRooms: string[] = [];
   /** 이 방들은 저장하지 않는다(맞는 키가 없는 방). */
   refused = new Set<string>();
@@ -43,6 +47,7 @@ class Server {
       unreadable_room_ids: this.unreadableRooms,
       saved_accounts: this.accounts,
       people: this.people,
+      ...(this.settings && { settings: this.settings }),
     };
   }
 }
@@ -107,17 +112,27 @@ function device(server: Server, clock = { now: 1000 }) {
         server.people = { version, ...people, unreadable: false };
         return { version };
       }),
+    putSettings: (patch) =>
+      call('putSettings', () => {
+        const old = server.settings;
+        const version = (old?.version ?? 0) + 1;
+        const empty = { room_defaults: null, gemini_api_key: null, unreadable: false };
+        server.settings = { ...empty, ...old, ...patch, version };
+        return { version };
+      }),
   };
   const api = partial as ApiClient;
   const hasSession = (): boolean => signedIn;
   const savedAccounts = createSavedAccounts(storage, api, hasSession);
   const people = createPeople(storage, api, hasSession);
+  const geminiKey = createGeminiKey(storage, api, hasSession);
   const sync = createAccountSync({
     api,
     storage,
     rooms,
     savedAccounts,
     people,
+    geminiKey,
     hasSession,
     forgetSession: () => (signedIn = false),
     wipe: () => storage.clear(),
@@ -129,6 +144,11 @@ function device(server: Server, clock = { now: 1000 }) {
     rooms,
     savedAccounts,
     people,
+    geminiKey,
+    defaults: () => loadRoomDefaults(storage),
+    ownKey: () => geminiKey.getSnapshot().value,
+    /** 세션 쿠키가 사라진다: 다른 탭의 로그아웃이나 만료. */
+    expire: () => (signedIn = false),
     sync,
     clock,
     accounts: () => savedAccounts.getSnapshot().value.map(({ holder }) => holder),
@@ -602,5 +622,178 @@ describe('계정 동기화', () => {
     server.failure = new ApiError(401, 'LOGIN_FAILED', '');
     await expect(phone.sync.signIn('jiyoung', 'wrong', true)).rejects.toThrow();
     expect(phone.backend.getItem(STORAGE_KEYS.accountSync)).toBeNull();
+  });
+});
+
+describe('새 방 기본 설정과 내 API 키', () => {
+  /** 진짜 키가 아니다. */
+  const OWN = `AIza${'-own-test-key'.repeat(2)}`;
+  const LOCAL = { ...PLAIN_DEFAULTS, roundingUnit: 100, myName: '기기 이름' } as const;
+
+  it('바꾼 설정과 키가 계정을 거쳐 다른 기기로 이어지고, 로그아웃하면 이 기기의 것으로 돌아온다', async () => {
+    const server = new Server();
+    const [phone, laptop] = [device(server), device(server)];
+    saveRoomDefaults(laptop.storage, LOCAL);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    const custom = {
+      roundingUnit: 1000,
+      roundingMode: 'ceil',
+      mergeTransfers: true,
+      requireApproval: true,
+      myName: '김지영',
+    } as const;
+    phone.sync.changeRoomDefaults(custom);
+    expect(phone.defaults()).toEqual(custom);
+    expect(phone.sync.getSnapshot().waiting).toBe(true);
+    await phone.geminiKey.change(() => OWN);
+    await phone.sync.sync();
+    expect(phone.sync.getSnapshot().waiting).toBe(false);
+    expect(server.settings).toMatchObject({
+      room_defaults: { rounding_unit: 1000, my_name: '김지영' },
+      gemini_api_key: OWN,
+    });
+    expect(phone.backend.dump()).not.toContain(OWN);
+
+    await laptop.sync.signIn('jiyoung', PASSWORD, false);
+    expect(laptop.defaults()).toEqual(custom);
+    expect(laptop.ownKey()).toBe(OWN);
+    // 계정에 이미 설정이 있으면 합치라고 묻지 않는다.
+    expect(laptop.sync.getSnapshot().localSettings).toBe(false);
+
+    laptop.sync.changeRoomDefaults({ myName: '' });
+    await laptop.geminiKey.change(() => '');
+    await laptop.sync.sync();
+    await phone.sync.sync();
+    expect(phone.defaults()).toEqual({ ...custom, myName: '' });
+    expect(phone.ownKey()).toBe('');
+
+    await laptop.sync.signOut({ forget: false });
+    expect(laptop.defaults()).toEqual(LOCAL);
+    expect(laptop.ownKey()).toBe('');
+  });
+
+  it('설정이 없던 예전 계정은 이 기기의 설정을 이어 쓰고, 고르기 전에는 보내지 않는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    saveRoomDefaults(phone.storage, LOCAL);
+    expect(phone.sync.hasLocalData()).toBe(true);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    expect(phone.defaults()).toEqual(LOCAL);
+    expect(server.calls).not.toContain('putSettings');
+    expect(phone.sync.getSnapshot().localSettings).toBe(true);
+
+    await phone.sync.mergeLocal();
+    expect(server.settings).toMatchObject({
+      room_defaults: { rounding_unit: 100, my_name: '기기 이름' },
+      gemini_api_key: null,
+    });
+    expect(phone.sync.getSnapshot()).toMatchObject({ localSettings: false, waiting: false });
+  });
+
+  it('예전 계정에 이 기기의 설정도 없으면 처음 값이고, 하나만 바꿔도 모두 저장한다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    expect(phone.defaults()).toEqual(PLAIN_DEFAULTS);
+    expect(phone.ownKey()).toBe('');
+    expect(server.calls).not.toContain('putSettings');
+    phone.sync.changeRoomDefaults({ myName: '지영' });
+    await phone.sync.sync();
+    expect(server.settings?.room_defaults).toEqual({
+      rounding_unit: 1,
+      rounding_mode: 'nearest',
+      merge_transfers: false,
+      require_approval: false,
+      my_name: '지영',
+    });
+  });
+
+  it('합쳐도 계정에 있던 설정이 먼저다', async () => {
+    const server = new Server();
+    const [phone, laptop] = [device(server), device(server)];
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    phone.sync.changeRoomDefaults({ myName: '계정' });
+    await phone.geminiKey.change(() => OWN);
+    await phone.sync.sync();
+    saveRoomDefaults(laptop.storage, LOCAL);
+    await laptop.sync.signIn('jiyoung', PASSWORD, true);
+    expect(laptop.defaults().myName).toBe('계정');
+    expect([laptop.ownKey(), server.settings?.gemini_api_key]).toEqual([OWN, OWN]);
+    expect(laptop.backend.dump()).not.toContain(OWN);
+  });
+
+  it('연결이 없으면 설정은 이 기기에 적어 두었다가 보내고, 받은 값으로 덮지 않는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    phone.sync.changeRoomDefaults({ myName: '처음' });
+    await phone.sync.sync();
+    server.failure = OFFLINE;
+    phone.sync.changeRoomDefaults({ myName: '나중' });
+    await expect(phone.sync.sync()).rejects.toThrow();
+    await expect(phone.geminiKey.change(() => OWN)).rejects.toThrow();
+    expect(phone.defaults().myName).toBe('나중');
+    expect(phone.sync.getSnapshot().waiting).toBe(true);
+    server.failure = null;
+    await phone.sync.sync();
+    expect(phone.defaults().myName).toBe('나중');
+    expect(server.settings?.room_defaults?.my_name).toBe('나중');
+  });
+
+  it('로그인하지 않으면 키를 저장할 수 없고, 로그인해도 이 기기에 적지 않는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await expect(phone.geminiKey.change(() => OWN)).rejects.toThrow('로그인한 뒤에');
+    expect(phone.ownKey()).toBe('');
+    expect(phone.backend.dump()).not.toContain(OWN);
+    expect(server.calls).toEqual([]);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    await phone.geminiKey.change(() => OWN);
+    expect(phone.ownKey()).toBe(OWN);
+    expect(phone.backend.dump()).not.toContain(OWN);
+  });
+
+  it.each([
+    ['로그아웃', (phone: ReturnType<typeof device>) => phone.sync.signOut({ forget: false })],
+    ['지우고 로그아웃', (phone: ReturnType<typeof device>) => phone.sync.signOut({ forget: true })],
+    ['연결 없이 지우기', (phone: ReturnType<typeof device>) => phone.sync.forgetDevice()],
+    ['계정 삭제', (phone: ReturnType<typeof device>) => phone.sync.deleteAccount(PASSWORD)],
+  ])('%s 하면 메모리의 키를 바로 잊는다', async (_name, leave) => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    await phone.geminiKey.change(() => OWN);
+    await leave(phone);
+    expect(phone.ownKey()).toBe('');
+    expect(phone.backend.dump()).not.toContain(OWN);
+  });
+
+  it('다른 탭에서 로그아웃했으면 화면에 돌아올 때 키를 잊는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    await phone.geminiKey.change(() => OWN);
+    phone.expire();
+    phone.backend.removeItem(STORAGE_KEYS.accountSync);
+    phone.sync.refresh();
+    expect(phone.ownKey()).toBe('');
+    expect(phone.sync.getSnapshot().username).toBeNull();
+  });
+
+  it('이 기기 데이터를 지우면 설정이 함께 사라지고 키는 계정에 남는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    saveRoomDefaults(phone.storage, LOCAL);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    await phone.geminiKey.change(() => OWN);
+    phone.sync.changeRoomDefaults({ myName: '계정 이름' });
+    await phone.sync.signOut({ forget: true });
+    expect(server.settings).toMatchObject({
+      room_defaults: { my_name: '계정 이름' },
+      gemini_api_key: OWN,
+    });
+    expect(phone.backend.data.size).toBe(0);
+    expect(phone.ownKey()).toBe('');
+    expect(phone.defaults()).toEqual(PLAIN_DEFAULTS);
   });
 });

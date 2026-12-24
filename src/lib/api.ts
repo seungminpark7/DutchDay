@@ -9,6 +9,7 @@ import type {
   ReceiptDraft,
   ReissueKeysBody,
   RoomView,
+  SettingsPatch,
   SyncedAccount,
   SyncedPeople,
   SyncedRoom,
@@ -16,6 +17,7 @@ import type {
   VoiceToken,
   WriteResult,
 } from './api-types';
+import { GEMINI_KEY_HEADER } from './gemini-key';
 
 /** 키는 헤더로만 보낸다. URL 에는 방 ID 만 들어간다. */
 export interface RoomKeys {
@@ -140,6 +142,10 @@ export function createApiClient(
     'X-OCR-Passcode': encodeURIComponent(code),
   });
 
+  /** 내 API 키가 있으면 그것만, 없으면 사용 코드를 보낸다. */
+  const aiHeaders = (code: string | null, ownKey: string): Record<string, string> =>
+    ownKey !== '' ? { [GEMINI_KEY_HEADER]: ownKey } : code === null ? {} : codeHeader(code);
+
   const roomPath = (roomId: string): string => `/api/rooms/${encodeURIComponent(roomId)}`;
 
   const writeHeaders = (
@@ -189,33 +195,31 @@ export function createApiClient(
       }>('GET', '/api/ocr/status', {});
     },
     /** '말로 적기'의 일회용 토큰. 음성은 서버를 거치지 않고 Google 로 바로 간다. */
-    createVoiceToken(members: readonly string[], code: string | null = null) {
-      return request<VoiceToken>(
-        'POST',
-        '/api/voice/token',
-        code === null ? {} : codeHeader(code),
-        { members },
-      );
+    createVoiceToken(members: readonly string[], code: string | null = null, ownKey = '') {
+      return request<VoiceToken>('POST', '/api/voice/token', aiHeaders(code, ownKey), { members });
     },
     /** 방 없이 인식한다. 사진은 요청 본문으로만 보내고 어디에도 저장하지 않는다. */
-    scanQuickReceipt(image: Blob, code: string | null = null) {
+    scanQuickReceipt(image: Blob, code: string | null = null, ownKey = '') {
       return request<{ draft: ReceiptDraft }>(
         'POST',
         '/api/ocr/scan',
-        code === null ? {} : codeHeader(code),
+        aiHeaders(code, ownKey),
         image,
         OCR_TIMEOUT_MS,
       );
     },
     /** 사진은 요청 본문으로만 보내고 어디에도 저장하지 않는다. */
-    scanReceipt(roomId: string, keys: RoomKeys, image: Blob, code: string | null = null) {
+    scanReceipt(
+      roomId: string,
+      keys: RoomKeys,
+      image: Blob,
+      code: string | null = null,
+      ownKey = '',
+    ) {
       return request<{ draft: ReceiptDraft }>(
         'POST',
         `${roomPath(roomId)}/receipt-ocr`,
-        {
-          ...keyHeaders(keys),
-          ...(code !== null && codeHeader(code)),
-        },
+        { ...keyHeaders(keys), ...aiHeaders(code, ownKey) },
         image,
         OCR_TIMEOUT_MS,
       );
@@ -367,6 +371,10 @@ export function createApiClient(
         {},
         { base_version: baseVersion, ...people },
       );
+    },
+    /** 새 방 기본 설정과 내 Gemini API 키. 보낸 항목만 바뀐다. */
+    putSettings(patch: SettingsPatch) {
+      return request<{ version: number }>('PUT', '/api/account/settings', {}, patch);
     },
   };
 }

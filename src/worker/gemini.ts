@@ -3,6 +3,7 @@
  * (base64 를 다시 만들면 Workers 무료 플랜의 CPU 10ms 를 넘긴다).
  * 로그에는 오류 코드만 남긴다. 키, 요청 본문, 응답 원문은 남기지 않는다.
  */
+import { GEMINI_KEY_HEADER, isGeminiKey } from '../lib/gemini-key';
 import type { Env } from './env';
 import { HttpError } from './http';
 import { wait } from './wait';
@@ -33,6 +34,44 @@ export const ocrFailed = (): HttpError =>
 const quotaExceeded = (): HttpError =>
   new HttpError(429, 'OCR_QUOTA', '오늘 쓸 수 있는 영수증 인식을 다 썼어요. 직접 적어 주세요.');
 
+/** 사용자가 등록한 키의 문제. 화면은 이 말을 그대로 보여 준다. 키는 넣지 않는다. */
+export const ownKeyInvalid = (status = 403): HttpError =>
+  new HttpError(
+    status,
+    'GEMINI_KEY_INVALID',
+    '등록한 Google API 키가 올바르지 않거나 권한이 없어요. 키를 확인해 주세요.',
+  );
+export const ownKeyQuota = (): HttpError =>
+  new HttpError(
+    429,
+    'GEMINI_KEY_QUOTA',
+    '등록한 API 키의 호출 한도를 초과했어요. 잠시 후 다시 시도해 주세요.',
+  );
+
+/** Google 에 보낼 키. own 이면 사용자가 이 요청에만 쓰라고 보낸 키다. DB 와 로그에 남기지 않는다. */
+export interface GeminiSecret {
+  readonly key: string;
+  readonly own: boolean;
+}
+
+/** 요청에 실린 사용자의 키가 먼저다. 없으면 운영자의 키, 그것도 없으면 null. */
+export function secretOf(request: Request, env: Env): GeminiSecret | null {
+  const own = request.headers.get(GEMINI_KEY_HEADER);
+  if (own !== null) {
+    if (!isGeminiKey(own)) throw ownKeyInvalid(400);
+    return { key: own, own: true };
+  }
+  return env.GEMINI_API_KEY ? { key: env.GEMINI_API_KEY, own: false } : null;
+}
+
+/** 틀린 키에 Google 은 401·403 말고 400(API_KEY_INVALID)으로도 답한다. 본문은 확인만 하고 버린다. */
+export async function rejectsKey(response: Response): Promise<boolean> {
+  if (response.status === 400)
+    return /API_KEY_INVALID|API key not valid/i.test(await response.text());
+  await response.body?.cancel();
+  return response.status === 401 || response.status === 403;
+}
+
 export function logFailure(code: string): void {
   console.error(JSON.stringify({ event: 'ocr_error', code }));
 }
@@ -53,8 +92,8 @@ export function modelChain({
 
 type Outcome =
   | { readonly kind: 'ok'; readonly body: unknown }
-  /** 다른 모델도 같은 이유로 실패한다. */
-  | { readonly kind: 'stop' }
+  /** 다른 모델도 같은 이유로 실패한다. error 가 없으면 인식 실패로 알린다. */
+  | { readonly kind: 'stop'; readonly error?: HttpError }
   /** 이 모델은 기다려도 소용없다. */
   | { readonly kind: 'next'; readonly quota: boolean }
   /** 잠시 뒤 될 수 있다. */
@@ -62,7 +101,7 @@ type Outcome =
 
 async function attempt(
   model: string,
-  secret: string,
+  secret: GeminiSecret,
   body: Uint8Array,
   timeoutMs: number,
 ): Promise<Outcome> {
@@ -70,7 +109,7 @@ async function attempt(
     const response = await fetch(`${ENDPOINT}/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       // 키는 URL 이 아니라 헤더로 보낸다.
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': secret },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': secret.key },
       body,
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -79,6 +118,9 @@ async function attempt(
     logFailure(`HTTP_${status}`);
     if (status === 429) {
       return { kind: HARD_QUOTA.test(await response.text()) ? 'next' : 'retry', quota: true };
+    }
+    if (secret.own && status < 500 && status !== 404) {
+      return { kind: 'stop', ...((await rejectsKey(response)) && { error: ownKeyInvalid() }) };
     }
     await response.body?.cancel();
     if (status === 403 || status === 404) return { kind: 'next', quota: false };
@@ -93,8 +135,7 @@ async function attempt(
 }
 
 /** 모델을 차례로 불러 첫 성공 응답을 돌려준다. 모두 실패하면 HttpError. */
-export async function generate(env: Env, body: Uint8Array): Promise<unknown> {
-  const secret = env.GEMINI_API_KEY ?? '';
+export async function generate(env: Env, secret: GeminiSecret, body: Uint8Array): Promise<unknown> {
   const end = Date.now() + TOTAL_BUDGET_MS;
   let quota = false;
   let unstable = false;
@@ -105,7 +146,7 @@ export async function generate(env: Env, body: Uint8Array): Promise<unknown> {
       if (left < MIN_ATTEMPT_MS) break;
       const outcome = await attempt(model, secret, body, left);
       if (outcome.kind === 'ok') return outcome.body;
-      if (outcome.kind === 'stop') throw ocrFailed();
+      if (outcome.kind === 'stop') throw outcome.error ?? ocrFailed();
       if (outcome.quota) quota = true;
       else if (outcome.kind === 'retry') unstable = true;
       if (outcome.kind === 'next' || retried) break;
@@ -114,5 +155,6 @@ export async function generate(env: Env, body: Uint8Array): Promise<unknown> {
     }
   }
   // 과부하가 섞였으면 다시 시도해 볼 만하므로 한도 안내를 하지 않는다.
-  throw quota && !unstable ? quotaExceeded() : ocrFailed();
+  if (!quota || unstable) throw ocrFailed();
+  throw secret.own ? ownKeyQuota() : quotaExceeded();
 }

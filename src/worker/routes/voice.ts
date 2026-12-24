@@ -1,12 +1,13 @@
 /**
  * 말로 적기: 브라우저가 Gemini Live API 에 바로 붙을 때 쓰는 일회용 토큰을 만든다.
- * GEMINI_API_KEY 는 브라우저로 보내지 않는다. 모델·지시문·함수는 토큰에 묶어 화면이 바꿀 수 없다.
+ * GEMINI_API_KEY 는 브라우저로 보내지 않는다. 사용자가 자기 키를 보냈으면 그 요청에만 그 키를 쓴다. 모델·지시문·함수는 토큰에 묶어 화면이 바꿀 수 없다.
  * 음성은 이 서버를 거치지 않는다. 참여자 이름도 저장하거나 로그에 남기지 않는다.
  */
 import type { VoiceToken } from '../../lib/api-types';
 import { NAME_MAX } from '../../lib/text';
 import type { Env } from '../env';
-import { logFailure } from '../gemini';
+import { logFailure, ownKeyInvalid, ownKeyQuota, rejectsKey, secretOf } from '../gemini';
+import type { GeminiSecret } from '../gemini';
 import { HttpError, json, parseJson, readBody } from '../http';
 import { MAX_ACTIVE_MEMBERS } from '../limits';
 import { asArray, asFields, assertUnique, asText } from '../validate';
@@ -108,18 +109,19 @@ function constraints(model: string, members: readonly string[]): object {
   };
 }
 
-async function createToken(env: Env, body: object): Promise<string> {
-  const secret = env.GEMINI_API_KEY ?? '';
+async function createToken(secret: GeminiSecret, body: object): Promise<string> {
   let response: Response;
   let data: unknown = null;
+  let badKey = false;
   try {
     response = await fetch(ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': secret },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': secret.key },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.ok) data = await response.json();
+    else if (secret.own) badKey = await rejectsKey(response);
     else await response.body?.cancel();
   } catch (error) {
     logFailure(`VOICE_${error instanceof Error ? error.name : 'UNKNOWN'}`);
@@ -127,7 +129,9 @@ async function createToken(env: Env, body: object): Promise<string> {
   }
   if (!response.ok) {
     logFailure(`VOICE_HTTP_${response.status}`);
-    throw response.status === 429 ? voiceQuota() : voiceFailed();
+    if (secret.own && badKey) throw ownKeyInvalid();
+    if (response.status !== 429) throw voiceFailed();
+    throw secret.own ? ownKeyQuota() : voiceQuota();
   }
   const name = (data as { name?: unknown } | null)?.name;
   if (typeof name !== 'string' || name === '') {
@@ -139,7 +143,7 @@ async function createToken(env: Env, body: object): Promise<string> {
 
 /**
  * POST /api/voice/token. 본문은 참여자 이름뿐이다. 방을 만들지 않은 빠른 정산도 부르므로 방 키를 받지 않는다.
- * 순서는 영수증 인식과 같다: 사용 코드 → 본문 → 호출 상한 → Google.
+ * 순서는 영수증 인식과 같다: 사용 코드 → 본문 → 호출 상한 → Google. 사용자의 키면 코드와 상한을 건너뛴다.
  */
 export async function createVoiceToken(
   request: Request,
@@ -147,8 +151,9 @@ export async function createVoiceToken(
   now: number,
   client: string,
 ): Promise<Response> {
-  if (!env.GEMINI_API_KEY) throw voiceDisabled();
-  await requireAccessCode(request, env, client, voiceRateLimited);
+  const secret = secretOf(request, env);
+  if (!secret) throw voiceDisabled();
+  if (!secret.own) await requireAccessCode(request, env, client, voiceRateLimited);
 
   const fields = asFields(parseJson(request, await readBody(request)), '본문', ['members']);
   const members = asArray(fields.members, 'members', MAX_ACTIVE_MEMBERS).map((name) =>
@@ -156,11 +161,11 @@ export async function createVoiceToken(
   );
   assertUnique(members, 'members');
 
-  if (!(await reserveCall(env, now, client, null))) throw voiceRateLimited();
+  if (!secret.own && !(await reserveCall(env, now, client, null))) throw voiceRateLimited();
 
   const model = liveModel(env);
   const expiresAt = new Date(now + TOKEN_TTL_MS).toISOString();
-  const token = await createToken(env, {
+  const token = await createToken(secret, {
     uses: 1,
     expireTime: expiresAt,
     newSessionExpireTime: new Date(now + CONNECT_TTL_MS).toISOString(),

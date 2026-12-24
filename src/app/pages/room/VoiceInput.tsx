@@ -5,7 +5,7 @@ import { ApiError } from '../../../lib/api';
 import { parseVoiceDraft, VOICE_MAX_MS } from '../../../lib/voice-draft';
 import type { VoiceDraft } from '../../../lib/voice-draft';
 import { Button, ErrorText } from '../../components/ui';
-import { api, ocrCode } from '../../services';
+import { api, ocrCode, ownGeminiKey } from '../../services';
 import { startVoice, VoiceError } from '../../voice-live';
 import type { VoiceErrorCode, VoiceSession } from '../../voice-live';
 import { OcrCodeSheet } from './OcrCodeSheet';
@@ -79,7 +79,7 @@ export function VoiceInput({
     setPhase('starting');
     onActive(true);
     const current = startVoice({
-      requestToken: () => api.createVoiceToken(names, ocrCode.get()),
+      requestToken: () => api.createVoiceToken(names, ocrCode.get(), ownGeminiKey()),
       onRecording: () => setPhase('recording'),
       onFinish: () => setPhase('thinking'),
     });
