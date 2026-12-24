@@ -26,7 +26,7 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   {
     // fast-check 5 의 assert 는 비동기다. await 를 빠뜨리면 실패해도 테스트가 통과하므로 린트로 막는다.
-    files: ['src/core/**/*.ts', 'src/worker/**/*.ts'],
+    files: ['src/core/**/*.ts', 'src/worker/**/*.ts', 'admin/src/**/*.ts'],
     languageOptions: { parserOptions: { projectService: true } },
     rules: { '@typescript-eslint/no-floating-promises': 'error' },
   },

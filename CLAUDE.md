@@ -14,7 +14,8 @@
 - `migrations/`: D1 스키마. 이미 병합된 파일은 수정하지 않고 새 번호로 추가합니다.
 - `docs/DEPLOY_0C.md`: D1 생성·연결·배포 절차와 알고 있는 한계.
 - `docs/ROADMAP.md`: 아직 구현하지 않은 것.
-- `docs/SPIKE_0A.md`, `public/spike.html`: Phase 0-A 실기기 시험.
+- `docs/SPIKE_0A.md`: Phase 0-A 실기기 시험 기록(시험 페이지는 정리함).
+- `admin/`: 메인 앱과 분리된 읽기 전용 관리자 Worker(`dutchday-admin`). 자체 `wrangler.toml`을 쓰고 Preview 환경이 없으며 `Deploy Admin (manual)`로만 배포합니다. 절차는 `docs/DEPLOY_0C.md` §7.
 
 ## 2. 코드 규칙
 
@@ -50,7 +51,8 @@
 - 카카오페이 링크는 `src/lib/kakaopay.ts`의 검사를 거친 `https://qr.kakaopay.com/` 주소만 저장하고 엽니다.
 - 가져온 표의 글자는 `src/lib/import-rows.ts`의 `neutralizeFormula`를 거칩니다. 파일은 서버로 보내지 않습니다.
 - `audit_logs`에는 정해진 코드와 무작위 ID만 남기고 이름·금액·계좌·메모를 남기지 않습니다.
-- 앱 안에 관리자 화면, `/api/admin/*`, 관리자용 시크릿을 만들지 않습니다. 운영 조회는 `scripts/admin-stats.sql`로만 합니다.
+- 메인 앱(`src/`, 루트 `wrangler.toml`)에 관리자 화면, `/api/admin/*`, 관리자용 시크릿을 만들지 않습니다. 운영 조회는 `admin/` Worker와 `scripts/admin-stats.sql`로만 합니다. 메인 앱과 `admin/`은 서로의 코드를 import 하지 않습니다(테스트 도구 제외).
+- `admin/`은 GET·HEAD와 `SELECT`만 씁니다. 계좌, 카카오페이 링크, 암호문, 키·해시 컬럼을 조회하지 않습니다(`check_infra.py`가 차단). Cloudflare Access 뒤에서도 `ctx.access`나 서명을 확인한 JWT의 이메일이 `ADMIN_ALLOWED_EMAIL`에 있어야 하며, 설정이 없으면 403입니다. `Cf-Access-Authenticated-User-Email` 헤더는 믿지 않습니다. 출력은 `admin/src/html.ts`의 `html` 태그로만 만듭니다.
 - 로그와 `system_meta`에는 오류 코드만 남깁니다. 방 ID·입력값·오류 원문을 남기지 않습니다.
 
 ## 4. 작업 원칙

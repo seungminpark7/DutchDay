@@ -1,0 +1,35 @@
+# DutchDay 관리자 화면: 메인 앱과 분리된 읽기 전용 Worker. 배포 절차는 docs/DEPLOY_0C.md §7.
+#
+# Production 하나뿐이며 Preview 환경을 만들지 않는다. 배포는 `Deploy Admin (manual)` 워크플로로만 한다.
+# 시크릿(ADMIN_ALLOWED_EMAIL 등)은 Cloudflare 대시보드에서 등록한다. 없으면 모든 요청이 403 이다.
+
+# 최상위 설정은 로컬 개발과 테스트 전용이다.
+name = "dutchday-admin-local"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+# 버전마다 생기는 주소는 Access 보호에서 빠질 수 있어 만들지 않는다.
+preview_urls = false
+
+[triggers]
+crons = []
+
+# 마이그레이션은 메인 앱만 적용한다. 여기에는 migrations_dir 을 두지 않는다.
+[[d1_databases]]
+binding = "DB"
+database_name = "dutchday-local"
+database_id = "00000000-0000-4000-8000-000000000000"
+
+# ─── Production ─────────────────────────────────────────────
+[env.production]
+name = "dutchday-admin"
+workers_dev = true
+preview_urls = false
+
+[env.production.triggers]
+crons = []
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "dutchday-production"
+database_id = "ec3aef00-4859-4080-b1dd-adbb9991d3e6"

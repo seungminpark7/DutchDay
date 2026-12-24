@@ -35,7 +35,3 @@ it('정적 자산의 보안 헤더: 모든 경로에 붙고 스크립트는 이 
   expect(headers.get('permissions-policy')).toContain('camera=(self)');
   expect(headers.get('permissions-policy')).toContain('microphone=(self)');
 });
-
-it('실기기 시험 페이지는 인라인 스크립트를 쓰므로 CSP 없이 올린다', () => {
-  expect(read('.github/workflows/deploy-spike.yml')).toContain('rm -f public/_headers');
-});
