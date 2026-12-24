@@ -37,7 +37,7 @@ import { PayerPicker } from '../../components/PayerPicker';
 import { Sheet } from '../../components/Sheet';
 import { Button, Chip, ErrorText, TextInput, Won } from '../../components/ui';
 import { useAutoFill } from '../../hooks';
-import { api, geminiKey, storage } from '../../services';
+import { api, ownGeminiKey, storage } from '../../services';
 import { AutoFill, FilledBanner } from './AutoFill';
 import type { FilledNotice } from './AutoFill';
 import { ExpenseOptions } from './ExpenseOptions';
@@ -358,9 +358,7 @@ export function ExpenseSheet({
       )}
       {isNew && !locked && autoFill.enabled && (
         <AutoFill
-          scan={(image, code) =>
-            api.scanReceipt(roomId, keys, image, code, geminiKey.getSnapshot().value)
-          }
+          scan={(image, code) => api.scanReceipt(roomId, keys, image, code, ownGeminiKey())}
           requiresCode={autoFill.requiresCode}
           voice={autoFill.voice}
           names={members.map((member) => member.name)}

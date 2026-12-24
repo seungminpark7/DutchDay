@@ -10,17 +10,15 @@ import { memoryStore, token } from './memory';
 const OWN = `AIza${'-own-test-key'.repeat(2)}`;
 
 describe('내 Gemini API 키', () => {
-  it('로그인하지 않으면 이 기기에 저장하고 지운다. 깨진 값은 읽지 않는다', async () => {
+  it('로그인 전용이다. 예전에 이 기기에 적어 둔 키는 지우고 다시 적지 않는다', async () => {
     const backend = memoryStore();
-    const open = () => createGeminiKey(createJsonStorage(backend), {} as ApiClient, () => false);
-    const store = open();
-    expect(store.getSnapshot().value).toBe('');
-    await store.change(() => OWN);
-    expect(open().getSnapshot().value).toBe(OWN);
-    await store.change(() => '');
+    backend.setItem(STORAGE_KEYS.geminiKey, JSON.stringify(OWN));
+    const store = createGeminiKey(createJsonStorage(backend), {} as ApiClient, () => false);
     expect(backend.data.size).toBe(0);
-    backend.setItem(STORAGE_KEYS.geminiKey, '"has space in the middle"');
-    expect(open().getSnapshot().value).toBe('');
+    expect(store.getSnapshot().value).toBe('');
+    await expect(store.change(() => OWN)).rejects.toThrow('로그인한 뒤에');
+    expect(store.hasLocal()).toBe(false);
+    expect(backend.data.size).toBe(0);
   });
 
   it('앞뒤 네 글자만 보인다', () => {

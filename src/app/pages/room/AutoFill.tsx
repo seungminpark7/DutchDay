@@ -2,10 +2,8 @@
 import { useState } from 'react';
 import type { ReceiptDraft } from '../../../lib/api-types';
 import type { VoiceDraft } from '../../../lib/voice-draft';
-import { Button } from '../../components/ui';
 import { usePresets } from '../../hooks';
 import { geminiKey } from '../../services';
-import { GeminiKeySheet } from '../GeminiKeySheet';
 import { ReceiptScan } from './ReceiptScan';
 import { VoiceInput } from './VoiceInput';
 
@@ -50,7 +48,6 @@ export function AutoFill({
 }) {
   const [disabled, setDisabled] = useState(false);
   const [listening, setListening] = useState(false);
-  const [managing, setManaging] = useState(false);
   const ownKey = usePresets(geminiKey).value !== '';
   if (disabled && !ownKey) return null;
   return (
@@ -84,19 +81,6 @@ export function AutoFill({
         사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요. 촬영 시 카드번호
         등 개인정보는 가려 주세요.
       </p>
-      {/* 내 키가 있으면 사용 코드 시트가 뜨지 않으므로, 로그인하지 않은 사람이 키를 고치고 지울 곳을 둔다. */}
-      {ownKey && (
-        <Button
-          variant="plain"
-          className="self-start px-0! text-sm! whitespace-nowrap"
-          aria-haspopup="dialog"
-          disabled={listening}
-          onClick={() => setManaging(true)}
-        >
-          내 API 키로 인식하고 있어요 · 관리
-        </Button>
-      )}
-      {managing && <GeminiKeySheet onClose={() => setManaging(false)} />}
     </div>
   );
 }

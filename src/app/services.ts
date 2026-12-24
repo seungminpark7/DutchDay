@@ -37,6 +37,8 @@ const hasSession = (): boolean => document.cookie.split('; ').includes(`${SIGNED
 export const savedAccounts = createSavedAccounts(storage, api, hasSession);
 export const people = createPeople(storage, api, hasSession);
 export const geminiKey = createGeminiKey(storage, api, hasSession);
+/** 인식 요청에 실을 내 API 키. 로그인이 끝났으면 메모리에 남아 있어도 보내지 않는다. */
+export const ownGeminiKey = (): string => (hasSession() ? geminiKey.getSnapshot().value : '');
 
 export const account = createAccountSync({
   api,

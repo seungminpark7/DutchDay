@@ -86,7 +86,7 @@ export const STORAGE_KEYS = {
   roomDefaults: 'dutchday:room-defaults:v1',
   /** 로그인한 계정의 새 방 기본 설정. 로그아웃하면 지우고 roomDefaults 로 돌아간다. */
   accountDefaults: 'dutchday:account-defaults:v1',
-  /** 로그인하지 않은 사용자가 등록한 Gemini API 키. */
+  /** 로그인 전용이 되기 전에 키를 적던 곳. 남아 있으면 지우기만 한다. */
   geminiKey: 'dutchday:gemini-key:v1',
   accountSync: 'dutchday:account-sync:v1',
   /** 연결 없이 이 기기를 지웠다. 연결되면 서버의 세션을 끝낸다. */

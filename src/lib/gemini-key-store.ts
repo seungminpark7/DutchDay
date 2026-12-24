@@ -1,6 +1,6 @@
 /**
- * 내 Gemini API 키를 두는 곳. 로그인하지 않았으면 이 기기에만 두고, 로그인했으면 계정에 암호화해 두며
- * 받은 값은 메모리에만 있다(preset-store.ts).
+ * 내 Gemini API 키를 두는 곳. 로그인한 계정 전용이다. 계정에는 암호화해 두고, 받은 값은 메모리에만 있다가
+ * 로그아웃하면 잊는다(preset-store.ts 의 accountOnly). localStorage 에는 쓰지 않는다.
  */
 import type { ApiClient } from './api';
 import type { AccountView } from './api-types';
@@ -19,25 +19,23 @@ export const remoteGeminiKey = ({ settings }: AccountView): RemotePresets<string
   unreadable: settings?.unreadable ?? false,
 });
 
-/** 계정에 이미 있는 키가 먼저다. 쓰지 않는 키를 이 기기에 남기지 않는다. */
-export const mergeGeminiKey = (base: string, extra: string): { value: string; left: string } => ({
-  value: base || extra,
-  left: '',
-});
-
-export const createGeminiKey = (
+export function createGeminiKey(
   storage: JsonStorage,
   api: ApiClient,
   signedIn: () => boolean,
-): GeminiKeyStore =>
-  createPresetStore<string>({
+): GeminiKeyStore {
+  // 로그인 전용이 되기 전의 화면이 이 기기에 적어 둔 키를 지운다.
+  storage.remove(STORAGE_KEYS.geminiKey);
+  return createPresetStore<string>({
     storage,
     key: STORAGE_KEYS.geminiKey,
     empty: '',
     isEmpty: (key) => key === '',
     parse: (value) => (isGeminiKey(value) ? value : ''),
     signedIn,
+    accountOnly: true,
     load: async () => remoteGeminiKey(await api.getAccount()),
     // 값 하나라 나중에 저장한 것이 이긴다.
     put: (_version, key) => api.putSettings({ gemini_api_key: key || null }),
   });
+}

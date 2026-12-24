@@ -200,11 +200,12 @@ curl -s -X POST "$BASE/api/voice/token" -H 'X-Client-Version: 6' -H 'Content-Typ
 
 ### 5.6 내 Gemini API 키
 
-시크릿, 마이그레이션, `wrangler.toml` 설정이 필요 없다. 사용자가 'AI 인식 · 내 API 키'에 자기 키를 등록하면 `GEMINI_API_KEY`와 `OCR_ACCESS_CODE`가 없어도 영수증 인식과 말로 적기를 쓴다. 키가 없는 사람의 흐름은 §5.1~5.5 그대로다. 설계는 `BACKEND_0C.md` §10.5.
+시크릿, 마이그레이션, `wrangler.toml` 설정이 필요 없다. **로그인 전용이다.** 로그인한 사용자가 'AI 인식 · 내 API 키'에 자기 키를 등록하면 `GEMINI_API_KEY`와 `OCR_ACCESS_CODE`가 없어도 영수증 인식과 말로 적기를 쓴다. 키가 없는 사람의 흐름은 §5.1~5.5 그대로다. 설계는 `BACKEND_0C.md` §10.5.
 
 - 운영자의 키, 사용 코드, 호출 상한을 쓰지 않는다. 모델 설정(`GEMINI_MODELS`, `GEMINI_LIVE_MODEL`)은 함께 쓴다.
 - 남용은 `API_RATE_LIMITER`(접속 대역당 분당 120회)만 막는다.
-- 사용 코드 시트는 서버에 `GEMINI_API_KEY`와 `OCR_ACCESS_CODE`가 모두 있을 때만 뜬다. 그 밖의 서버에서 키를 처음 등록하려면 로그인해 '내 설정'에서 연다.
+- 사용 코드 시트는 서버에 `GEMINI_API_KEY`와 `OCR_ACCESS_CODE`가 모두 있을 때만 뜬다. 그 밖의 서버에서 키를 처음 등록하려면 로그인해 '내 설정'에서 연다. 사용 코드 시트에서 로그인하지 않은 사람이 버튼을 누르면 로그인 시트가 먼저 뜬다.
+- 비로그인 화면은 키를 저장하거나 보내지 않는다. 서버는 헤더가 있으면 로그인 여부를 보지 않고 그 키로 부른다(부른 사람 자신의 키와 한도다).
 - 확인: 틀린 키로 부르면 403 `GEMINI_KEY_INVALID`가 온다.
 
 ```

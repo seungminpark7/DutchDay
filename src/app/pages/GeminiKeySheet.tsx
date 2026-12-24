@@ -1,5 +1,5 @@
 /**
- * 내 Gemini API 키를 등록하고 지운다. 계정 시트와 사용 코드 시트, 지출 입력이 같은 시트를 연다.
+ * 내 Gemini API 키를 등록하고 지운다. 로그인 전용이며 계정 시트와 사용 코드 시트가 같은 시트를 연다.
  * 키는 앞뒤 일부만 보이고, 입력 칸의 값은 저장하면 비운다.
  */
 import { ExternalLink } from 'lucide-react';
@@ -20,7 +20,7 @@ import { showToast } from '../toasts';
 
 export function GeminiKeySheet({ onClose }: { onClose: () => void }) {
   const { value: saved, loading } = usePresets(geminiKey);
-  const { username, busy: syncing } = useAccount();
+  const { busy: syncing } = useAccount();
   const [input, setInput] = useState('');
   const { busy, error, setError, run } = useTask();
 
@@ -38,11 +38,7 @@ export function GeminiKeySheet({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet title="AI 인식 · 내 API 키" onClose={onClose}>
-      <p className="text-sm text-sub">
-        {username !== null
-          ? '계정에 암호화해 저장해요. 다른 기기에서도 그대로 이어져요.'
-          : '이 기기의 브라우저에 저장해요.'}
-      </p>
+      <p className="text-sm text-sub">계정에 암호화해 저장해요. 다른 기기에서도 그대로 이어져요.</p>
       {loading && syncing && (
         <p role="status" className="text-sm text-sub">
           계정에서 불러오는 중…
@@ -116,9 +112,9 @@ export function GeminiKeySheet({ onClose }: { onClose: () => void }) {
       </section>
       {/* 서버는 요청을 처리하는 동안 키를 읽는다. '서버에서도 볼 수 없다'고 쓰지 않는다(BACKEND_0C.md §12.3). */}
       <p className="text-xs leading-relaxed text-sub">
-        로그인 시 계정에 암호화해 저장돼 서버 DB만으로는 볼 수 없어요. 무료 티어로 보낸 사진·음성은
-        Google 서비스 개선에 쓰일 수 있으니 민감한 정보는 가려 주세요. 공용 기기에서는 사용 후
-        삭제하고, 유출이 의심되면 Google AI Studio에서 키를 재발급하세요.
+        서버 DB만으로는 키를 볼 수 없어요. 무료 티어로 보낸 사진·음성은 Google 서비스 개선에 쓰일 수
+        있으니 민감한 정보는 가려 주세요. 공용 기기에서는 사용 후 로그아웃하고, 유출이 의심되면
+        Google AI Studio에서 키를 재발급하세요.
       </p>
     </Sheet>
   );

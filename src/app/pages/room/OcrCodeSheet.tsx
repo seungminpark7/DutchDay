@@ -1,6 +1,7 @@
 /**
  * 영수증 자동 인식이나 말로 적기를 처음 쓸 때 사용 코드를 받는 시트. 지출 시트 위에 뜬다.
- * 코드가 없는 사람은 아래 버튼으로 내 API 키 시트를 연다.
+ * 코드가 없는 사람은 아래 버튼으로 내 API 키 시트를 연다. 키는 로그인 전용이라 로그인하지 않았으면
+ * 로그인 시트를 먼저 열고, 로그인을 마치면 키 시트로 이어진다.
  * 코드는 둘이 함께 쓴다. 카메라나 마이크를 켜기 전에 서버에 먼저 확인하고, 틀리면 닫지 않고 바로 알린다.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -8,7 +9,9 @@ import { isSubmitEnter } from '../../../lib/ime';
 import { cleanOcrCode, OCR_CODE_MAX } from '../../../lib/ocr-code';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, INPUT_CLASS } from '../../components/ui';
-import { api, geminiKey } from '../../services';
+import { useAccount } from '../../hooks';
+import { account, api, ownGeminiKey } from '../../services';
+import { AccountSheet } from '../AccountSheet';
 import { GeminiKeySheet } from '../GeminiKeySheet';
 import { writeMessage } from './useRoom';
 
@@ -30,7 +33,9 @@ export function OcrCodeSheet({
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(rejected ? OCR_CODE_ERROR : null);
-  const [keySheet, setKeySheet] = useState(false);
+  /** 위에 겹쳐 연 시트. */
+  const [sheet, setSheet] = useState<'signIn' | 'key' | null>(null);
+  const signedIn = useAccount();
   const input = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const cleaned = cleanOcrCode(code);
@@ -64,10 +69,12 @@ export function OcrCodeSheet({
     }
   };
 
+  /** 로그인 시트는 로그인을 마쳐도, 그냥 닫아도 부른다. */
+  const closeSignIn = (): void => setSheet(account.getSnapshot().username === null ? null : 'key');
   /** 키를 등록했으면 코드가 필요 없으므로 함께 닫아 지출 입력으로 돌아간다. */
   const closeKeySheet = (): void => {
-    setKeySheet(false);
-    if (geminiKey.getSnapshot().value !== '') onClose();
+    setSheet(null);
+    if (ownGeminiKey() !== '') onClose();
   };
 
   return (
@@ -111,15 +118,18 @@ export function OcrCodeSheet({
         <ErrorText>{error}</ErrorText>
         <Button
           variant="plain"
-          className="px-0! text-sm! tracking-tight text-accent!"
+          className="px-0! text-[13px]! tracking-tight text-accent!"
           aria-haspopup="dialog"
           disabled={busy}
-          onClick={() => setKeySheet(true)}
+          onClick={() => setSheet(signedIn.username === null ? 'signIn' : 'key')}
         >
-          사용 코드가 없나요? 내 Gemini API 키 등록하기
+          {signedIn.username === null
+            ? '사용 코드가 없나요? 로그인하고 내 Gemini API 키 등록하기'
+            : '사용 코드가 없나요? 내 Gemini API 키 등록하기'}
         </Button>
       </Sheet>
-      {keySheet && <GeminiKeySheet onClose={closeKeySheet} />}
+      {sheet === 'signIn' && <AccountSheet account={signedIn} onClose={closeSignIn} />}
+      {sheet === 'key' && <GeminiKeySheet onClose={closeKeySheet} />}
     </>
   );
 }

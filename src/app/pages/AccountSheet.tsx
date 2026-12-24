@@ -399,7 +399,7 @@ function SignedIn({
   const left = [
     state.heldRooms > 0 && `최근 방 ${state.heldRooms}개`,
     state.localPresets && '저장 계좌·자주 쓰는 참여자',
-    state.localSettings && '새 방 기본 설정·API 키',
+    state.localSettings && '새 방 기본 설정',
   ].filter((item) => item !== false);
 
   const finish = (message: string): void => {

@@ -24,7 +24,7 @@ import {
   Remainder,
 } from '../../components/ui';
 import { useAutoFill } from '../../hooks';
-import { api, geminiKey } from '../../services';
+import { api, ownGeminiKey } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
 import { AutoFill, FilledBanner } from '../room/AutoFill';
 import type { FilledNotice } from '../room/AutoFill';
@@ -97,7 +97,7 @@ export function ExpenseFormCard() {
       {!form.editingId && autoFill.enabled && (
         <AutoFill
           key={entry}
-          scan={(image, code) => api.scanQuickReceipt(image, code, geminiKey.getSnapshot().value)}
+          scan={(image, code) => api.scanQuickReceipt(image, code, ownGeminiKey())}
           requiresCode={autoFill.requiresCode}
           // 입력하던 값은 이미 이 기기에 저장돼 있어, 카메라에서 돌아와 화면이 새로 열려도 남는다.
           onStart={() => {}}

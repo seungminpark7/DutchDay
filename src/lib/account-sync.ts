@@ -11,7 +11,7 @@
 import { ApiError } from './api';
 import type { ApiClient } from './api';
 import type { AccountView, SyncedRoom } from './api-types';
-import { mergeGeminiKey, remoteGeminiKey } from './gemini-key-store';
+import { remoteGeminiKey } from './gemini-key-store';
 import type { GeminiKeyStore } from './gemini-key-store';
 import { isToken } from './ids';
 import { mergePeople, remotePeople } from './people';
@@ -65,7 +65,7 @@ export interface AccountSnapshot {
   readonly heldRooms: number;
   /** 이 기기에만 있는 계좌나 자주 쓰는 참여자가 있다. */
   readonly localPresets: boolean;
-  /** 이 기기에만 있는 새 방 기본 설정이나 API 키가 있다. */
+  /** 이 기기에만 있는 새 방 기본 설정이 있다. */
   readonly localSettings: boolean;
   /** 이 기기의 데이터를 지운 횟수. 바뀌면 화면을 새로 그린다. */
   readonly wipes: number;
@@ -171,8 +171,7 @@ export function createAccountSync({
       heldRooms: held.length > 0 ? rooms.list().filter((r) => held.includes(r.roomId)).length : 0,
       localPresets: savedAccounts.hasLocal() || people.hasLocal(),
       localSettings:
-        geminiKey.hasLocal() ||
-        (storage.read(STORAGE_KEYS.accountDefaults) === null && hasLocalDefaults(storage)),
+        storage.read(STORAGE_KEYS.accountDefaults) === null && hasLocalDefaults(storage),
       wipes,
     };
   };
@@ -193,17 +192,19 @@ export function createAccountSync({
     rooms.list().length > 0 ||
     savedAccounts.hasLocal() ||
     people.hasLocal() ||
-    geminiKey.hasLocal() ||
     hasLocalDefaults(storage);
 
   /** 다른 계정으로 바뀌거나 로그아웃했다. 계정에서 받은 값을 잊는다. */
-  const forgetAccountData = (): void => {
-    storage.remove(STORAGE_KEYS.accountDefaults);
+  const forgetMemory = (): void => {
     hasRecoveryCode = null;
     savedAccounts.reset();
     people.reset();
     geminiKey.reset();
     notify();
+  };
+  const forgetAccountData = (): void => {
+    storage.remove(STORAGE_KEYS.accountDefaults);
+    forgetMemory();
   };
 
   /** 로그인한 직후. merge 면 이 기기에 있던 것을 모두 보낼 것으로, 아니면 이 기기에만 둘 것으로 적는다. */
@@ -337,11 +338,10 @@ export function createAccountSync({
 
   const movePresets = async (): Promise<void> => {
     if (read()?.presets !== true) return;
-    // 읽지 못한 계정의 값을 이 기기의 값으로 덮지 않는다.
+    // 읽지 못한 계정의 값을 이 기기의 값으로 덮지 않는다. 설정은 내 API 키와 한 곳에서 읽는다.
     if (!savedAccounts.getSnapshot().unreadable) await savedAccounts.moveToAccount(mergeAccounts);
     if (!people.getSnapshot().unreadable) await people.moveToAccount(mergePeople);
     if (!geminiKey.getSnapshot().unreadable) {
-      await geminiKey.moveToAccount(mergeGeminiKey);
       // 계정에 이미 저장한 설정이 있으면 계정의 것을 쓴다.
       const moving =
         hasLocalDefaults(storage) && storage.read(STORAGE_KEYS.accountDefaults) === null;
@@ -481,6 +481,11 @@ export function createAccountSync({
     },
     /** 앱을 열거나 다시 볼 때 부른다. */
     refresh(): void {
+      // 다른 탭에서 로그아웃했거나 로그인이 끝났으면 메모리에 남은 계정의 값(API 키)을 바로 잊는다.
+      if (snapshot.username !== null && snapshot.username !== read()?.username) {
+        if (!hasSession()) storage.remove(STORAGE_KEYS.accountDefaults);
+        forgetMemory();
+      }
       if (storage.read(STORAGE_KEYS.pendingSignOut) === true) {
         void enqueue(finishSignOut).catch(() => {});
       }
