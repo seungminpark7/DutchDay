@@ -92,7 +92,7 @@ test('정산표 이미지: 미리보기를 만들고 PNG 로 저장한다. 계�
   expect(download.suggestedFilename()).toMatch(/^DutchDay_제주[ _]여행\.png$/);
   const file = await readFile(await download.path());
   expect(file.subarray(1, 4).toString()).toBe('PNG');
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(sheet).toBeHidden();
 
   await page.getByRole('switch', { name: /^계좌번호 · 카카오페이 링크 넣기/ }).click();
@@ -264,7 +264,7 @@ test('빠른 정산: 저장한 계좌가 있으면 QR 을 보여 주고, 표와 
     tossUrl('국민', FAKE_ACCOUNT, 10_000),
   );
   await expectCleanLayout(page, '빠른 정산 · QR');
-  await qr.getByRole('button', { name: '닫기' }).click();
+  await qr.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(qr).toBeHidden();
 
   const toggle = page.getByRole('switch', { name: /내 계좌번호 넣기/ });
@@ -275,7 +275,7 @@ test('빠른 정산: 저장한 계좌가 있으면 QR 을 보여 주고, 표와 
   await expect(preview).toBeVisible();
   await expect(sheet).toContainText('계좌번호는 넣지 않았어요.');
   const without = (await natural(preview)).height;
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   // 토글은 복사·표 버튼 위에 있고, 켠 때에만 요약 글에도 계좌가 들어간다.
   const copy = page.getByRole('button', { name: /카톡 정산 요약 복사|복사했어요/ });
   const toggleBox = await toggle.boundingBox();

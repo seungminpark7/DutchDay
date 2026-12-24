@@ -120,7 +120,7 @@ test('영수증: 키가 없는 서버에서는 버튼이 없고, 인식 결과�
   await page.getByRole('button', { name: '지출 추가' }).click();
   await expect(addSheet.getByRole('textbox', { name: '내용' })).toBeVisible();
   await expect(scanButton).toHaveCount(0);
-  await addSheet.getByRole('button', { name: '닫기' }).click();
+  await addSheet.getByRole('button', { name: '닫기', exact: true }).click();
 
   // 로컬 서버에는 GEMINI_API_KEY 가 없다. 방 조회의 표시와 인식 응답만 모킹한다.
   await page.route(

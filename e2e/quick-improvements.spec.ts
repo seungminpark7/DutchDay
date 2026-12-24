@@ -9,6 +9,7 @@ import {
   openTab,
   VERSION_HEADER,
   watchErrors,
+  manageMember,
 } from './helpers';
 
 const DRAFT = { total: '45000', currency: 'KRW', merchant: '흑돼지 식당', date: null, items: [] };
@@ -149,6 +150,7 @@ test('설정: 송금 수단과 분담 비율을 나누고, 이름이 나인 사�
   await expect(me.getByText('총무', { exact: true })).toBeVisible();
   await expect(me.getByText('나', { exact: true })).toHaveCount(1);
 
+  await manageMember(settings, '나');
   await me.getByRole('button', { name: '기본 분담 비율' }).click();
   await expect(me).toContainText(
     '이미 적은 지출은 바뀌지 않고, 앞으로 추가하는 새 지출부터 적용돼요.',

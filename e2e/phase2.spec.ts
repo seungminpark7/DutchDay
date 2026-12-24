@@ -12,6 +12,7 @@ import {
   openTab,
   storageDump,
   VERSION_HEADER,
+  manageMember,
 } from './helpers';
 
 const LINK = 'https://qr.kakaopay.com/TestLink0000';
@@ -140,7 +141,7 @@ test('외화로 적고, 나중에 카드 청구액으로 고친다', async ({ pa
   sheet = await openMore(page, '500', '물');
   await sheet.getByLabel('통화', { exact: true }).selectOption('JPY');
   await expect(sheet.getByLabel('환율 (100 JPY에 몇 원)')).toHaveValue('912.34');
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
 
   await expenseRow(page, '라멘').click();
   const edit = page.getByRole('dialog', { name: '지출 수정' });
@@ -165,10 +166,10 @@ test('카카오페이: 허용한 주소만 등록하고, 링크가 있는 사람
   await guest.getByRole('button', { name: '민수 → 지영 송금하기' }).click();
   await expect(pay.getByRole('button', { name: '송금했어요' })).toBeVisible();
   await expect(pay.getByRole('link', { name: '카카오페이로 송금' })).toHaveCount(0);
-  await pay.getByRole('button', { name: '닫기' }).click();
+  await pay.getByRole('button', { name: '닫기', exact: true }).click();
 
   const settings = await openSettings(page);
-  const me = settings.getByRole('listitem', { name: '지영' });
+  const me = await manageMember(settings, '지영');
   await me.getByRole('button', { name: '계좌 · 카카오페이 등록' }).click();
   await me.getByLabel('카카오페이 송금 링크').fill('https://qr.kakaopay.com.evil.test/abcd');
   await me.getByRole('button', { name: '계좌 저장' }).click();
@@ -317,6 +318,8 @@ test('참여자: 멤버 추가는 화면에 없고 서버도 막으며, 버전 �
   await expect(
     settings.getByRole('button', { name: /^계좌 · 카카오페이|^기본 분담 비율$/ }),
   ).toHaveCount(0);
+  // 고칠 수 있는 항목이 없으면 '관리'도 없다.
+  await expect(settings.getByRole('button', { name: / (관리|닫기)$/ })).toHaveCount(0);
 
   const add = async (headers: Record<string, string>): Promise<number> =>
     (

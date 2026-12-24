@@ -25,7 +25,7 @@ for (const [device, userAgent, order] of [
       const sheet = page.getByRole('dialog', { name: LABEL });
       await expect(sheet.getByRole('heading', { level: 3 })).toHaveText([...order]);
       await expect(sheet.getByText('‘웹 앱으로 열기’가 켜져 있는지 확인하고')).toBeVisible();
-      await sheet.getByRole('button', { name: '닫기' }).click();
+      await sheet.getByRole('button', { name: '닫기', exact: true }).click();
       await expect(sheet).toBeHidden();
     });
   });

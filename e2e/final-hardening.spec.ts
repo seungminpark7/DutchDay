@@ -38,7 +38,7 @@ async function requireApproval(page: Page): Promise<void> {
   await settings.getByRole('switch', { name: /^참여자 지출 총무 승인/ }).click();
   await settings.getByRole('button', { name: '방 설정 저장' }).click();
   await expect(settings.getByText('저장했어요.')).toBeVisible();
-  await settings.getByRole('button', { name: '닫기' }).click();
+  await settings.getByRole('button', { name: '닫기', exact: true }).click();
 }
 
 test('승인 방: 참여자는 이 기기에서 올린 대기 지출만 고치고, 나머지는 화면과 서버가 모두 막는다', async ({
@@ -95,7 +95,7 @@ test('승인 방: 참여자는 이 기기에서 올린 대기 지출만 고치�
   await expect(sheet.getByRole('button', { name: '저장하기' })).toBeDisabled();
   await expect(sheet.getByRole('button', { name: '이 지출 삭제' })).toHaveCount(0);
   await expect(sheet).toContainText('총무만 고칠 수 있어요');
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(expenseRow(guestA, '택시')).toContainText('8,000원');
 
   // 아직 대기 중인 내 지출은 지울 수 있다.
@@ -183,7 +183,7 @@ test('복사 문구: 1인칭이 없고 새 섹션 제목과 환불 표기를 쓴
   await page.getByRole('button', { name: '회비 · 미리 보낸 돈 적기' }).click();
   const record = page.getByRole('dialog', { name: '회비 · 미리 보낸 돈' });
   await expect(record).toContainText('여행 전에 총무에게 맡긴 돈이에요.');
-  await record.getByRole('button', { name: '닫기' }).click();
+  await record.getByRole('button', { name: '닫기', exact: true }).click();
   // 송금 시트의 호칭도 같다.
   await page.getByRole('button', { name: '민수 → 총무 받기 · QR' }).click();
   await expect(page.getByRole('dialog', { name: '민수 → 총무' })).toContainText('총무님의 계좌가');
@@ -208,7 +208,7 @@ test('자주 쓰는 참여자와 그룹: 저장해 두고 방 만들기와 빠�
   await members.getByRole('button', { name: '수진' }).click();
   await sheet.getByRole('button', { name: '그룹 저장' }).click();
   await expect(page.getByText('그룹을 저장했어요.')).toBeVisible();
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
 
   // 이미 넣은 사람은 건너뛴다.
   await page.getByLabel('방 이름').fill('점심');

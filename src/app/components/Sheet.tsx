@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
+import { openSheetEntry } from '../sheet-history';
 
 interface Viewport {
   /** 화면 아래에서 가려진 높이(모바일 키보드). */
@@ -58,6 +59,13 @@ export function Sheet({
   const [closing, setClosing] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  // 뒤로가기는 움직임 없이 바로 닫는다. 늘 마지막으로 받은 onClose 를 부른다.
+  const latestClose = useRef(onClose);
+  useEffect(() => {
+    latestClose.current = onClose;
+  });
+  useEffect(() => openSheetEntry(() => latestClose.current()), []);
 
   const close = (): void => {
     if (!animateClose || !motionAllowed()) return onClose();

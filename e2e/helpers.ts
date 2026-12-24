@@ -183,6 +183,13 @@ export async function openSettings(page: Page) {
   return page.getByRole('dialog', { name: '설정' });
 }
 
+/** 방 설정에서 참여자의 '관리'를 눌러 펼치고 그 행을 돌려준다. */
+export async function manageMember(settings: Locator, name: string): Promise<Locator> {
+  const row = settings.getByRole('listitem', { name, exact: true });
+  await row.getByRole('button', { name: `${name} 관리`, exact: true }).click();
+  return row;
+}
+
 /** 다른 앱에 다녀온 것처럼 화면 복귀 이벤트를 낸다. */
 export const comeBack = (page: Page): Promise<void> =>
   page.evaluate(() => {

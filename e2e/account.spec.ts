@@ -12,6 +12,7 @@ import {
   storageDump,
   storedRoom,
   watchErrors,
+  manageMember,
 } from './helpers';
 
 const PASSWORD = 'e2e-password';
@@ -72,7 +73,7 @@ async function join(page: Page, username: string, merge = false): Promise<string
 
 async function openAccountForm(page: Page, name: string): Promise<Locator> {
   const settings = await openSettings(page);
-  const row = settings.getByRole('listitem', { name, exact: true });
+  const row = await manageMember(settings, name);
   await row.getByRole('button', { name: /^계좌 · 카카오페이 (등록|수정)$/ }).click();
   return row;
 }
@@ -126,7 +127,7 @@ test('합치기를 고르면 비로그인 방과 계좌를 다른 브라우저�
   await expect(other.getByRole('checkbox', { name: '내 계정에 계좌 저장하기' })).toBeVisible();
   // 로그인한 기기에는 계좌를 적지 않는다.
   expect(await storageDump(laptop.page)).not.toContain(FAKE_ACCOUNT);
-  await laptop.page.getByRole('button', { name: '닫기' }).click();
+  await laptop.page.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(accountSheet(laptop.page)).toBeHidden();
   const settings = await openSettings(laptop.page);
   await expect(settings.getByRole('button', { name: '총무 링크 복사 (백업용)' })).toBeVisible();
@@ -236,7 +237,7 @@ test('복구 코드: 확인 전에는 닫히지 않고, 다시 정하면 모든 
   const panel = sheet.getByRole('region', { name: '복구 코드' });
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('button', { name: '완료' })).toBeDisabled();
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   await phone.page.keyboard.press('Escape');
   await expect(panel.getByRole('alert')).toContainText('먼저 복구 코드를 보관하고');
   const code = await keepCode(sheet);
@@ -309,7 +310,7 @@ test('새 계정의 아이디·비밀번호 규칙과 보기 버튼', async ({ p
   await expect(password).toHaveAttribute('type', 'password');
   // 닫았다 열어도 가려져 있고 적은 값도 남지 않는다.
   await sheet.getByRole('button', { name: '비밀번호 보기' }).click();
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(sheet).toBeHidden();
   await signedOut(page).click();
   await expect(password).toHaveAttribute('type', 'password');
@@ -434,7 +435,7 @@ test('저장한 계좌: 5개까지, 대표가 먼저, 방마다 골라 불러온
   for (const bank of banks) {
     const form = await store(bank, bank === '우리');
     await expect(form.getByLabel('예금주')).toHaveCount(0);
-    await page.getByRole('button', { name: '닫기' }).click();
+    await page.getByRole('button', { name: '닫기', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   }
   // 여섯 번째는 방에 저장하기 전에 막는다.
@@ -479,7 +480,7 @@ test('로그인하지 않으면 계정 요청을 하지 않고, 방이 있으면
   await expect(nudge).toBeVisible();
   expect((await nudge.boundingBox())?.height).toBeLessThan(50);
   await nudge.getByRole('button', { name: '로그인하면' }).click();
-  await accountSheet(page).getByRole('button', { name: '닫기' }).click();
+  await accountSheet(page).getByRole('button', { name: '닫기', exact: true }).click();
   await nudge.getByRole('button', { name: '로그인 안내 닫기' }).click();
   await page.reload();
   await expect(roomLink(page)).toBeVisible();

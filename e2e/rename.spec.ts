@@ -11,6 +11,7 @@ import {
   newPhone,
   openSettings,
   watchErrors,
+  manageMember,
 } from './helpers';
 
 /** 참여자 카드의 버튼 글이 모두 한 줄인지. 설명이 함께 든 설정 토글은 원래 두 줄이라 보지 않는다. */
@@ -31,8 +32,7 @@ async function expectOneLineButtons(scope: Locator): Promise<void> {
 }
 
 async function rename(settings: Locator, from: string, to: string): Promise<void> {
-  const card = settings.getByRole('listitem', { name: from, exact: true });
-  await card.getByRole('button', { name: '이름 수정' }).click();
+  const card = await manageMember(settings, from);
   await card.getByLabel('새 이름').fill(to);
   await card.getByRole('button', { name: '이름 저장' }).click();
 }
@@ -54,8 +54,7 @@ test('총무가 자기와 참여자의 이름을 고치면 지출에도 바뀐 �
   await addExpense(page, '30000', '저녁');
   let settings = await openSettings(page);
 
-  const card = member(settings, '민수');
-  await card.getByRole('button', { name: '이름 수정' }).click();
+  const card = await manageMember(settings, '민수');
   const input = card.getByLabel('새 이름');
   await expect(input).toHaveValue('민수');
   await checkLayout(page, settings, '이름 수정');
@@ -80,13 +79,19 @@ test('총무가 자기와 참여자의 이름을 고치면 지출에도 바뀐 �
   await joinRoom(friend, room, '박민수');
   const theirs = await openSettings(friend);
   await expect(member(theirs, '김지영')).toBeVisible();
-  await expect(theirs.getByRole('button', { name: '이름 수정' })).toHaveCount(0);
+  await expect(theirs.getByRole('button', { name: / (관리|닫기)$/ })).toHaveCount(0);
+  await expect(theirs.getByRole('button', { name: '이름 저장' })).toHaveCount(0);
   await context.close();
 
   await lockRoom(page);
   settings = await openSettings(page);
   await expect(member(settings, '박민수')).toBeVisible();
-  await expect(settings.getByRole('button', { name: '이름 수정' })).toHaveCount(0);
+  // 확정한 방은 이름을 고칠 수 없다. 계좌와 분담 비율은 남는다.
+  const lockedCard = await manageMember(settings, '박민수');
+  await expect(lockedCard.getByRole('button', { name: '계좌 · 카카오페이 등록' })).toBeVisible();
+  for (const name of ['이름 저장', '총무 넘기기', '삭제']) {
+    await expect(lockedCard.getByRole('button', { name })).toHaveCount(0);
+  }
   expect(errors).toEqual([]);
 });
 
@@ -99,4 +104,32 @@ test("빠른 정산에서 저장한 방의 '친구 1'을 실제 이름으로 바
   await rename(settings, '친구 1', '열두글자까지늘린긴이름이에요참');
   await expect(member(settings, '열두글자까지늘린긴이름이에요참')).toBeVisible();
   await checkLayout(page, settings, '긴 이름');
+});
+
+test('참여자 설정은 한 번에 한 사람만 펼쳐진다', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createRoom(page);
+  const settings = await openSettings(page);
+  await checkLayout(page, settings, '참여자 접힘');
+  await expect(settings.getByLabel('새 이름')).toHaveCount(0);
+
+  const first = await manageMember(settings, '민수');
+  for (const name of [
+    '이름 저장',
+    '계좌 · 카카오페이 등록',
+    '기본 분담 비율',
+    '총무 넘기기',
+    '삭제',
+  ]) {
+    await expect(first.getByRole('button', { name })).toBeVisible();
+  }
+  await checkLayout(page, settings, '참여자 펼침');
+
+  const second = await manageMember(settings, '수진');
+  await expect(second.getByLabel('새 이름')).toHaveValue('수진');
+  await expect(first.getByLabel('새 이름')).toHaveCount(0);
+  await expect(settings.getByLabel('새 이름')).toHaveCount(1);
+
+  await second.getByRole('button', { name: '수진 닫기' }).click();
+  await expect(settings.getByLabel('새 이름')).toHaveCount(0);
 });

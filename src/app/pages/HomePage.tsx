@@ -31,6 +31,7 @@ import { Sheet } from '../components/Sheet';
 import { Button, Card, ErrorText, INPUT_CLASS, TextInput } from '../components/ui';
 import { useAccount, useMainAccount } from '../hooks';
 import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../messages';
+import { leaveSheetHistory } from '../sheet-history';
 import { account, api, pendingLinks, rooms, storage, tabStorage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 import { showToast } from '../toasts';
@@ -302,19 +303,23 @@ function ResumeQuickSheet({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const { draft, reset } = useQuickStore();
   const total = draft.expenses.reduce((sum, expense) => sum + expense.amountKrw, 0);
+  const leave = async (): Promise<void> => {
+    await leaveSheetHistory();
+    await navigate('/quick');
+  };
   return (
     <Sheet
       title="하던 정산이 있어요"
       onClose={onClose}
       footer={
         <>
-          <Button variant="primary" onClick={() => void navigate('/quick')}>
+          <Button variant="primary" onClick={() => void leave()}>
             이어서 하기
           </Button>
           <Button
             onClick={() => {
               reset();
-              void navigate('/quick');
+              void leave();
             }}
           >
             지우고 새로 시작

@@ -10,6 +10,7 @@ import {
   openQuick,
   openTab,
   registerHostAccount,
+  manageMember,
 } from './helpers';
 
 const LONG_NAME = '아주긴닉네임을가진친구';
@@ -80,7 +81,7 @@ test('방의 두 탭과 지출·송금·설정 시트', async ({ page, browser }
   await sheet.getByLabel('메모').scrollIntoViewIfNeeded();
   await expect(sheet.getByLabel('메모')).toBeInViewport();
   await expect(sheet.getByRole('button', { name: '추가하기' })).toBeInViewport();
-  await sheet.getByRole('button', { name: '닫기' }).click();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
 
   await openTab(page, '정산 현황');
   await page.getByText('항목별 산출 근거').click();
@@ -93,19 +94,15 @@ test('방의 두 탭과 지출·송금·설정 시트', async ({ page, browser }
   await expectCleanLayout(page, '송금 시트');
   await pay.getByRole('button', { name: '송금했어요' }).click();
   await expectCleanLayout(page, '송금 시트 · 확인 질문');
-  await pay.getByRole('button', { name: '닫기' }).click();
+  await pay.getByRole('button', { name: '닫기', exact: true }).click();
 
   await page.getByRole('button', { name: '설정' }).click();
   const settings = page.getByRole('dialog', { name: '설정' });
-  await settings
-    .getByRole('listitem', { name: '지영' })
-    .getByRole('button', { name: /계좌/ })
-    .click();
+  const me = await manageMember(settings, '지영');
+  await expectCleanLayout(page, '설정 · 참여자 펼침');
+  await me.getByRole('button', { name: /계좌 · 카카오페이/ }).click();
   await expectCleanLayout(page, '설정 · 계좌');
-  await settings
-    .getByRole('listitem', { name: '지영' })
-    .getByRole('button', { name: '기본 분담 비율' })
-    .click();
+  await me.getByRole('button', { name: '기본 분담 비율' }).click();
   await expectCleanLayout(page, '설정 · 분담 비율');
 
   const [context, guest] = await newPhone(browser);

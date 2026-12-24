@@ -1,8 +1,9 @@
 /**
  * 참여자와 계좌 관리. 총무만 고칠 수 있고, 참여자는 읽기만 한다.
+ * 한 사람은 한 줄이고, 고치는 항목은 '관리'로 한 번에 한 사람만 펼친다.
  * 계좌번호 입력값은 컴포넌트 상태에만 둔다. '계좌 저장하기'를 켜고 저장한 때만 기기(로그인했으면 계정)에 남긴다.
  */
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 import type { PatchMemberBody, RoomMember } from '../../../lib/api-types';
 import { accountProblem, BANKS, HOLDER_MAX } from '../../../lib/banks';
 import { formatWon } from '../../../lib/format';
@@ -132,7 +133,7 @@ function AccountForm({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+    <div className="flex flex-col gap-2 rounded-xl bg-card p-3">
       <SavedAccountList
         disabled={busy}
         signedIn={signedIn}
@@ -240,18 +241,16 @@ function NameForm({
   session: { roomId, keys, view },
   member,
   write: { busy, error, setError, run },
-  onDone,
 }: {
   session: RoomSession;
   member: RoomMember;
   write: ReturnType<typeof useWrite>;
-  onDone: () => void;
 }) {
   const [name, setName] = useState(member.name);
 
   const save = (): void => {
     const next = name.trim();
-    if (next === member.name) return onDone();
+    if (next === member.name) return setError(null);
     const others = activeMembers(view.members)
       .filter((item) => item.member_id !== member.member_id)
       .map((item) => item.name);
@@ -266,31 +265,31 @@ function NameForm({
         { name: next },
       ),
     ).then((ok) => {
-      if (!ok) return;
-      onDone();
-      showToast('이름을 바꿨어요.');
+      if (ok) showToast('이름을 바꿨어요.');
     });
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
-      <TextInput
-        label="새 이름"
-        maxLength={NAME_MAX}
-        value={name}
-        enterKeyHint="done"
-        onChange={(event) => {
-          setError(null);
-          setName(event.target.value);
-        }}
-        onKeyDown={(event) => {
-          if (isSubmitEnter(event.nativeEvent) && !busy) save();
-        }}
-      />
+    <div className="flex flex-col gap-1">
+      <div className="flex items-end gap-2">
+        <TextInput
+          label="새 이름"
+          maxLength={NAME_MAX}
+          value={name}
+          enterKeyHint="done"
+          onChange={(event) => {
+            setError(null);
+            setName(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (isSubmitEnter(event.nativeEvent) && !busy) save();
+          }}
+        />
+        <Button className="shrink-0 whitespace-nowrap" disabled={busy} onClick={save}>
+          이름 저장
+        </Button>
+      </div>
       <ErrorText>{error}</ErrorText>
-      <Button disabled={busy} onClick={save}>
-        이름 저장
-      </Button>
     </div>
   );
 }
@@ -324,7 +323,7 @@ function RatioForm({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+    <div className="flex flex-col gap-2 rounded-xl bg-card p-3">
       <p className="text-sm text-sub">
         이미 적은 지출은 바뀌지 않고, 앞으로 추가하는 새 지출부터 적용돼요.
       </p>
@@ -358,17 +357,23 @@ export function MemberSettings({ session }: { session: RoomSession }) {
   const { room, members, transfers, settlement } = view;
   const waiting = view.expenses.filter(isPending);
   const { busy, error, run } = useWrite(session);
+  const nameWrite = useWrite(session);
   const account = useWrite(session);
+  const ratio = useWrite(session);
   const quickFill = useWrite(session);
   const mine = usePresets(savedAccounts).value[0];
-  const [editing, setEditing] = useState<{ id: string; form: 'name' | 'account' | 'ratio' } | null>(
-    null,
-  );
+  /** 펼친 사람과, 그 카드 안에서 연 폼. */
+  const [open, setOpen] = useState<{ id: string; form: 'account' | 'ratio' | null } | null>(null);
   const poolLeft = poolOf(view).left;
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const active = activeMembers(members);
   const locked = room.is_locked;
+
+  const show = (next: typeof open): void => {
+    for (const write of [nameWrite, account, ratio, quickFill]) write.setError(null);
+    setOpen(next);
+  };
 
   const add = (): void => {
     const problem = nameProblem(
@@ -405,183 +410,177 @@ export function MemberSettings({ session }: { session: RoomSession }) {
               payer_id === member.member_id ||
               [...payers, ...shares].some((item) => item.member_id === member.member_id),
           );
+          const expanded = isHost && open?.id === member.member_id;
+          const form = expanded ? open.form : null;
+          const hasAccount = Boolean(member.bank) || member.has_kakaopay;
+          const toggle = (next: 'account' | 'ratio') =>
+            show({ id: member.member_id, form: form === next ? null : next });
           return (
             <li
               key={member.member_id}
               aria-label={member.name}
               className="flex flex-col gap-2 border-b border-line pb-3 last:border-0"
             >
-              <p>
-                <span className="font-semibold">{member.name}</span>
-                {member.is_host && <span className="ml-2 text-xs font-bold text-accent">총무</span>}
-                {/* 이름이 '나'면 같은 글자의 배지를 겹쳐 붙이지 않는다. */}
-                {member.member_id === me && member.name !== '나' && (
-                  <span className="ml-2 text-xs font-bold text-sub">나</span>
-                )}
-                <span className="block text-sm text-sub">
-                  {member.bank
-                    ? `${member.bank.bank_name} ${member.bank.account_no_masked} · ${member.bank.account_holder}`
-                    : '계좌 없음'}
-                  {member.has_kakaopay && ' · 카카오페이'}
-                  {member.default_weight !== ONE_PORTION &&
-                    ` · 기본 ${portionLabel(member.default_weight)}`}
-                </span>
-              </p>
-              {isHost && (
-                <div className="flex flex-wrap gap-2">
-                  {!locked && (
-                    <Button
-                      aria-expanded={editing?.id === member.member_id && editing.form === 'name'}
-                      onClick={() => {
-                        account.setError(null);
-                        setEditing(
-                          editing?.id === member.member_id && editing.form === 'name'
-                            ? null
-                            : { id: member.member_id, form: 'name' },
-                        );
-                      }}
-                    >
-                      이름 수정
-                    </Button>
+              <div className="flex items-center gap-3">
+                <p className="min-w-0 flex-1">
+                  <span className="font-semibold break-words">{member.name}</span>
+                  {member.is_host && (
+                    <span className="ml-2 text-xs font-bold text-accent">총무</span>
                   )}
-                  {(
-                    [
-                      [
-                        'account',
-                        member.bank || member.has_kakaopay
-                          ? '계좌 · 카카오페이 수정'
-                          : '계좌 · 카카오페이 등록',
-                      ],
-                      ['ratio', '기본 분담 비율'],
-                    ] as const
-                  ).map(([form, label]) => {
-                    const expanded = editing?.id === member.member_id && editing.form === form;
-                    return (
-                      <Fragment key={form}>
-                        <Button
-                          aria-expanded={expanded}
-                          onClick={() => {
-                            account.setError(null);
-                            setEditing(expanded ? null : { id: member.member_id, form });
-                          }}
-                        >
-                          {label}
-                        </Button>
-                        {form === 'account' && mine && member.member_id === me && !member.bank && (
-                          <Button
-                            disabled={quickFill.busy}
-                            onClick={() =>
-                              void quickFill
-                                .run(() =>
-                                  api.patchMember(
-                                    roomId,
-                                    member.member_id,
-                                    keys,
-                                    { opId: createToken(), version: member.version },
-                                    memberAccountPatch(mine),
-                                  ),
-                                )
-                                .then((ok) => {
-                                  if (!ok) return;
-                                  setEditing(null);
-                                  showToast('대표 계좌를 넣었어요.');
-                                })
-                            }
-                          >
-                            대표 계좌 바로 넣기
-                          </Button>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                  {!member.is_host && (
-                    <>
-                      <ConfirmButton
-                        disabled={busy || locked}
-                        danger={false}
-                        question={`${withHonorific(member.name)}에게 총무를 넘길까요?${
-                          poolLeft > 0
-                            ? ` 남은 회비 ${formatWon(poolLeft)}도 직접 전해 주고, '미리 보낸 돈'으로 적어 주세요.`
-                            : ''
-                        }`}
-                        confirmLabel="넘기기"
-                        onConfirm={() =>
-                          void run(() =>
-                            api.patchRoom(
+                  {/* 이름이 '나'면 같은 글자의 배지를 겹쳐 붙이지 않는다. */}
+                  {member.member_id === me && member.name !== '나' && (
+                    <span className="ml-2 text-xs font-bold text-sub">나</span>
+                  )}
+                  {/* 길면 계좌 쪽을 줄이고 분담 비율은 남긴다. */}
+                  <span className="flex text-sm text-sub">
+                    <span className="truncate">
+                      {member.bank
+                        ? `${member.bank.bank_name} ${member.bank.account_no_masked} · ${member.bank.account_holder}`
+                        : '계좌 없음'}
+                      {member.has_kakaopay && ' · 카카오페이'}
+                    </span>
+                    {member.default_weight !== ONE_PORTION && (
+                      <span className="shrink-0 whitespace-pre">
+                        {` · 기본 ${portionLabel(member.default_weight)}`}
+                      </span>
+                    )}
+                  </span>
+                </p>
+                {isHost && (
+                  <Button
+                    className="shrink-0 whitespace-nowrap"
+                    aria-expanded={expanded}
+                    aria-label={`${member.name} ${expanded ? '닫기' : '관리'}`}
+                    onClick={() => show(expanded ? null : { id: member.member_id, form: null })}
+                  >
+                    {expanded ? '닫기' : '관리'}
+                  </Button>
+                )}
+              </div>
+              {expanded && (
+                <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+                  {!locked && (
+                    <NameForm
+                      key={member.version}
+                      session={session}
+                      member={member}
+                      write={nameWrite}
+                    />
+                  )}
+                  <Button aria-expanded={form === 'account'} onClick={() => toggle('account')}>
+                    {hasAccount ? '계좌 · 카카오페이 수정' : '계좌 · 카카오페이 등록'}
+                  </Button>
+                  {mine && member.member_id === me && !member.bank && (
+                    <Button
+                      disabled={quickFill.busy}
+                      onClick={() =>
+                        void quickFill
+                          .run(() =>
+                            api.patchMember(
                               roomId,
+                              member.member_id,
                               keys,
-                              { opId: createToken(), version: room.version },
-                              { host_member_id: member.member_id },
+                              { opId: createToken(), version: member.version },
+                              memberAccountPatch(mine),
                             ),
                           )
-                        }
-                      >
-                        총무 넘기기
-                      </ConfirmButton>
-                      <ConfirmButton
-                        variant="danger"
-                        disabled={busy || locked || net !== 0 || pending || inWaiting}
-                        question={`${withHonorific(member.name)}을 방에서 뺄까요?`}
-                        confirmLabel="빼기"
-                        onConfirm={() =>
-                          void run(() =>
-                            api.removeMember(roomId, member.member_id, keys, {
-                              opId: createToken(),
-                              version: member.version,
-                            }),
-                          ).then((ok) => {
-                            if (ok) showToast('참여자를 방에서 뺐어요.');
+                          .then((ok) => {
+                            if (!ok) return;
+                            setOpen({ id: member.member_id, form: null });
+                            showToast('대표 계좌를 넣었어요.');
                           })
-                        }
-                      >
-                        삭제
-                      </ConfirmButton>
+                      }
+                    >
+                      대표 계좌 바로 넣기
+                    </Button>
+                  )}
+                  {member.member_id === me && <ErrorText>{quickFill.error}</ErrorText>}
+                  {form === 'account' && (
+                    <AccountForm
+                      key={member.version}
+                      session={session}
+                      member={member}
+                      write={account}
+                      onDone={() => setOpen({ id: member.member_id, form: null })}
+                    />
+                  )}
+                  <Button aria-expanded={form === 'ratio'} onClick={() => toggle('ratio')}>
+                    기본 분담 비율
+                  </Button>
+                  {form === 'ratio' && (
+                    <RatioForm
+                      key={member.version}
+                      session={session}
+                      member={member}
+                      write={ratio}
+                      onDone={() => setOpen({ id: member.member_id, form: null })}
+                    />
+                  )}
+                  {!member.is_host && !locked && (
+                    <>
+                      <div className="flex flex-wrap gap-2 border-t border-line pt-2">
+                        <ConfirmButton
+                          variant="plain"
+                          className="flex-1 whitespace-nowrap"
+                          disabled={busy}
+                          danger={false}
+                          question={`${withHonorific(member.name)}에게 총무를 넘길까요?${
+                            poolLeft > 0
+                              ? ` 남은 회비 ${formatWon(poolLeft)}도 직접 전해 주고, '미리 보낸 돈'으로 적어 주세요.`
+                              : ''
+                          }`}
+                          confirmLabel="넘기기"
+                          onConfirm={() =>
+                            void run(() =>
+                              api.patchRoom(
+                                roomId,
+                                keys,
+                                { opId: createToken(), version: room.version },
+                                { host_member_id: member.member_id },
+                              ),
+                            )
+                          }
+                        >
+                          총무 넘기기
+                        </ConfirmButton>
+                        <ConfirmButton
+                          variant="danger"
+                          className="flex-1 whitespace-nowrap disabled:opacity-40"
+                          disabled={busy || net !== 0 || pending || inWaiting}
+                          question={`${withHonorific(member.name)}을 방에서 뺄까요?`}
+                          confirmLabel="빼기"
+                          onConfirm={() =>
+                            void run(() =>
+                              api.removeMember(roomId, member.member_id, keys, {
+                                opId: createToken(),
+                                version: member.version,
+                              }),
+                            ).then((ok) => {
+                              if (ok) showToast('참여자를 방에서 뺐어요.');
+                            })
+                          }
+                        >
+                          삭제
+                        </ConfirmButton>
+                      </div>
+                      {(net !== 0 || pending || inWaiting) && (
+                        <p className="text-xs text-sub">
+                          {net !== 0 ? (
+                            <>
+                              주고받을 돈(
+                              <Won amount={Math.abs(net)} />
+                              )이 남아 있어 삭제할 수 없어요.
+                            </>
+                          ) : pending ? (
+                            '확인 대기 송금이 있어 삭제할 수 없어요.'
+                          ) : (
+                            '승인 대기 지출이 있어 삭제할 수 없어요.'
+                          )}
+                        </p>
+                      )}
                     </>
                   )}
                 </div>
-              )}
-              {member.member_id === me && <ErrorText>{quickFill.error}</ErrorText>}
-              {isHost && !member.is_host && (net !== 0 || pending || inWaiting) && (
-                <p className="text-sm text-sub">
-                  {net !== 0 ? (
-                    <>
-                      주고받을 돈(
-                      <Won amount={Math.abs(net)} />
-                      )이 남아 있어 삭제할 수 없어요.
-                    </>
-                  ) : pending ? (
-                    '확인 대기 송금이 있어 삭제할 수 없어요.'
-                  ) : (
-                    '승인 대기 지출이 있어 삭제할 수 없어요.'
-                  )}
-                </p>
-              )}
-              {isHost && !locked && editing?.id === member.member_id && editing.form === 'name' && (
-                <NameForm
-                  key={member.version}
-                  session={session}
-                  member={member}
-                  write={account}
-                  onDone={() => setEditing(null)}
-                />
-              )}
-              {isHost && editing?.id === member.member_id && editing.form === 'ratio' && (
-                <RatioForm
-                  key={member.version}
-                  session={session}
-                  member={member}
-                  write={account}
-                  onDone={() => setEditing(null)}
-                />
-              )}
-              {isHost && editing?.id === member.member_id && editing.form === 'account' && (
-                <AccountForm
-                  key={member.version}
-                  session={session}
-                  member={member}
-                  write={account}
-                  onDone={() => setEditing(null)}
-                />
               )}
             </li>
           );

@@ -205,6 +205,8 @@ describe('방 설정의 대표 계좌 바로 넣기', () => {
     await saveAccount();
     const current = session();
     render(<MemberSettings session={current} />);
+    expect(query(NAME)).toBeNull();
+    click('지영 관리');
     expect(screen.getAllByRole('button', { name: NAME })).toHaveLength(1);
     click(NAME);
     await waitFor(() => expect(current.refresh).toHaveBeenCalled());
@@ -219,6 +221,7 @@ describe('방 설정의 대표 계좌 바로 넣기', () => {
 
   it('계좌가 이미 있거나, 저장한 계좌가 없거나, 총무가 아니면 없다', async () => {
     render(<MemberSettings session={session()} />);
+    click('지영 관리');
     expect(query(NAME)).toBeNull();
     cleanup();
     await saveAccount();
@@ -228,10 +231,56 @@ describe('방 설정의 대표 계좌 바로 넣기', () => {
     render(
       <MemberSettings session={session({ ...view, members: [{ ...host!, bank }, ...rest] })} />,
     );
+    click('지영 관리');
     expect(query(NAME)).toBeNull();
     cleanup();
     render(<MemberSettings session={session(view, { isHost: false })} />);
     expect(query(NAME)).toBeNull();
+    expect(query(/ 관리$/)).toBeNull();
+  });
+});
+
+describe('참여자 설정 아코디언', () => {
+  const rowButtons = (name: string) =>
+    within(screen.getByRole('listitem', { name }))
+      .getAllByRole('button')
+      .map((button) => button.textContent);
+
+  it('닫힌 행에는 관리 버튼 하나만 있고, 한 번에 한 사람만 펼친다', () => {
+    const view = sampleView();
+    const [host, other] = view.members;
+    render(<MemberSettings session={session(view)} />);
+    expect(rowButtons(host!.name)).toEqual(['관리']);
+    expect(rowButtons(other!.name)).toEqual(['관리']);
+
+    click(`${other!.name} 관리`);
+    expect(rowButtons(other!.name)).toEqual([
+      '닫기',
+      '이름 저장',
+      '계좌 · 카카오페이 등록',
+      '기본 분담 비율',
+      '총무 넘기기',
+      '삭제',
+    ]);
+
+    click(`${host!.name} 관리`);
+    expect(rowButtons(other!.name)).toEqual(['관리']);
+    expect(screen.getAllByRole('textbox', { name: '새 이름' })).toHaveLength(1);
+
+    click(`${host!.name} 닫기`);
+    expect(screen.queryByRole('textbox', { name: '새 이름' })).toBeNull();
+  });
+
+  it('확정한 방은 계좌와 분담 비율만 고친다', () => {
+    const view = sampleView();
+    const [, other] = view.members;
+    render(
+      <MemberSettings
+        session={session({ ...view, room: { ...view.room, is_locked: true, locked_at: 1 } })}
+      />,
+    );
+    click(`${other!.name} 관리`);
+    expect(rowButtons(other!.name)).toEqual(['닫기', '계좌 · 카카오페이 등록', '기본 분담 비율']);
   });
 });
 
