@@ -3,21 +3,22 @@ import type { RoundingMode, RoundingUnit } from './api-types';
 
 type CoarseUnit = Exclude<RoundingUnit, 1>;
 
-/** [맞추기 전, 맞춘 뒤] */
-const EXAMPLES: Record<RoundingMode, Record<CoarseUnit, readonly [string, string]>> = {
-  nearest: { 10: ['1,235', '1,240'], 100: ['1,250', '1,300'], 1000: ['1,500', '2,000'] },
-  floor: { 10: ['1,235', '1,230'], 100: ['1,250', '1,200'], 1000: ['1,500', '1,000'] },
-  ceil: { 10: ['1,231', '1,240'], 100: ['1,210', '1,300'], 1000: ['1,100', '2,000'] },
+/** 반올림의 예. [맞추기 전, 맞춘 뒤] */
+const EXAMPLES: Record<CoarseUnit, readonly [string, string]> = {
+  10: ['1,235', '1,240'],
+  100: ['1,250', '1,300'],
+  1000: ['1,500', '2,000'],
 };
 
-const SENTENCE: Record<RoundingMode, (unit: CoarseUnit) => string> = {
-  nearest: (unit) => `가장 가까운 ${unit}원 단위로 맞춰요.`,
-  floor: (unit) => `${unit}원 미만 자투리를 버려요.`,
-  ceil: (unit) => `${unit}원 미만 자투리가 있으면 올려요.`,
-};
-
+/** 내림·올림은 지출이 아니라 최종 순잔액에 적용되므로 받는 쪽과 보내는 쪽을 함께 말한다. */
 export function roundingHint(unit: RoundingUnit, mode: RoundingMode): string {
   if (unit === 1) return '1원 단위에서는 끝자리 맞춤 없이 정확히 나눠요.';
-  const [before, after] = EXAMPLES[mode][unit];
-  return `${SENTENCE[mode](unit)} (예: ${before}원 → ${after}원)`;
+  if (mode === 'floor') {
+    return `${unit}원 미만 자투리를 내려요. 받을 돈은 줄고 보낼 돈은 조금 늘어날 수 있어요.`;
+  }
+  if (mode === 'ceil') {
+    return `${unit}원 미만 자투리를 올려요. 받을 돈은 늘고 보낼 돈은 조금 줄어들 수 있어요.`;
+  }
+  const [before, after] = EXAMPLES[unit];
+  return `가장 가까운 ${unit}원 단위로 맞춰요. (예: ${before}원 → ${after}원)`;
 }

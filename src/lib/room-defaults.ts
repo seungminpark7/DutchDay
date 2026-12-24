@@ -5,6 +5,7 @@
 import type { RoundingMode, RoundingUnit } from './api-types';
 import { isRecord, STORAGE_KEYS } from './storage';
 import type { JsonStorage } from './storage';
+import { NAME_MAX, textProblem } from './text';
 
 export interface RoomDefaults {
   readonly roundingUnit: RoundingUnit;
@@ -13,6 +14,8 @@ export interface RoomDefaults {
   readonly mergeTransfers: boolean;
   /** 참여자 지출 총무 승인. */
   readonly requireApproval: boolean;
+  /** 새 방의 총무와 빠른 정산의 '나'에 먼저 넣는 이름. 빈 값이면 쓰지 않는다. */
+  readonly myName: string;
 }
 
 export const PLAIN_DEFAULTS: RoomDefaults = {
@@ -20,10 +23,14 @@ export const PLAIN_DEFAULTS: RoomDefaults = {
   roundingMode: 'nearest',
   mergeTransfers: false,
   requireApproval: false,
+  myName: '',
 };
 
 const UNITS: readonly RoundingUnit[] = [1, 10, 100, 1000];
 const MODES: readonly RoundingMode[] = ['nearest', 'floor', 'ceil'];
+
+const usableName = (value: unknown): string =>
+  typeof value === 'string' && textProblem(value, NAME_MAX) === null ? value.trim() : '';
 
 /** 없거나 모르는 값은 처음 값으로 채운다. */
 export function loadRoomDefaults(storage: JsonStorage): RoomDefaults {
@@ -34,6 +41,7 @@ export function loadRoomDefaults(storage: JsonStorage): RoomDefaults {
     roundingMode: MODES.find((mode) => mode === value.roundingMode) ?? PLAIN_DEFAULTS.roundingMode,
     mergeTransfers: value.mergeTransfers === true,
     requireApproval: value.requireApproval === true,
+    myName: usableName(value.myName),
   };
 }
 

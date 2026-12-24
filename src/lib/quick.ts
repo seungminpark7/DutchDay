@@ -96,13 +96,16 @@ export const quickDefaults = ({ roundingUnit, mergeTransfers }: RoomDefaults) =>
   mergeTransfers,
 });
 
+/** 내 기본 이름을 저장해 두지 않았으면 '나'. */
+export const myDefaultName = ({ myName }: RoomDefaults): string => myName || DEFAULT_MY_NAME;
+
 export function createDraft(defaults: RoomDefaults = PLAIN_DEFAULTS): QuickDraft {
   return {
     roomId: createToken(),
     inviteKey: createToken(),
     hostKey: createToken(),
     title: '',
-    members: [{ id: createToken(), name: DEFAULT_MY_NAME }],
+    members: [{ id: createToken(), name: myDefaultName(defaults) }],
     expenses: [],
     ...quickDefaults(defaults),
     form: emptyForm(),

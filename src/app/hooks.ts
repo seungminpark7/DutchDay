@@ -3,7 +3,7 @@ import type { AccountSnapshot, RoomSaveState } from '../lib/account-sync';
 import { ApiError } from '../lib/api';
 import { PresetError } from '../lib/preset-store';
 import type { PresetSnapshot, PresetStore } from '../lib/preset-store';
-import { account } from './services';
+import { account, savedAccounts } from './services';
 
 export const useAccount = (): AccountSnapshot =>
   useSyncExternalStore(account.subscribe, account.getSnapshot);
@@ -14,6 +14,16 @@ export const useRoomSave = (roomId: string): RoomSaveState | null =>
 
 export const usePresets = <T>(store: PresetStore<T>): PresetSnapshot<T> =>
   useSyncExternalStore(store.subscribe, store.getSnapshot);
+
+/**
+ * 새 방을 만들 때 총무에게 넣을 대표 계좌. 로그인한 계정의 값을 받는 중이면 waiting 이라 그동안은
+ * 만들지 않는다(계좌가 빠진 채 방이 생긴다). 받지 못하고 끝났으면 failed 이고 계좌 없이 만들 수 있다.
+ */
+export function useMainAccount() {
+  const { value, loading } = usePresets(savedAccounts);
+  const { busy } = useAccount();
+  return { mine: value[0], waiting: loading && busy, failed: loading && !busy };
+}
 
 export const failureMessage = (error: unknown): string =>
   error instanceof ApiError || error instanceof PresetError

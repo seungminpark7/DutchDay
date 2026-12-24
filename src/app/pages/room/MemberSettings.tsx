@@ -7,6 +7,7 @@ import type { PatchMemberBody, RoomMember } from '../../../lib/api-types';
 import { accountProblem, BANKS, HOLDER_MAX } from '../../../lib/banks';
 import { formatWon } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
+import { isSubmitEnter } from '../../../lib/ime';
 import { nameProblem } from '../../../lib/quick';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { ONE_PORTION, portionLabel, PORTIONS } from '../../../lib/expense-form';
@@ -14,6 +15,7 @@ import { withHonorific } from '../../../lib/names';
 import { ALIAS_MAX, MAX_SAVED_ACCOUNTS } from '../../../lib/preset-limits';
 import { activeMembers, isPending, poolOf } from '../../../lib/room-view';
 import { aliasProblem, memberAccountPatch, putAccount } from '../../../lib/saved-account';
+import { NAME_MAX } from '../../../lib/text';
 import type { SavedAccount, SavedAccounts } from '../../../lib/saved-account';
 import { ConfirmButton } from '../../components/Confirm';
 import { NameAdder } from '../../components/NameAdder';
@@ -233,6 +235,66 @@ function AccountForm({
   );
 }
 
+/** 오타나 '친구 1' 같은 임시 이름을 고친다. 지출과 송금은 ID 로 이어져 있어 그대로다. */
+function NameForm({
+  session: { roomId, keys, view },
+  member,
+  write: { busy, error, setError, run },
+  onDone,
+}: {
+  session: RoomSession;
+  member: RoomMember;
+  write: ReturnType<typeof useWrite>;
+  onDone: () => void;
+}) {
+  const [name, setName] = useState(member.name);
+
+  const save = (): void => {
+    const next = name.trim();
+    if (next === member.name) return onDone();
+    const others = activeMembers(view.members)
+      .filter((item) => item.member_id !== member.member_id)
+      .map((item) => item.name);
+    const problem = nameProblem(next, others);
+    if (problem) return setError(problem);
+    void run(() =>
+      api.patchMember(
+        roomId,
+        member.member_id,
+        keys,
+        { opId: createToken(), version: member.version },
+        { name: next },
+      ),
+    ).then((ok) => {
+      if (!ok) return;
+      onDone();
+      showToast('이름을 바꿨어요.');
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+      <TextInput
+        label="새 이름"
+        maxLength={NAME_MAX}
+        value={name}
+        enterKeyHint="done"
+        onChange={(event) => {
+          setError(null);
+          setName(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (isSubmitEnter(event.nativeEvent) && !busy) save();
+        }}
+      />
+      <ErrorText>{error}</ErrorText>
+      <Button disabled={busy} onClick={save}>
+        이름 저장
+      </Button>
+    </div>
+  );
+}
+
 /** 새 지출을 적을 때 이 사람에게 먼저 채워 두는 인분. 이미 적은 지출은 바꾸지 않는다. */
 function RatioForm({
   session: { roomId, keys },
@@ -299,7 +361,9 @@ export function MemberSettings({ session }: { session: RoomSession }) {
   const account = useWrite(session);
   const quickFill = useWrite(session);
   const mine = usePresets(savedAccounts).value[0];
-  const [editing, setEditing] = useState<{ id: string; form: 'account' | 'ratio' } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; form: 'name' | 'account' | 'ratio' } | null>(
+    null,
+  );
   const poolLeft = poolOf(view).left;
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
@@ -365,6 +429,21 @@ export function MemberSettings({ session }: { session: RoomSession }) {
               </p>
               {isHost && (
                 <div className="flex flex-wrap gap-2">
+                  {!locked && (
+                    <Button
+                      aria-expanded={editing?.id === member.member_id && editing.form === 'name'}
+                      onClick={() => {
+                        account.setError(null);
+                        setEditing(
+                          editing?.id === member.member_id && editing.form === 'name'
+                            ? null
+                            : { id: member.member_id, form: 'name' },
+                        );
+                      }}
+                    >
+                      이름 수정
+                    </Button>
+                  )}
                   {(
                     [
                       [
@@ -476,6 +555,15 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                     '승인 대기 지출이 있어 삭제할 수 없어요.'
                   )}
                 </p>
+              )}
+              {isHost && !locked && editing?.id === member.member_id && editing.form === 'name' && (
+                <NameForm
+                  key={member.version}
+                  session={session}
+                  member={member}
+                  write={account}
+                  onDone={() => setEditing(null)}
+                />
               )}
               {isHost && editing?.id === member.member_id && editing.form === 'ratio' && (
                 <RatioForm

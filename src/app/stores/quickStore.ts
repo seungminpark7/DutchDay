@@ -4,6 +4,7 @@ import { publishRoom } from '../../lib/flows';
 import type { PublishApi } from '../../lib/publish';
 import {
   createDraft,
+  myDefaultName,
   planPromotion,
   publishProblem,
   quickDefaults,
@@ -23,8 +24,11 @@ export interface QuickState {
   /** 받아들이지 못하면 이유를 돌려준다. */
   attempt(change: (draft: QuickDraft) => Result<QuickDraft>): string | null;
   reset(): void;
-  /** 새 방 기본 설정이 바뀌었다. 아직 아무것도 넣지 않은 초안에만 반영한다. */
-  applyDefaults(): void;
+  /**
+   * 새 방 기본 설정이 바뀌었다. 아직 아무것도 넣지 않은 초안에만 반영한다.
+   * previousName 은 바뀌기 전의 내 기본 이름이다. 직접 고친 이름은 덮지 않는다.
+   */
+  applyDefaults(previousName?: string): void;
   cancelPublish(): void;
   publish(title: string): Promise<Result<string>>;
 }
@@ -83,10 +87,14 @@ export function createQuickStore(deps: QuickDependencies) {
       reset() {
         if (!get().publishing) commit(fresh());
       },
-      applyDefaults() {
+      applyDefaults(previousName) {
         const { draft } = get();
         if (draft.pending || draft.expenses.length > 0 || draft.members.length > 1) return;
-        commit({ ...draft, ...quickDefaults(loadRoomDefaults(deps.storage)) });
+        const defaults = loadRoomDefaults(deps.storage);
+        const members = draft.members.map((member) =>
+          member.name === previousName ? { ...member, name: myDefaultName(defaults) } : member,
+        );
+        commit({ ...draft, members, ...quickDefaults(defaults) });
       },
       cancelPublish() {
         if (!get().publishing) commit(renewIdentity(get().draft));

@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { DEFAULT_MY_NAME, myDefaultName, nameProblem } from '../../lib/quick';
 import { loadRoomDefaults, saveRoomDefaults } from '../../lib/room-defaults';
 import type { RoomDefaults } from '../../lib/room-defaults';
 import { RoundingHint } from '../components/RoundingHint';
 import { Sheet } from '../components/Sheet';
-import { Segmented, Switch } from '../components/ui';
+import { ErrorText, Segmented, Switch, TextInput } from '../components/ui';
+import { NAME_MAX } from '../../lib/text';
 import { storage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 
@@ -13,7 +15,16 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
     const next = { ...value, ...patch };
     saveRoomDefaults(storage, next);
     setValue(next);
-    useQuickStore.getState().applyDefaults();
+    useQuickStore.getState().applyDefaults(myDefaultName(value));
+  };
+  // 입력 중인 글은 따로 둔다. 쓸 수 있는 이름과 빈 값만 저장한다.
+  const [name, setName] = useState(value.myName);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const rename = (input: string): void => {
+    setName(input);
+    const problem = input.trim() === '' ? null : nameProblem(input, []);
+    setNameError(problem);
+    if (problem === null) change({ myName: input.trim() });
   };
 
   return (
@@ -22,6 +33,18 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
         앞으로 새로 만드는 방에 적용돼요. 이미 만든 방은 바뀌지 않아요.
       </p>
       <p className="text-sm text-sub">바꾸면 바로 저장돼요. 이 기기에만 저장해요.</p>
+      <TextInput
+        label="내 기본 이름"
+        placeholder={`비워 두면 "${DEFAULT_MY_NAME}"로 표시돼요`}
+        aria-describedby="default-name-hint"
+        maxLength={NAME_MAX}
+        value={name}
+        onChange={(event) => rename(event.target.value)}
+      />
+      <p id="default-name-hint" className="text-sm text-sub">
+        새 방의 총무와 빠른 정산의 첫 번째 사람 이름으로 채워요.
+      </p>
+      <ErrorText>{nameError}</ErrorText>
       <Segmented
         label="금액 맞춤 단위"
         value={value.roundingUnit}

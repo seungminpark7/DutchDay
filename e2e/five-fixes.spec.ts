@@ -46,7 +46,7 @@ async function expectOneLine(line: Locator): Promise<void> {
 
 const HINT = /^(1원 단위에서는|가장 가까운|\d+원 미만)/;
 
-test('금액 맞춤 설명은 단위와 방식을 따라가고 한 줄이다', async ({ page }) => {
+test('금액 맞춤 설명은 단위와 방식을 따라간다', async ({ page }) => {
   await createRoom(page);
   const settings = await openSettings(page);
   const hint = settings.getByText(HINT);
@@ -56,7 +56,8 @@ test('금액 맞춤 설명은 단위와 방식을 따라가고 한 줄이다', a
     for (const mode of ['반올림', '내림', '올림']) {
       await settings.getByRole('button', { name: mode, exact: true }).click();
       await expect(hint).toContainText(unit);
-      await expectOneLine(hint);
+      // 내림·올림은 받는 돈과 보내는 돈을 함께 말해 두 줄까지 쓴다.
+      if (mode === '반올림') await expectOneLine(hint);
     }
   }
   await expectCleanLayout(page, '방 설정 · 금액 맞춤');

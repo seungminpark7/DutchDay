@@ -39,7 +39,7 @@
 | `POST /:roomId/lock`, `/unlock` | 방장 | `{}` |
 | `POST /:roomId/reissue-keys` | 방장 | `new_invite_key`, `new_host_key` 중 하나 이상 |
 | `POST /:roomId/members` | 방장 | `member_id, name` |
-| `PATCH /:roomId/members/:id` | 방장 | `bank: {bank_name, account_no, account_holder}` 또는 `null`, `kakaopay_link` 또는 `null`, `default_weight`(1~100) 중 일부 |
+| `PATCH /:roomId/members/:id` | 방장 | `name`(1~20자, 방 안에서 중복 불가, 확정된 방은 거부), `bank: {bank_name, account_no, account_holder}` 또는 `null`, `kakaopay_link` 또는 `null`, `default_weight`(1~100) 중 일부 |
 | `DELETE /:roomId/members/:id` | 방장 | 없음 |
 | `POST /:roomId/expenses` | 초대 | `expense_id, payer_id, amount_krw, split, expense_date`, 선택: `payers[{member_id, amount_krw}]`(§9.8), `fx, paid_from_pool, title, round_label, memo` |
 | `PATCH /:roomId/expenses/:id` | 초대 | `payer_id`, `expense_date`, `title`, `round_label`, `memo`, `paid_from_pool`, `amount_krw`+`split`+`fx`+`payers`(한 묶음) 중 일부. `approval_status: 'approved'`만 보내면 승인(방장, §11). 승인 방의 초대키는 자기가 올린 대기 지출만 |
