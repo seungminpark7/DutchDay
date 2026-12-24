@@ -29,9 +29,9 @@ import { NameAdder } from '../components/NameAdder';
 import { PeoplePicker } from '../components/PeoplePicker';
 import { Sheet } from '../components/Sheet';
 import { Button, Card, ErrorText, INPUT_CLASS, TextInput } from '../components/ui';
-import { useAccount, usePresets } from '../hooks';
-import { ACCOUNT_NOT_SAVED } from '../messages';
-import { account, api, pendingLinks, rooms, savedAccounts, storage, tabStorage } from '../services';
+import { useAccount, useMainAccount } from '../hooks';
+import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../messages';
+import { account, api, pendingLinks, rooms, storage, tabStorage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 import { showToast } from '../toasts';
 import { AccountSheet } from './AccountSheet';
@@ -43,11 +43,19 @@ const hostLabel = (name: string): string =>
 
 function CreateRoomForm() {
   const navigate = useNavigate();
-  const [form, setForm] = useState(() => loadCreateForm(storage));
+  const [stored, setForm] = useState(() => loadCreateForm(storage));
+  /** 칩을 직접 뺐으면 내 기본 이름을 다시 넣지 않는다. */
+  const [removed, setRemoved] = useState(false);
+  const { myName } = loadRoomDefaults(storage);
+  // 설정 시트에서 이름을 바꾸고 돌아와도 따라가도록 그릴 때마다 채운다.
+  const form =
+    myName && !removed && !stored.pending && stored.names.length === 0
+      ? { ...stored, names: [myName] }
+      : stored;
   const [error, setError] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const mine = usePresets(savedAccounts).value[0];
+  const { mine, waiting, failed } = useMainAccount();
   const [withAccount, setWithAccount] = useState(true);
 
   const change = (next: CreateForm): void => {
@@ -110,9 +118,10 @@ function CreateRoomForm() {
             <li key={name}>
               <Button
                 aria-label={`${name} 빼기`}
-                onClick={() =>
-                  change({ ...form, names: form.names.filter((item) => item !== name) })
-                }
+                onClick={() => {
+                  setRemoved(true);
+                  change({ ...form, names: form.names.filter((item) => item !== name) });
+                }}
               >
                 {index === 0 ? hostLabel(name) : name} ✕
               </Button>
@@ -139,9 +148,10 @@ function CreateRoomForm() {
         }}
       />
       {mine && <MyAccountCheckbox account={mine} checked={withAccount} onChange={setWithAccount} />}
+      {failed && <p className="text-sm text-sub">{ACCOUNT_LOAD_FAILED}</p>}
       <ErrorText>{error}</ErrorText>
-      <Button variant="primary" onClick={() => void create()}>
-        {busy ? '만드는 중…' : '방 만들기'}
+      <Button variant="primary" disabled={waiting} onClick={() => void create()}>
+        {busy ? '만드는 중…' : waiting ? ACCOUNT_LOADING : '방 만들기'}
       </Button>
     </fieldset>
   );

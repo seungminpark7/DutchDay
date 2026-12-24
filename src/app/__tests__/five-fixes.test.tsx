@@ -2,7 +2,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RoomExpense, RoomView } from '../../lib/api-types';
+import type { AccountView, RoomExpense, RoomView } from '../../lib/api-types';
+import { addMembers } from '../../lib/quick';
+import { loadRoomDefaults, PLAIN_DEFAULTS, saveRoomDefaults } from '../../lib/room-defaults';
 import { putAccount } from '../../lib/saved-account';
 import { FAKE_ACCOUNT, HOST, KAKAO, sampleView } from '../../lib/__tests__/view-fixture';
 import { HomePage } from '../pages/HomePage';
@@ -12,7 +14,9 @@ import { MemberSettings } from '../pages/room/MemberSettings';
 import type { RoomSession } from '../pages/room/session';
 import { SettingsSheet } from '../pages/room/SettingsSheet';
 import { SettlementTab } from '../pages/room/SettlementTab';
-import { api, savedAccounts } from '../services';
+import { RoomDefaultsSheet } from '../pages/RoomDefaultsSheet';
+import { ShareCard } from '../pages/quick/ShareCard';
+import { account, api, savedAccounts, storage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 
 const saveAccount = () =>
@@ -303,5 +307,154 @@ describe('승인 대기 지출 반려', () => {
     fireEvent.click(within(panel).getByRole('button', { name: '취소' }));
     expect(query('승인: 저녁')).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '반려: 저녁' }));
+  });
+});
+
+describe('로그인 계좌를 받는 중', () => {
+  const view = (): AccountView => ({
+    username: 'tester',
+    has_recovery_code: true,
+    rooms: [],
+    unreadable_room_ids: [],
+    saved_accounts: {
+      version: 1,
+      unreadable: false,
+      accounts: [
+        {
+          id: 'saved-account-000000001',
+          alias: '',
+          bank_name: '국민',
+          account_no: FAKE_ACCOUNT,
+          account_holder: '김지영',
+          kakaopay_link: KAKAO,
+          is_default: true,
+        },
+      ],
+    },
+    people: { version: 0, unreadable: false, names: [], groups: [] },
+  });
+  let resolve: (value: AccountView) => void;
+  let reject: (error: Error) => void;
+
+  beforeEach(() => {
+    document.cookie = 'dutchday_signed_in=1';
+    const reply = new Promise<AccountView>((ok, fail) => {
+      resolve = ok;
+      reject = fail;
+    });
+    vi.spyOn(api, 'getAccount').mockReturnValue(reply);
+    // 앱은 쿠키가 있는 채로 저장소를 만든다. 테스트에서는 쿠키를 넣은 뒤 다시 읽게 한다.
+    savedAccounts.reset();
+    account.refresh();
+  });
+  afterEach(async () => {
+    resolve(view());
+    await waitFor(() => expect(account.getSnapshot().busy).toBe(false));
+    document.cookie = 'dutchday_signed_in=; Max-Age=0';
+    window.localStorage.clear();
+    savedAccounts.reset();
+  });
+
+  const screens = [
+    [
+      '홈의 방 만들기',
+      '방 만들기',
+      () => {
+        render(
+          <MemoryRouter>
+            <HomePage />
+          </MemoryRouter>,
+        );
+        click(/여행·모임 정산 방/);
+      },
+    ],
+    [
+      '빠른 정산의 공유 방으로 저장',
+      '공유 방으로 저장',
+      () => {
+        useQuickStore.getState().update((draft) => addMembers(draft, ['민수']).draft);
+        render(
+          <MemoryRouter>
+            <ShareCard fallbackTitle="N빵" />
+          </MemoryRouter>,
+        );
+      },
+    ],
+  ] as const;
+
+  it.each(screens)('%s 버튼은 계좌를 받을 때까지 기다린다', async (_, label, open) => {
+    open();
+    const waiting = screen.getByRole('button', { name: '계좌 불러오는 중…' });
+    expect((waiting as HTMLButtonElement).disabled).toBe(true);
+    resolve(view());
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    expect(screen.getByRole('checkbox', { name: /내 대표 계좌 함께 넣기/ })).toBeTruthy();
+  });
+
+  it.each(screens)('%s: 받지 못하면 알리고 계좌 없이 만들 수 있다', async (_, label, open) => {
+    open();
+    reject(new Error('offline'));
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    expect(screen.getByText('대표 계좌를 불러오지 못해 계좌 없이 만들어요.')).toBeTruthy();
+  });
+});
+
+describe('내 기본 이름', () => {
+  const saveName = () => saveRoomDefaults(storage, { ...PLAIN_DEFAULTS, myName: '김지영' });
+  const myName = () => useQuickStore.getState().draft.members[0]?.name;
+
+  it('설정에서 적으면 이 기기에 저장하고, 손대지 않은 빠른 정산에 바로 반영한다', () => {
+    render(<RoomDefaultsSheet onClose={() => {}} />);
+    fill('내 기본 이름', '김지영');
+    expect(loadRoomDefaults(storage).myName).toBe('김지영');
+    expect(myName()).toBe('김지영');
+    fill('내 기본 이름', '');
+    expect(loadRoomDefaults(storage).myName).toBe('');
+    expect(myName()).toBe('나');
+  });
+
+  it('진행 중인 계산의 이름은 바꾸지 않는다', () => {
+    useQuickStore.getState().update((draft) => addMembers(draft, ['민수']).draft);
+    render(<RoomDefaultsSheet onClose={() => {}} />);
+    fill('내 기본 이름', '김지영');
+    expect(myName()).toBe('나');
+  });
+
+  it('새 방 만들기에 총무로 채우고, 빼면 다시 넣지 않는다', () => {
+    saveName();
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    click(/여행·모임 정산 방/);
+    click('김지영 빼기');
+    expect(query('김지영 빼기')).toBeNull();
+  });
+
+  it('빠른 정산을 초기화하면 저장한 이름으로 바로 시작한다', () => {
+    saveName();
+    useQuickStore.getState().reset();
+    render(
+      <MemoryRouter>
+        <QuickPage />
+      </MemoryRouter>,
+    );
+    click('바로 시작');
+    expect(myName()).toBe('김지영');
+    click('초기화');
+    click('모두 지우기');
+    click('이름 넣고 시작');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '내 닉네임 (총무)' }).value).toBe(
+      '김지영',
+    );
   });
 });

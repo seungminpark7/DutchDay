@@ -51,8 +51,9 @@ export async function addMember(context: WriteContext, body: unknown): Promise<R
 }
 
 /**
- * 멤버 정보 수정(방장키 필수): 계좌, 카카오페이 링크, 기본 인분. 총무가 대신 입력한다.
- * 이미 적은 지출의 정산 결과를 바꾸지 않으므로 확정된 방에서도 할 수 있다.
+ * 멤버 정보 수정(방장키 필수): 이름, 계좌, 카카오페이 링크, 기본 인분. 총무가 대신 입력한다.
+ * 이미 적은 지출의 정산 결과를 바꾸지 않으므로 이름 말고는 확정된 방에서도 할 수 있다.
+ * 이름은 확정한 정산의 안내에 그대로 쓰이므로 확정된 방에서는 바꾸지 않는다.
  */
 export async function patchMember(
   context: WriteContext,
@@ -60,11 +61,19 @@ export async function patchMember(
   memberId: string,
 ): Promise<Response> {
   const { db, now, room, headers } = context;
-  const fields = asFields(body, '본문', ['bank', 'default_weight', 'kakaopay_link']);
+  const fields = asFields(body, '본문', ['name', 'bank', 'default_weight', 'kakaopay_link']);
   if (Object.keys(fields).length === 0) throw badRequest('수정할 필드가 없습니다.');
 
   const sets = ['version = version + 1'];
   const params: unknown[] = [];
+  if ('name' in fields) {
+    if (typeof fields.name === 'string' && fields.name.trim() === '') {
+      throw badRequest('이름을 입력해 주세요.');
+    }
+    // 방 안의 중복 이름은 uq_members_name 이 막고 MEMBER_NAME_TAKEN 으로 답한다.
+    sets.push('name = ?');
+    params.push(asText(fields.name, 'name', 20));
+  }
   if ('bank' in fields) {
     const bank =
       fields.bank === null
@@ -99,6 +108,7 @@ export async function patchMember(
     entityId: memberId,
     baseVersion,
     conditions: [
+      ...('name' in fields ? [unlocked] : []),
       {
         sql: `EXISTS (${active})`,
         params: [memberId],

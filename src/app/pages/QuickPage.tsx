@@ -2,10 +2,13 @@ import { ChevronLeft } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { defaultQuickTitle } from '../../lib/format';
+import { myDefaultName } from '../../lib/quick';
 import { isPristine } from '../../lib/quick-setup';
+import { loadRoomDefaults } from '../../lib/room-defaults';
 import { ConfirmPanel } from '../components/Confirm';
 import { RoundingHint } from '../components/RoundingHint';
 import { Button, Card, Segmented, Switch } from '../components/ui';
+import { storage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 import { showToast } from '../toasts';
 import { ExpenseFormCard } from './quick/ExpenseFormCard';
@@ -20,7 +23,9 @@ export function QuickPage() {
   const fallbackTitle = defaultQuickTitle(new Date());
   const [asking, setAsking] = useState(false);
   // 이어서 할 것이 있으면 묻지 않는다. 화면에서 친구를 모두 빼도 위저드로 돌아가지 않는다.
-  const [setup, setSetup] = useState(() => isPristine(draft));
+  const [setup, setSetup] = useState(() =>
+    isPristine(draft, myDefaultName(loadRoomDefaults(storage))),
+  );
   return (
     <main className="flex flex-col gap-3">
       <header className="flex items-center gap-1 py-2">

@@ -101,7 +101,7 @@ describe('계좌 마스킹', () => {
       client.call('PATCH', `/members/${member}`, { key: 'host', version, body });
     expect((await patch(2, { bank: { bank_name: '테스트은행' } })).status).toBe(400);
     expect((await patch(2, {})).status).toBe(400);
-    expect((await patch(2, { bank: null, name: '새이름' })).status).toBe(400);
+    expect((await patch(2, { bank: null, is_host: true })).status).toBe(400);
     expect((await patch(1, { bank: null })).body.error.code).toBe('VERSION_CONFLICT');
     expect((await patch(2, { bank: null })).status).toBe(200);
     const view = (await client.view()).members[1];
@@ -448,6 +448,76 @@ describe('멤버', () => {
       body: { amount_krw: 33_000, split },
     });
     expect(edited.status).toBe(200);
+  });
+
+  const rename = (client: RoomClient, member: number, name: unknown, version = 1) =>
+    client.call('PATCH', `/members/${client.members[member]}`, {
+      key: 'host',
+      version,
+      body: { name },
+    });
+  const names = async (client: RoomClient): Promise<string[]> =>
+    (await client.view()).members.map((member: { name: string }) => member.name);
+
+  it('총무는 자기 이름과 다른 참여자의 이름을 바꾸고, 지출은 그대로 이어진다', async () => {
+    const client = await RoomClient.create(h.env);
+    await client.addExpense(1, 30_000);
+    const before = (await client.view()).settlement;
+    expect((await rename(client, 0, '지영')).status).toBe(200);
+    expect((await rename(client, 1, '민수')).status).toBe(200);
+    // 지금 이름을 그대로 저장해도 중복이 아니다.
+    expect((await rename(client, 1, '민수', 2)).status).toBe(200);
+    expect(await names(client)).toEqual(['지영', '민수', '멤버2']);
+    expect((await client.view()).settlement).toEqual(before);
+  });
+
+  it('빈 이름, 중복 이름, 낡은 버전, 없는 참여자는 거부한다', async () => {
+    const client = await RoomClient.create(h.env);
+    for (const blank of ['', '   ']) {
+      const reply = await rename(client, 1, blank);
+      expect(reply.status).toBe(400);
+      expect(reply.body.error.message).toBe('이름을 입력해 주세요.');
+    }
+    for (const bad of [' 민수', '가'.repeat(21), 7, null]) {
+      expect((await rename(client, 1, bad)).status).toBe(400);
+    }
+    expect((await rename(client, 1, '멤버2')).body.error.code).toBe('MEMBER_NAME_TAKEN');
+    expect((await rename(client, 1, '민수', 9)).body.error.code).toBe('VERSION_CONFLICT');
+    const missing = await client.call('PATCH', `/members/${newId('none')}`, {
+      key: 'host',
+      version: 1,
+      body: { name: '민수' },
+    });
+    expect(missing.status).toBe(404);
+    expect(await names(client)).toEqual(['멤버0', '멤버1', '멤버2']);
+  });
+
+  it('뺀 참여자의 이름은 다시 쓸 수 있다', async () => {
+    const client = await RoomClient.create(h.env);
+    const gone = `/members/${client.members[2]}`;
+    expect((await client.call('DELETE', gone, { key: 'host', version: 1 })).status).toBe(200);
+    expect((await rename(client, 1, '멤버2')).status).toBe(200);
+  });
+
+  it('확정한 방에서는 이름을 바꿀 수 없고, 계좌는 계속 고칠 수 있다', async () => {
+    const client = await RoomClient.create(h.env);
+    await client.addExpense(0, 30_000);
+    expect((await client.lock()).status).toBe(200);
+    expect((await rename(client, 1, '민수')).body.error.code).toBe('ROOM_LOCKED');
+    expect((await client.setAccount(1, FAKE_ACCOUNT)).status).toBe(200);
+    expect(await names(client)).toEqual(['멤버0', '멤버1', '멤버2']);
+  });
+
+  it('초대키만으로는 누구의 이름도 바꿀 수 없다', async () => {
+    const client = await RoomClient.create(h.env);
+    for (const member of client.members) {
+      const reply = await client.call('PATCH', `/members/${member}`, {
+        version: 1,
+        body: { name: '바꿈' },
+      });
+      expect(reply.status).toBe(403);
+    }
+    expect(await names(client)).toEqual(['멤버0', '멤버1', '멤버2']);
   });
 
   it('같은 이름과 50명 초과를 거부한다', async () => {

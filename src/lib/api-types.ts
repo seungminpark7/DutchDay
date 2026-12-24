@@ -85,6 +85,8 @@ export interface BankBody {
 
 /** 보낸 항목만 바꾼다. null 은 지운다. */
 export interface PatchMemberBody {
+  /** 확정한 방에서는 바꿀 수 없다. */
+  readonly name?: string;
   bank?: BankBody | null;
   kakaopay_link?: string | null;
   /** 새 지출의 기본 인분. 10 = 1인분. */

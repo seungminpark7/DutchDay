@@ -19,7 +19,9 @@ export function QuickSetup({ onDone }: { onDone: () => void }) {
   const attempt = useQuickStore(({ attempt }) => attempt);
   const [headcount, setHeadcount] = useState(DEFAULT_HEADCOUNT);
   const [naming, setNaming] = useState(false);
-  const [myName, setMyName] = useState(DEFAULT_MY_NAME);
+  // 새 계산의 첫 사람에는 내 기본 이름(없으면 '나')이 들어 있다.
+  const defaultName = useQuickStore(({ draft }) => draft.members[0]?.name ?? DEFAULT_MY_NAME);
+  const [myName, setMyName] = useState(defaultName);
   const [names, setNames] = useState<readonly string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const slots = friendSlots(names, headcount);
@@ -63,10 +65,7 @@ export function QuickSetup({ onDone }: { onDone: () => void }) {
       <Card title="몇 명이서 나눠요?">
         {stepper}
         <ErrorText>{error}</ErrorText>
-        <Button
-          variant="primary"
-          onClick={() => start(DEFAULT_MY_NAME, friendSlots([], headcount))}
-        >
+        <Button variant="primary" onClick={() => start(defaultName, friendSlots([], headcount))}>
           바로 시작
         </Button>
         <Button onClick={() => setNaming(true)}>이름 넣고 시작</Button>

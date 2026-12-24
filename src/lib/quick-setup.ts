@@ -9,10 +9,16 @@ export const DEFAULT_HEADCOUNT = 4;
 export const clampHeadcount = (count: number): number =>
   Math.min(MAX_MEMBERS, Math.max(MIN_HEADCOUNT, count));
 
-/** 이어서 할 것이 없는 새 계산인지. 저장한 것이 없는 첫 진입과 '초기화' 뒤가 그렇다. */
-export const isPristine = ({ members, expenses, pending, title, form }: QuickDraft): boolean =>
+/**
+ * 이어서 할 것이 없는 새 계산인지. 저장한 것이 없는 첫 진입과 '초기화' 뒤가 그렇다.
+ * myName 은 새 계산에 넣는 내 기본 이름이다.
+ */
+export const isPristine = (
+  { members, expenses, pending, title, form }: QuickDraft,
+  myName: string = DEFAULT_MY_NAME,
+): boolean =>
   members.length === 1 &&
-  members[0]?.name === DEFAULT_MY_NAME &&
+  (members[0]?.name === myName || members[0]?.name === DEFAULT_MY_NAME) &&
   expenses.length === 0 &&
   pending === null &&
   title === '' &&

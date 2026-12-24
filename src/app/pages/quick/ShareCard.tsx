@@ -6,9 +6,9 @@ import { TITLE_MAX } from '../../../lib/text';
 import { ConfirmButton, ConfirmPanel } from '../../components/Confirm';
 import { MyAccountCheckbox } from '../../components/MyAccountCheckbox';
 import { Button, Card, ErrorText, TextInput } from '../../components/ui';
-import { usePresets } from '../../hooks';
-import { ACCOUNT_NOT_SAVED } from '../../messages';
-import { api, savedAccounts } from '../../services';
+import { useMainAccount } from '../../hooks';
+import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../../messages';
+import { api } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
 import { showToast } from '../../toasts';
 
@@ -18,7 +18,7 @@ export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const { pending } = draft;
-  const mine = usePresets(savedAccounts).value[0];
+  const { mine, waiting, failed } = useMainAccount();
   const [withAccount, setWithAccount] = useState(true);
   /** 방을 만든 뒤 계좌를 넣는 동안. 그 사이에 방이 하나 더 만들어지지 않게 막는다. */
   const [finishing, setFinishing] = useState(false);
@@ -78,6 +78,7 @@ export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
           <MyAccountCheckbox account={mine} checked={withAccount} onChange={setWithAccount} />
         </fieldset>
       )}
+      {failed && <p className="text-sm text-sub">{ACCOUNT_LOAD_FAILED}</p>}
       <ErrorText>{error}</ErrorText>
       {asking ? (
         <ConfirmPanel
@@ -90,14 +91,20 @@ export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
       ) : (
         <Button
           variant="primary"
-          disabled={busy}
+          disabled={busy || waiting}
           onClick={() => {
             // "지출 추가"를 누르지 않은 입력은 저장되지 않으므로 먼저 알린다.
             if (pending === null && draft.form.amount !== '') setAsking(true);
             else void save();
           }}
         >
-          {busy ? '저장 중…' : pending ? '이어서 저장' : '공유 방으로 저장'}
+          {busy
+            ? '저장 중…'
+            : waiting
+              ? ACCOUNT_LOADING
+              : pending
+                ? '이어서 저장'
+                : '공유 방으로 저장'}
         </Button>
       )}
       {pending && !publishing && (

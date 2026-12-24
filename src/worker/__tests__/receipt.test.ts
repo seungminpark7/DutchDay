@@ -224,6 +224,60 @@ describe('정상 인식', () => {
     expect((await scan(await newRoom(), { type, image })).status).toBe(200);
   });
 
+  const online = (merchant: unknown, names: string[]) => () =>
+    gemini(
+      JSON.stringify({
+        is_receipt: true,
+        total: '29,900',
+        currency: 'KRW',
+        merchant,
+        date: null,
+        items: names.map((name) => ({ name, price: null })),
+      }),
+    );
+  const merchantOf = async (): Promise<unknown> =>
+    (await scan(await newRoom())).body.draft.merchant;
+
+  it('상호와 상품명 가운데 무엇을 내용으로 할지 모델에 알려 준다', async () => {
+    await scan(await newRoom());
+    const prompt: string = sentBody(calls[0]).contents[0].parts[1].text;
+    for (const word of ['상품명', 'KG이니시스', 'NHN KCP', '토스페이먼츠', '나이스페이', '30']) {
+      expect(prompt).toContain(word);
+    }
+  });
+
+  it.each([null, '', '  '])('상호가 %j 이고 상품이 하나면 상품명을 쓴다', async (merchant) => {
+    respond = online(merchant, ['무선 이어폰']);
+    expect(await merchantOf()).toBe('무선 이어폰');
+  });
+
+  it('상품이 여럿이면 첫 품목과 나머지 건수를 쓴다', async () => {
+    respond = online(null, ['생수 2L 12개', '휴지', '치약']);
+    expect(await merchantOf()).toBe('생수 2L 12개 외 2건');
+  });
+
+  it('긴 품목명은 건수까지 30자 안에 넣는다', async () => {
+    respond = online(null, ['가'.repeat(40), '휴지']);
+    expect(await merchantOf()).toBe(`${'가'.repeat(25)} 외 1건`);
+    respond = online(null, ['나'.repeat(40)]);
+    expect(await merchantOf()).toBe('나'.repeat(30));
+  });
+
+  it('건수는 목록에서 잘려 나간 품목까지 센다', async () => {
+    respond = online(
+      null,
+      Array.from({ length: 35 }, (_, index) => `품목${index}`),
+    );
+    expect(await merchantOf()).toBe('품목0 외 34건');
+  });
+
+  it('상호가 있으면 상호를 쓰고, 품목도 없으면 비워 둔다', async () => {
+    respond = online('행복 마트', ['휴지']);
+    expect(await merchantOf()).toBe('행복 마트');
+    respond = online(null, []);
+    expect(await merchantOf()).toBeNull();
+  });
+
   it('믿을 수 없는 값은 버리고 긴 숫자는 가린다', async () => {
     respond = () =>
       gemini(

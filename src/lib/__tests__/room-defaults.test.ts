@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyCreateForm, planRoomCreation } from '../create-form';
 import { createDraft } from '../quick';
+import { isPristine } from '../quick-setup';
 import { loadRoomDefaults, PLAIN_DEFAULTS, saveRoomDefaults } from '../room-defaults';
 import type { RoomDefaults } from '../room-defaults';
 import { createJsonStorage, STORAGE_KEYS } from '../storage';
@@ -10,6 +11,7 @@ const CUSTOM: RoomDefaults = {
   roundingMode: 'ceil',
   mergeTransfers: true,
   requireApproval: true,
+  myName: '지영',
 };
 const FORM = { ...emptyCreateForm(), title: '제주', names: ['지영', '민수'] };
 
@@ -27,6 +29,17 @@ describe('새 방 기본 설정', () => {
     expect(loadRoomDefaults(storage)).toEqual(CUSTOM);
     storage.write(STORAGE_KEYS.roomDefaults, { roundingUnit: 5, mergeTransfers: true, extra: 1 });
     expect(loadRoomDefaults(storage)).toEqual({ ...PLAIN_DEFAULTS, mergeTransfers: true });
+  });
+
+  it('내 기본 이름은 쓸 수 있는 것만 읽고, 새 빠른 정산의 첫 사람에 넣는다', () => {
+    const storage = createJsonStorage(null);
+    for (const bad of ['   ', '가'.repeat(21), '000-0000-0000-00', 3]) {
+      storage.write(STORAGE_KEYS.roomDefaults, { myName: bad });
+      expect(loadRoomDefaults(storage).myName).toBe('');
+    }
+    expect(createDraft(CUSTOM).members[0]?.name).toBe('지영');
+    expect(createDraft(PLAIN_DEFAULTS).members[0]?.name).toBe('나');
+    expect(isPristine(createDraft(CUSTOM), '지영')).toBe(true);
   });
 
   it('새 방 요청에 네 가지를 담고, 설정이 같을 때만 남은 요청을 다시 보낸다', () => {
