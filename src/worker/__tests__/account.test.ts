@@ -91,6 +91,57 @@ const entry = (room: RoomClient, over: Record<string, unknown> = {}) => ({
 const count = (table: string, where = '1 = 1'): Promise<number | null> =>
   h.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).first<number>('n');
 
+describe('아이디 중복 확인', () => {
+  const check = (username: unknown, env = h.env) =>
+    send(env, 'POST', '/api/account/check-id', {
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.7' },
+      body: JSON.stringify({ username }),
+    });
+
+  it('없는 아이디는 사용 가능, 가입한 아이디는 대소문자를 가리지 않고 사용 중이다', async () => {
+    const before = await count('users');
+    expect(await check('freshname1')).toMatchObject({ status: 200, body: { available: true } });
+    expect(await count('users')).toBe(before);
+
+    const { username } = await member();
+    for (const value of [username, ` ${username.toUpperCase()} `]) {
+      expect(await check(value)).toMatchObject({ status: 200, body: { available: false } });
+    }
+    // 중복 확인과 관계없이 가입이 다시 검사한다.
+    expect((await new Browser().signUp(username)).status).toBe(409);
+  });
+
+  it('새 아이디 규칙에 맞지 않으면 400 이다', async () => {
+    for (const value of ['ab', 'a'.repeat(21), '1abc', 'a_bc', '한글아이디', '', 123]) {
+      const reply = await check(value);
+      expect(reply.status, String(value)).toBe(400);
+      expect(reply.body.error.code).toBe('USERNAME_INVALID');
+    }
+  });
+
+  it('접속 대역마다 가입과 따로 세고, 넘으면 429 다', async () => {
+    const keys: string[] = [];
+    const env = {
+      ...h.env,
+      CREATE_RATE_LIMITER: {
+        limit: ({ key }: { key: string }) => {
+          keys.push(key);
+          return Promise.resolve({ success: keys.length <= 1 });
+        },
+      },
+    };
+    expect((await check('freshname2', env)).status).toBe(200);
+    const blocked = await check('freshname2', env);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.message).toBe('요청이 너무 많아요. 잠시 후 다시 확인해 주세요.');
+    expect(keys).toEqual(['check-id:192.0.2.7', 'check-id:192.0.2.7']);
+  });
+
+  it('POST 만 받는다', async () => {
+    expect((await send(h.env, 'GET', '/api/account/check-id')).status).toBe(405);
+  });
+});
+
 describe('가입', () => {
   it('쿠키는 HttpOnly·Secure·SameSite=Lax 이고 비밀번호와 토큰 원문은 저장하지 않는다', async () => {
     const browser = new Browser();

@@ -112,19 +112,30 @@ function asPassword(value: unknown, problemOf: (password: string) => string | nu
   return value;
 }
 
+/** 새 계정에 쓸 아이디. 가입과 중복 확인이 같은 규칙을 쓴다. */
+function asNewUsername(value: unknown): string {
+  const name = asUsername(value);
+  if (!isNewUsername(name)) throw badRequest(NEW_USERNAME_PROBLEM, 'USERNAME_INVALID');
+  return name;
+}
+
+const findUsername = (db: D1Database, username: string) =>
+  db.prepare('SELECT 1 AS taken FROM users WHERE username = ?').bind(username).first();
+
+/** 가입 전에 누르는 중복 확인. 아이디를 잡아 두지 않으며 가입이 다시 검사한다. */
+async function checkId(db: D1Database, body: unknown): Promise<Response> {
+  const username = asNewUsername(asFields(body, '본문', ['username']).username);
+  return json({ available: !(await findUsername(db, username)) });
+}
+
 const usernameTaken = (): HttpError =>
   new HttpError(409, 'USERNAME_TAKEN', '이미 쓰고 있는 아이디예요. 다른 아이디를 골라 주세요.');
 
 async function signUp(request: Request, db: D1Database, now: number, body: unknown) {
   const fields = asFields(body, '본문', ['username', 'password']);
-  const username = asUsername(fields.username);
-  if (!isNewUsername(username)) throw badRequest(NEW_USERNAME_PROBLEM, 'USERNAME_INVALID');
+  const username = asNewUsername(fields.username);
   const password = asPassword(fields.password, (value) => newPasswordProblem(value, username));
-  const taken = await db
-    .prepare('SELECT 1 AS taken FROM users WHERE username = ?')
-    .bind(username)
-    .first();
-  if (taken) throw usernameTaken();
+  if (await findUsername(db, username)) throw usernameTaken();
   const userId = randomToken(16);
   const rawKey = createRawKey();
   const record = await createPassword(userId, password, rawKey);
@@ -468,10 +479,11 @@ export async function handleAccount(
   const { method } = request;
   const readJson = async (): Promise<unknown> => parseJson(request, await readBody(request));
 
-  if (['/signup', '/login', '/logout', '/recover'].includes(path)) {
+  if (['/check-id', '/signup', '/login', '/logout', '/recover'].includes(path)) {
     if (method !== 'POST') return ['POST'];
     if (path === '/logout') return signOut(request, db);
     const body = await readJson();
+    if (path === '/check-id') return checkId(db, body);
     if (path === '/signup') return signUp(request, db, now, body);
     return path === '/login'
       ? signIn(request, db, now, body, client)

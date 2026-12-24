@@ -3,7 +3,7 @@
  * 비밀번호와 복구 코드는 컴포넌트 상태에만 둔다.
  */
 import { ChevronRight } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   isNewUsername,
@@ -23,7 +23,7 @@ import { PasswordInput } from '../components/PasswordInput';
 import { PeopleSheet } from '../components/PeoplePicker';
 import { Sheet } from '../components/Sheet';
 import { Button, Checkbox, ErrorText, Segmented, TextInput } from '../components/ui';
-import { useTask } from '../hooks';
+import { failureMessage, useTask } from '../hooks';
 import { account } from '../services';
 import { showToast } from '../toasts';
 import { GeminiKeySheet } from './GeminiKeySheet';
@@ -54,6 +54,32 @@ function UsernameInput({ value, onChange }: { value: string; onChange: (value: s
   );
 }
 
+type IdCheck = { kind: 'checking' } | { kind: 'ok' | 'bad'; text: string } | null;
+
+/** 아이디 중복 확인. 아이디를 고치면 결과를 지우고, 늦게 온 이전 아이디의 답은 버린다. */
+function useIdCheck() {
+  const [result, setResult] = useState<IdCheck>(null);
+  const latest = useRef(0);
+  const reset = (): void => {
+    latest.current += 1;
+    setResult(null);
+  };
+  const check = async (name: string): Promise<void> => {
+    const id = (latest.current += 1);
+    setResult({ kind: 'checking' });
+    let next: IdCheck;
+    try {
+      next = (await account.checkUsername(name))
+        ? { kind: 'ok', text: '사용할 수 있는 아이디예요.' }
+        : { kind: 'bad', text: '이미 사용 중인 아이디예요.' };
+    } catch (error) {
+      next = { kind: 'bad', text: failureMessage(error) };
+    }
+    if (id === latest.current) setResult(next);
+  };
+  return { result, check, reset };
+}
+
 function SignInForm({
   recovered,
   onForgot,
@@ -75,10 +101,20 @@ function SignInForm({
   const [hasLocalData] = useState(() => account.hasLocalData());
   const { busy, error, setError, run } = useTask();
   const joining = mode === 'signUp';
+  const idCheck = useIdCheck();
+  const newName = normalizeUsername(username);
+  const checkable = newName !== null && isNewUsername(newName) ? newName : null;
+
+  const changeUsername = (value: string): void => {
+    idCheck.reset();
+    setUsername(value);
+  };
 
   const submit = (): void => {
     const name = normalizeUsername(username);
     if (joining) {
+      // 가입의 답(이미 쓰는 아이디)과 앞선 확인 결과가 함께 보이지 않게 한다.
+      idCheck.reset();
       if (name === null || !isNewUsername(name)) return setError(NEW_USERNAME_PROBLEM);
       const problem = newPasswordProblem(password, name);
       if (problem) return setError(problem);
@@ -118,10 +154,35 @@ function SignInForm({
           options={MODES}
           onChange={(next) => {
             setError(null);
+            idCheck.reset();
             setMode(next);
           }}
         />
-        <UsernameInput value={username} onChange={setUsername} />
+        <div className="flex flex-col gap-1">
+          <div className="flex items-end gap-2">
+            <UsernameInput value={username} onChange={changeUsername} />
+            {joining && (
+              <Button
+                className="shrink-0 whitespace-nowrap"
+                disabled={checkable === null || idCheck.result?.kind === 'checking'}
+                onClick={() => {
+                  if (checkable !== null) void idCheck.check(checkable);
+                }}
+              >
+                중복 확인
+              </Button>
+            )}
+          </div>
+          {/* 결과가 늦게 채워져도 읽어 주도록 자리를 먼저 둔다. */}
+          {joining && (
+            <p
+              role="status"
+              className={`text-sm font-semibold ${idCheck.result?.kind === 'ok' ? 'text-receive' : 'text-send'}`}
+            >
+              {idCheck.result && 'text' in idCheck.result ? idCheck.result.text : ''}
+            </p>
+          )}
+        </div>
         {joining && (
           <p className="text-sm text-sub">
             영문 소문자로 시작하고 영문 소문자와 숫자로 3~20자. 실명이나 전화번호는 쓰지 마세요.

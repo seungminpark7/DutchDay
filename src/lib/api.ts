@@ -304,6 +304,9 @@ export function createApiClient(
       });
     },
     // 로그인 세션은 HttpOnly 쿠키라 화면이 다루지 않는다. 브라우저가 같은 주소의 요청에만 싣는다.
+    checkUsername(username: string) {
+      return request<{ available: boolean }>('POST', '/api/account/check-id', {}, { username });
+    },
     signUp(username: string, password: string) {
       return request<{ username: string; recovery_code: string }>(
         'POST',
