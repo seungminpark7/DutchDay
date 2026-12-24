@@ -176,6 +176,13 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
     if (pathname === '/api/account/signup' && !(await limit(env.CREATE_RATE_LIMITER, client))) {
       throw rateLimited();
     }
+    // 아이디를 차례로 넣어 보는 것을 막는다. 가입과 같은 상한(대역당 분당 10건)을 따로 센다.
+    if (
+      pathname === '/api/account/check-id' &&
+      !(await limit(env.CREATE_RATE_LIMITER, `check-id:${client}`))
+    ) {
+      throw rateLimited('요청이 너무 많아요. 잠시 후 다시 확인해 주세요.');
+    }
     const reply = await handleAccount(request, env.DB, now, client);
     if (reply instanceof Response) return reply;
     if (reply.length === 0) throw notFound();

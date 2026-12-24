@@ -494,6 +494,10 @@ export function createAccountSync({
     /** 사용자가 누른 동기화. 실패를 알려 준다. */
     sync: (): Promise<void> => enqueue(() => run(true)),
     /** 복구 코드를 돌려준다. 다시 볼 수 없으므로 합치기를 기다리지 않고 바로 보여 준다. */
+    /** 새 계정 화면의 아이디 중복 확인. 로그인 상태나 저장한 것은 바꾸지 않는다. */
+    async checkUsername(username: string): Promise<boolean> {
+      return (await api.checkUsername(username)).available;
+    },
     async signUp(username: string, password: string, merge: boolean): Promise<string> {
       const { recovery_code: code } = await enter(() => api.signUp(username, password), merge);
       background(true);

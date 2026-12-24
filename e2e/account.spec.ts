@@ -6,6 +6,7 @@ import {
   confirmIn,
   copied,
   createRoom,
+  expectCleanLayout,
   FAKE_ACCOUNT,
   openSettings,
   PAY_LINK,
@@ -487,4 +488,62 @@ test('로그인하지 않으면 계정 요청을 하지 않고, 방이 있으면
   await expect(nudge).toHaveCount(0);
   expect(requests).toEqual([]);
   expect(await page.context().cookies()).toEqual([]);
+});
+
+test('새 계정 탭에서 아이디 중복 확인을 누르면 사용 가능·사용 중을 알린다', async ({ browser }) => {
+  const taken = newName();
+  const first = await open(browser);
+  await join(first.page, taken);
+
+  const { context, page } = await open(browser);
+  const errors = watchErrors(page);
+  const sheet = await openSignIn(page);
+  const button = sheet.getByRole('button', { name: '중복 확인' });
+  await expect(button).toHaveCount(0);
+  await sheet.getByRole('button', { name: '새 계정', exact: true }).click();
+  const id = sheet.getByLabel('아이디');
+  const result = sheet.getByRole('status');
+  await expect(button).toBeDisabled();
+  await id.fill('1abc');
+  await expect(button).toBeDisabled();
+
+  /** 버튼 글자가 한 줄이고 입력칸 오른쪽에 있다. 레이아웃 검사는 390px 프로젝트에서 뜻이 있다. */
+  const layout = async (screen: string): Promise<void> => {
+    await expectCleanLayout(page, screen);
+    const lines = await button.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+    });
+    expect(lines, `${screen}: 버튼 줄바꿈`).toBe(1);
+    const inputBox = await id.boundingBox();
+    const buttonBox = await button.boundingBox();
+    expect(buttonBox?.x ?? 0).toBeGreaterThanOrEqual((inputBox?.x ?? 0) + (inputBox?.width ?? 0));
+    expect(buttonBox?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+  };
+
+  await id.fill(newName());
+  await button.click();
+  await expect(result).toHaveText('사용할 수 있는 아이디예요.');
+  await layout('사용 가능');
+
+  await id.press('a');
+  await expect(result).toHaveText('');
+
+  await id.fill(taken);
+  await button.click();
+  await expect(result).toHaveText('이미 사용 중인 아이디예요.');
+  await layout('사용 중');
+
+  // 중복 확인을 누르지 않아도 가입할 때 서버가 다시 검사한다.
+  await id.fill(taken);
+  await sheet.getByLabel('비밀번호', { exact: true }).fill(PASSWORD);
+  await sheet.getByLabel('비밀번호 확인', { exact: true }).fill(PASSWORD);
+  await sheet.getByRole('button', { name: '새 계정 만들기' }).click();
+  await expect(sheet.getByRole('alert')).toHaveText(
+    '이미 쓰고 있는 아이디예요. 다른 아이디를 골라 주세요.',
+  );
+  expect(errors).toEqual([]);
+  await first.context.close();
+  await context.close();
 });
