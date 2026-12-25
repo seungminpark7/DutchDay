@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** 인원이 많을 때: 인원 직접 입력, 참여자 접기, 빈 닉네임 안내, 한 줄로 넘기기, 같은 금액 묶어 보기. */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,6 +71,22 @@ describe('인원 직접 입력', () => {
     expect(count().value).toBe('30');
     click('바로 시작');
     expect(screen.getByRole('heading', { name: '함께한 사람 30명' })).toBeTruthy();
+  });
+
+  it('누르면 빈 칸에서 시작해 지금 인원을 흐리게 보여 주고, 적지 않으면 그대로 둔다', () => {
+    openQuick();
+    fireEvent.focus(count());
+    expect([count().value, count().placeholder]).toEqual(['', '4']);
+    fireEvent.blur(count());
+    expect(count().value).toBe('4');
+    // 초점이 남은 채 버튼을 눌러도 다음 숫자가 지금 인원 뒤에 붙지 않는다.
+    act(() => count().focus());
+    type('29');
+    click('인원 늘리기');
+    expect(document.activeElement).not.toBe(count());
+    expect(count().value).toBe('30');
+    act(() => count().focus());
+    expect([count().value, count().placeholder]).toEqual(['', '30']);
   });
 
   it.each([

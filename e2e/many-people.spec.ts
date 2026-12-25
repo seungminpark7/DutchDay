@@ -17,6 +17,9 @@ test.beforeEach(({ context, browserName }) => allowClipboard(context, browserNam
 /** 옆으로 넘기는 칩 줄. 한 줄이고, 화면 폭을 넘지 않으며, 끝까지 넘길 수 있다. */
 async function expectOneRow(group: Locator, lastChip: string): Promise<void> {
   const row = group.locator('.overflow-x-auto');
+  // 앞의 조작 뒤 화면이 어디까지 내려와 있는지는 브라우저마다 다르다. 줄을 먼저 화면 안에 둔다.
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeInViewport({ ratio: 1 });
   const box = await row.boundingBox();
   expect(box!.height).toBeLessThan(70);
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
@@ -50,6 +53,16 @@ test('29명 빠른 정산: 인원 입력부터 정산표와 단톡방 메시지�
   await input.fill('');
   await input.press('Enter');
   await expect(input).toHaveValue('4');
+  // 누르면 빈 칸이라 지금 인원 뒤에 붙지 않는다. 적지 않고 나가면 그대로다.
+  await input.click();
+  await expect(input).toHaveValue('');
+  await expect(input).toHaveAttribute('placeholder', '4');
+  await input.blur();
+  await expect(input).toHaveValue('4');
+  await input.click();
+  await page.keyboard.type('28');
+  await page.getByRole('button', { name: '인원 늘리기' }).click();
+  await expect(input).toHaveValue('29');
   await input.click();
   await page.keyboard.type('29');
   await expect(headcount).toContainText('29명');
