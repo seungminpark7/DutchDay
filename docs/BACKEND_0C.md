@@ -253,11 +253,11 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 - `rooms.require_expense_approval`(기본 0)이 1이면 초대키로 추가한 지출은 `approval_status = 'pending'`으로 저장한다. 방장키로 추가한 지출과 꺼진 방의 지출은 `approved`다. 승인 여부는 커밋 시점의 방 설정으로 정한다.
 - `pending` 지출은 순잔액, 송금 계획, 총 지출, 전달 메시지, 엑셀에서 뺀다. 목록에는 "승인 대기"로 보인다.
-- 승인은 방장키로 `PATCH /expenses/:id`에 `{ approval_status: 'approved' }`를 보낸다. 반려는 지출 삭제이며 `rejected` 상태는 두지 않는다. 변경 이력에는 `expense.approve`만 남는다.
+- 승인은 방장키로 `PATCH /expenses/:id`에 `{ approval_status: 'approved' }`를 보낸다. 거절은 지출 삭제이며 `rejected` 상태는 두지 않는다. 변경 이력에는 `expense.approve`만 남는다.
 - 켜진 방에서 초대키는 **자기 기기에서 올린 `pending` 지출만** 고치고 지울 수 있다. 다른 사람이 올렸거나 이미 승인된 지출은 403 `EXPENSE_NOT_EDITABLE`이다. 참여자가 승인된 지출을 지우거나 대기로 되돌려 정산에서 빼내는 것을 막는다.
 - 누가 올렸는지는 `X-Author-Key`로 확인한다. 기기가 방마다 만든 무작위 키이고 DB에는 SHA-256 해시(`expenses.author_key_hash`)만 둔다. 방 조회는 해시를 내보내지 않고 `is_mine`만 알려 준다. 키가 없던 옛 지출은 `is_mine = false`라 총무만 고친다. 저장소를 지웠거나 다른 기기로 들어온 참여자도 총무에게 부탁해야 한다.
 - `pending` 지출이 있으면 확정할 수 없고(409 `PENDING_EXPENSES_EXIST`), 그 지출에 들어 있는 멤버는 삭제할 수 없다.
-- 설정을 꺼도 이미 기다리던 지출은 총무가 승인하거나 반려할 때까지 남는다.
+- 설정을 꺼도 이미 기다리던 지출은 총무가 승인하거나 거절할 때까지 남는다.
 - 옛 화면은 기다리는 지출을 총 지출에 더하므로 `CLIENT_VERSION`을 4로 올렸다. 위 403 규칙과 `is_mine`이 생기며 5로 올렸다.
 
 ## 12. 선택형 로그인과 동기화

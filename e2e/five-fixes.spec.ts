@@ -1,4 +1,4 @@
-/** 금액 맞춤 설명, 요약 복사의 계좌, 대표 계좌 연동, 확정 위치, 반려 확인. */
+/** 금액 맞춤 설명, 요약 복사의 계좌, 대표 계좌 연동, 확정 위치, 거절 확인. */
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import {
@@ -151,7 +151,7 @@ test('정산 확정은 총무의 정산 현황 맨 아래에 있고 설정과 �
   await expect(panel.getByRole('button', { name: '정산 확정하기' })).toBeVisible();
 });
 
-test('반려를 누르면 두 버튼 줄이 확인 물음으로 바뀌고, 취소하면 돌아온다', async ({
+test('거절을 누르면 두 버튼 줄이 확인 물음으로 바뀌고, 취소하면 돌아온다', async ({
   page,
   browser,
 }) => {
@@ -167,10 +167,10 @@ test('반려를 누르면 두 버튼 줄이 확인 물음으로 바뀌고, 취�
   await page.reload();
 
   const approve = page.getByRole('button', { name: '승인: 택시' });
-  const reject = page.getByRole('button', { name: '반려: 택시' });
+  const reject = page.getByRole('button', { name: '거절: 택시' });
   // 카드가 떠오르는 움직임과 겹치지 않게 두 버튼을 한 번에 잰다.
   const rowTop = await approve.evaluate((element) => {
-    const sibling = element.parentElement!.querySelector('[aria-label^="반려"]')!;
+    const sibling = element.parentElement!.querySelector('[aria-label^="거절"]')!;
     return sibling.getBoundingClientRect().top - element.getBoundingClientRect().top;
   });
   expect(rowTop).toBe(0);
@@ -178,17 +178,17 @@ test('반려를 누르면 두 버튼 줄이 확인 물음으로 바뀌고, 취�
 
   await reject.click();
   const ask = page.getByRole('alertdialog', { name: '확인' });
-  await expect(ask).toContainText('이 지출을 반려할까요? 목록에서 지워져요.');
+  await expect(ask).toContainText('이 지출을 거절할까요? 목록에서 지워져요.');
   await expect(approve).toHaveCount(0);
   await expect(reject).toHaveCount(0);
-  await expectOneLine(ask.getByRole('button', { name: '반려하기' }));
-  await expectCleanLayout(page, '지출 내역 · 반려 확인');
+  await expectOneLine(ask.getByRole('button', { name: '거절하기' }));
+  await expectCleanLayout(page, '지출 내역 · 거절 확인');
   await ask.getByRole('button', { name: '취소' }).click();
   await expect(approve).toBeVisible();
   await expect(reject).toBeFocused();
   expect((await approve.boundingBox())!.width).toBe(a!.width);
 
   await reject.click();
-  await confirmIn(page, '반려하기');
+  await confirmIn(page, '거절하기');
   await expect(expenseRow(page, '택시')).toHaveCount(0);
 });

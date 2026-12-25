@@ -368,8 +368,15 @@ export function publishProblem(draft: QuickDraft, title: string): string | null 
     : null;
 }
 
-/** 공유 방으로 보낼 요청 전문. 로컬에서 쓴 ID 를 그대로 써야 1원 나머지 배분이 같다. */
-export function planPromotion(draft: QuickDraft, title: string): PublishPlan {
+/**
+ * 공유 방으로 보낼 요청 전문. 로컬에서 쓴 ID 를 그대로 써야 1원 나머지 배분이 같다.
+ * defaults 는 새 방 기본 설정 중 지출 승인만 쓴다. 금액 맞춤과 송금 방식은 화면에서 본 초안을 따른다.
+ */
+export function planPromotion(
+  draft: QuickDraft,
+  title: string,
+  defaults: RoomDefaults = PLAIN_DEFAULTS,
+): PublishPlan {
   const expenses = draft.expenses.map((expense): CreateExpenseBody => ({
     expense_id: expense.id,
     payer_id: expense.payerId,
@@ -403,6 +410,7 @@ export function planPromotion(draft: QuickDraft, title: string): PublishPlan {
       rounding_unit: draft.roundingUnit,
       rounding_mode: 'nearest',
       transfer_mode: transferMode(draft),
+      require_expense_approval: defaults.requireApproval,
     },
     expenses,
   );

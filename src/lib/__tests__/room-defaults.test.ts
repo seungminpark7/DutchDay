@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyCreateForm, planRoomCreation } from '../create-form';
-import { createDraft } from '../quick';
+import { createDraft, planPromotion } from '../quick';
 import { isPristine } from '../quick-setup';
 import { loadRoomDefaults, PLAIN_DEFAULTS, saveRoomDefaults } from '../room-defaults';
 import type { RoomDefaults } from '../room-defaults';
@@ -64,6 +64,20 @@ describe('새 방 기본 설정', () => {
     };
     const old = { ...now, room: { ...now.room, body } };
     expect(plan({ ...FORM, pending: old })).toBe(old);
+  });
+
+  it('빠른 정산을 공유 방으로 저장할 때 지출 승인 설정을 담고, 계산 설정은 초안을 따른다', () => {
+    const draft = createDraft(PLAIN_DEFAULTS);
+    expect(planPromotion(draft, '제주', CUSTOM).room.body).toMatchObject({
+      rounding_unit: 1,
+      rounding_mode: 'nearest',
+      transfer_mode: 'hub',
+      require_expense_approval: true,
+    });
+    expect(planPromotion(draft, '제주', PLAIN_DEFAULTS).room.body.require_expense_approval).toBe(
+      false,
+    );
+    expect(planPromotion(draft, '제주').room.body.require_expense_approval).toBe(false);
   });
 
   it('빠른 정산의 새 초안은 단위를 100원까지만 따르고 송금 횟수 설정을 쓴다', () => {

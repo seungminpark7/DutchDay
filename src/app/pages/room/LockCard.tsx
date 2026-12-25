@@ -52,7 +52,7 @@ export function LockCard({ session }: { session: RoomSession }) {
       )}
       {waiting > 0 && (
         <p role="status" className="text-sm font-semibold text-send">
-          승인 대기 지출 {waiting}건을 지출 내역에서 먼저 승인하거나 반려해 주세요.
+          승인 대기 지출 {waiting}건을 지출 내역에서 먼저 승인하거나 거절해 주세요.
         </p>
       )}
       <ErrorText>{error}</ErrorText>

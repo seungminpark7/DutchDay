@@ -53,7 +53,8 @@ export function createQuickStore(deps: QuickDependencies) {
       if (!draft.pending) {
         const problem = publishProblem(draft, title);
         if (problem) return { ok: false, message: problem };
-        draft = { ...draft, title: title.trim(), pending: planPromotion(draft, title) };
+        const pending = planPromotion(draft, title, loadRoomDefaults(deps.storage));
+        draft = { ...draft, title: title.trim(), pending };
       }
       const plan = draft.pending;
       if (!plan) return { ok: false, message: '저장할 내용이 없어요.' };

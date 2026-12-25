@@ -335,7 +335,7 @@ describe('정산 확정의 자리', () => {
   });
 });
 
-describe('승인 대기 지출 반려', () => {
+describe('승인 대기 지출 거절', () => {
   it('두 버튼 줄이 확인 물음으로 바뀌고, 취소하면 돌아온다', () => {
     const view = sampleView();
     const [first] = view.expenses;
@@ -347,15 +347,15 @@ describe('승인 대기 지출 반려', () => {
         onEdit={vi.fn()}
       />,
     );
-    click('반려: 저녁');
+    click('거절: 저녁');
     const panel = screen.getByRole('alertdialog', { name: '확인' });
-    expect(panel.textContent).toContain('이 지출을 반려할까요? 목록에서 지워져요.');
-    expect(within(panel).getByRole('button', { name: '반려하기' })).toBeTruthy();
+    expect(panel.textContent).toContain('이 지출을 거절할까요? 목록에서 지워져요.');
+    expect(within(panel).getByRole('button', { name: '거절하기' })).toBeTruthy();
     expect(query('승인: 저녁')).toBeNull();
-    expect(query('반려: 저녁')).toBeNull();
+    expect(query('거절: 저녁')).toBeNull();
     fireEvent.click(within(panel).getByRole('button', { name: '취소' }));
     expect(query('승인: 저녁')).toBeTruthy();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '반려: 저녁' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '거절: 저녁' }));
   });
 });
 

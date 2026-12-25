@@ -275,7 +275,7 @@ export function createApiClient(
     ) {
       return write('PATCH', `${roomPath(roomId)}/expenses/${expenseId}`, keys, options, body);
     },
-    /** 승인 대기 지출을 정산에 넣는다. 총무 키가 필요하다. 반려는 deleteExpense 다. */
+    /** 승인 대기 지출을 정산에 넣는다. 총무 키가 필요하다. 거절은 deleteExpense 다. */
     approveExpense(roomId: string, expenseId: string, keys: RoomKeys, options: WriteOptions) {
       return write('PATCH', `${roomPath(roomId)}/expenses/${expenseId}`, keys, options, {
         approval_status: 'approved',
