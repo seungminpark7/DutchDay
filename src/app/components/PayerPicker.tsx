@@ -12,6 +12,7 @@ export function PayerPicker({
   payerId,
   refund = false,
   blocked = null,
+  pool,
   onSingle,
   onChange,
   onEnter,
@@ -23,6 +24,8 @@ export function PayerPicker({
   refund?: boolean;
   /** 분할 결제할 수 없는 이유. 있으면 전환 버튼을 끄고 한 줄로 알린다. */
   blocked?: string | null;
+  /** 모아둔 회비가 있는 방에서만 넘긴다. 고르면 사람 대신 '회비' 칩 하나만 선택 표시한다. */
+  pool?: { readonly selected: boolean; readonly note: string; readonly onSelect: () => void };
   onSingle: (payerId: string) => void;
   onChange: (patch: Partial<PayerFields>) => void;
   onEnter: () => void;
@@ -92,13 +95,26 @@ export function PayerPicker({
         {people.map(({ id, name }) => (
           <Chip
             key={id}
-            selected={payers === null ? id === payerId : payers.some((payer) => payer.id === id)}
+            selected={
+              !pool?.selected &&
+              (payers === null ? id === payerId : payers.some((payer) => payer.id === id))
+            }
             onClick={() => pick(id)}
           >
             {name}
           </Chip>
         ))}
+        {pool && (
+          <Chip selected={pool.selected} onClick={pool.onSelect}>
+            회비
+          </Chip>
+        )}
       </div>
+      {pool?.selected && (
+        <p role="status" className="text-sm font-semibold text-accent">
+          {pool.note}
+        </p>
+      )}
       {payers !== null && payers.length > 0 && (
         <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
           {payers.map(({ id, amount }) => {

@@ -321,13 +321,7 @@ describe('지출 입력', () => {
         },
       },
     });
-    expect(appliedOptions(read, members)).toEqual([
-      '환불',
-      '회비에서',
-      'JPY',
-      '인분',
-      '혼자 먹은 것',
-    ]);
+    expect(appliedOptions(read, members)).toEqual(['환불', 'JPY', '인분', '혼자 먹은 것']);
   });
 
   it('본문이 같으면 op_id 를 다시 쓰고, 바뀌면 새로 만든다', () => {
