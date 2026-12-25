@@ -622,9 +622,11 @@ it('사진·인식 결과·접속 주소를 저장하지 않고 방의 내용도
   for (const { name } of tables.results.filter((t) => !t.name.startsWith('sqlite_'))) {
     dump += JSON.stringify((await h.db.prepare(`SELECT * FROM ${name}`).all()).results);
   }
-  for (const secret of [ip, 'pixels', btoa(String.fromCharCode(...image)), '흑돼지', '45000']) {
+  for (const secret of [ip, 'pixels', btoa(String.fromCharCode(...image)), '흑돼지']) {
     expect(dump).not.toContain(secret);
   }
+  // 금액은 홀로 있을 때만 본다. 날짜로 만드는 해시와 밀리초 시각에는 같은 숫자가 우연히 들어간다.
+  expect(dump).not.toMatch(/(?<![0-9a-f])45000(?![0-9a-f])/);
   const row = await h.db
     .prepare('SELECT entity_id, request_hash FROM write_ops WHERE room_id = ? AND op_id LIKE ?')
     .bind(client.roomId, 'ocr:%')
