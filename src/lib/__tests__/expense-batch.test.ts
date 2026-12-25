@@ -4,11 +4,13 @@ import type { CreateExpenseBody, ReceiptDraft } from '../api-types';
 import {
   addQuickExpenses,
   batchBadges,
+  batchRounds,
   batchTotal,
   editItem,
   quickBatchItems,
   roomBatchItems,
   sendBatch,
+  withRound,
 } from '../expense-batch';
 import type { AutoBatch, BatchItem, SentDrafts } from '../expense-batch';
 import { buildExpenseBody } from '../expense-form';
@@ -82,6 +84,54 @@ describe('사진에서 읽은 영수증', () => {
 
   it('금액을 아예 못 읽었으면 금액 누락만 표시한다', () => {
     expect(room(batch({ total: null, uncertain: true })).map(batchBadges)).toEqual([['금액 누락']]);
+  });
+});
+
+describe('차수 붙이기', () => {
+  const titles = (items: readonly BatchItem[], before = 0): string[] => {
+    const rounds = batchRounds(items, before);
+    return items.map((item) => withRound(item, rounds.get(item.id)).form.title);
+  };
+  const capture = room(
+    receipts(
+      { merchant: '노래방', paid_at: '2026-12-20 23:10' },
+      { merchant: '회', paid_at: '2026-12-20 21:20' },
+      { merchant: '약국', paid_at: '2026-12-20 20:00' },
+      { merchant: '삼겹살', paid_at: '2026-12-20 19:05' },
+    ),
+  );
+
+  it('최신이 위인 캡처를 오래된 순으로 놓고 차수를 붙인다', () => {
+    expect(titles(capture)).toEqual(['1차 삼겹살', '2차 약국', '3차 회', '4차 노래방']);
+    expect(at(capture, 0).time).toBe('19:05');
+  });
+
+  it('중간 건을 빼면 빈 번호 없이 다시 센다', () => {
+    const selected = capture.filter(({ form }) => form.title !== '약국');
+    expect(titles(selected)).toEqual(['1차 삼겹살', '2차 회', '3차 노래방']);
+  });
+
+  it('이미 등록한 지출 뒤로 이어 붙인다', () => {
+    expect(titles(capture.slice(0, 2), 3)).toEqual(['4차 삼겹살', '5차 약국']);
+  });
+
+  it('제목이나 차수 칸에 차수가 있으면 붙이지 않고, 순서에는 넣는다', () => {
+    const spoken = room(
+      voice(
+        { title: '고기', roundLabel: '1차', amountKrw: 1000 },
+        { title: '2차 카페', amountKrw: 1000 },
+        { title: '택시', amountKrw: 1000 },
+      ),
+    );
+    expect(titles(spoken)).toEqual(['고기', '2차 카페', '3차 택시']);
+    expect(titles(room(receipts({ merchant: '2차선 국밥' })))).toEqual(['1차 2차선 국밥']);
+  });
+
+  it('붙이지 않으면 그대로이고, 긴 제목은 상한에 맞춘다', () => {
+    const item = at(capture, 0);
+    expect(withRound(item, undefined)).toBe(item);
+    const long = withRound(editItem(item, { title: '가'.repeat(60) }), '12차').form.title;
+    expect(long).toBe(`12차 ${'가'.repeat(56)}`);
   });
 });
 

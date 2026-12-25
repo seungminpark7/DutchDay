@@ -26,6 +26,7 @@ type Receipt = {
   total: string | null;
   currency?: string;
   time?: string;
+  paid_at?: string;
   uncertain?: boolean;
 };
 /** 사진 한 장의 답: 영수증 하나, 영수증 여럿, 또는 오류. */
@@ -311,6 +312,57 @@ test('방: 결제내역 캡처 한 장의 5건에서 개인 결제 2건을 빼�
   expect(errors).toEqual([]);
 });
 
+/** 카드 앱처럼 최신이 위인 목록. */
+const NIGHT: Answer = {
+  receipts: [
+    { merchant: '노래방', total: '30000', paid_at: '2026-12-20 23:10' },
+    { merchant: '회', total: '80000', paid_at: '2026-12-20 21:20' },
+    { merchant: '개인 약국', total: '5000', paid_at: '2026-12-20 20:00' },
+    { merchant: '삼겹살', total: '60000', paid_at: '2026-12-20 19:05' },
+  ],
+};
+
+for (const place of ['방', '빠른 정산'] as const) {
+  test(`${place}: 역순 결제내역을 시간순으로 놓고 1차·2차·3차를 붙여 등록한다`, async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    let scope: Page | Locator = page;
+    if (place === '방') {
+      await roomStatus(page);
+      await fakeScan(page, '**/receipt-ocr', [NIGHT]);
+      await createRoom(page);
+      await page.reload();
+      scope = await openAdd(page);
+    } else {
+      await quickStatus(page, false);
+      await fakeScan(page, '**/api/ocr/scan', [NIGHT]);
+      await openQuick(page);
+    }
+    await pickPhotos(page, scope, 1);
+
+    const sheet = page.getByRole('dialog', { name: SHEET });
+    await expect(sheet.getByRole('checkbox', { name: '제목 앞에 1차·2차 붙이기' })).toBeChecked();
+    for (const [at, title] of ['삼겹살', '개인 약국', '회', '노래방'].entries()) {
+      await expect(card(sheet, at + 1)).toContainText(title);
+      await expect(card(sheet, at + 1).getByText(`${at + 1}차`, { exact: true })).toBeVisible();
+    }
+    await sheet.getByRole('checkbox', { name: '개인 약국 등록' }).uncheck();
+    await expect(card(sheet, 2).getByText(/^\d차$/)).toHaveCount(0);
+    await expect(card(sheet, 3).getByText('2차', { exact: true })).toBeVisible();
+    await expect(card(sheet, 4).getByText('3차', { exact: true })).toBeVisible();
+    await expectCleanLayout(page, `${place} · 차수 붙이기`);
+    await sheet.getByRole('button', { name: '3건 한 번에 등록' }).click();
+    await expect(sheet).toBeHidden();
+    for (const title of ['1차 삼겹살', '2차 회', '3차 노래방']) {
+      if (place === '방') await expect(expenseRow(page, title)).toHaveCount(1);
+      else await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
+    }
+    await expect(page.getByText('개인 약국')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
 test('빠른 정산: 사진 두 장에서 두 건씩 읽어 네 건을 한 번에 넣는다', async ({ page }) => {
   const errors = watchErrors(page);
   await quickStatus(page, false);
@@ -338,7 +390,7 @@ test('빠른 정산: 사진 두 장에서 두 건씩 읽어 네 건을 한 번�
   await expectCleanLayout(page, '빠른 정산 · 나눈 영수증');
   await sheet.getByRole('button', { name: '4건 한 번에 등록' }).click();
   await expect(page.getByRole('heading', { name: '지출 4건' })).toBeVisible();
-  await expect(page.getByText('4차 · 편의점')).toBeVisible();
+  await expect(page.getByText('4차 편의점', { exact: true }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -391,7 +443,7 @@ test('방: 여러 차수를 말해 등록하다 끊기면, 남은 건만 다시 
   });
   await sheet.getByRole('button', { name: '3건 한 번에 등록' }).click();
   await expect(sheet.getByText(/^3건 중 1건은 등록했어요\. 남은 2건은/)).toBeVisible();
-  await expect(sheet.getByRole('checkbox')).toHaveCount(2);
+  await expect(sheet.getByRole('checkbox', { name: /등록$/ })).toHaveCount(2);
   await expect(sheet.getByRole('checkbox', { name: '1차 · 고기집 등록' })).toHaveCount(0);
   await expectCleanLayout(page, '방 · 일부만 등록');
 
@@ -432,8 +484,8 @@ test('빠른 정산: 한도를 넘으면 멈추고, 읽은 영수증만 한 번�
   await sheet.getByRole('button', { name: '2건 한 번에 등록' }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByRole('heading', { name: '지출 2건' })).toBeVisible();
-  await expect(page.getByText('1차 · 고깃집')).toBeVisible();
-  await expect(page.getByText('2차 · 호텔 바')).toBeVisible();
+  await expect(page.getByText('1차 고깃집', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('2차 호텔 바', { exact: true }).first()).toBeVisible();
   await expect(page.getByRole('textbox', { name: '내용' })).toHaveValue('적던 것');
   await expectCleanLayout(page, '빠른 정산 · 등록한 뒤');
   expect(errors).toEqual([]);

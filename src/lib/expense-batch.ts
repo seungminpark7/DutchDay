@@ -8,11 +8,13 @@ import type { PatchExpenseBody, ReceiptDraft, RoomExpense, RoomMember } from './
 import { amountOf, emptySheetForm, markSent, newDraft } from './expense-form';
 import type { ExpenseDraft, SheetForm } from './expense-form';
 import { createToken } from './ids';
+import { sortByPaidAt } from './paid-order';
 import { submitExpense } from './quick';
 import type { ExpenseForm, QuickDraft, QuickMember, Result } from './quick';
 import { fillFromReceipt, fillQuickFromReceipt } from './receipt-draft';
 import type { FilledReceipt } from './receipt-draft';
 import type { ReceiptPhoto, ScannedReceipt } from './receipt-queue';
+import { TITLE_MAX } from './text';
 import { fillQuickFromVoice, fillSheetFromVoice, unknownNames } from './voice-draft';
 import type { FilledVoice, VoiceDraft, VoicePerson } from './voice-draft';
 
@@ -40,7 +42,10 @@ export interface BatchItem {
   readonly time?: string;
 }
 
-/** 건마다 빈 지출 폼에서 시작해 읽은 칸만 채운다. */
+const time = (draft: ReceiptDraft): string | undefined =>
+  draft.time ?? draft.paid_at?.slice(-5) ?? undefined;
+
+/** 건마다 빈 지출 폼에서 시작해 읽은 칸만 채운다. 영수증은 결제한 순서로 놓는다. */
 function toItems(
   batch: AutoBatch,
   empty: SheetForm,
@@ -64,11 +69,11 @@ function toItems(
     ...extra,
   });
   return batch.source === 'receipt'
-    ? batch.drafts.map((draft) =>
+    ? sortByPaidAt(batch.drafts).map((draft) =>
         item(fill.receipt(draft), draft.currency !== null && draft.currency !== 'KRW', {
           uncertain: draft.uncertain === true,
           ...(draft.photo && { photo: draft.photo }),
-          ...(draft.time && { time: draft.time }),
+          ...(time(draft) && { time: time(draft) }),
         }),
       )
     : batch.drafts.map((draft) =>
@@ -167,6 +172,40 @@ export function batchTotal(items: readonly BatchItem[]): { total: number; missin
   return { total, missing };
 }
 
+// ─── 차수 붙이기 ────────────────────────────────────────────
+
+/** '1차', '2차 회', '3 차'. '2차선'이나 '1차량'은 차수가 아니다. */
+const HAS_ROUND = /(?<!\d)\d{1,2}\s*차(?![선량원전시])/;
+
+/**
+ * 고른 건마다 제목 앞에 붙을 차수. before 건 뒤로 이어서 화면의 순서대로 센다. 제목이나 차수 칸에 이미 차수가
+ * 있는 건에는 붙이지 않지만, 순서에는 넣는다(1차, 2차를 말하고 차수 없이 말한 다음 건은 3차다).
+ */
+export function batchRounds(
+  selected: readonly BatchItem[],
+  before: number,
+): ReadonlyMap<string, string> {
+  return new Map(
+    selected.flatMap(({ id, form }, index) =>
+      form.roundLabel.trim() !== '' || HAS_ROUND.test(form.title)
+        ? []
+        : [[id, `${before + index + 1}차`] as const],
+    ),
+  );
+}
+
+/** 제목 앞에 차수를 붙인다. 제목의 상한을 넘으면 뒤를 자른다. */
+export const withRound = (item: BatchItem, round: string | undefined): BatchItem =>
+  round === undefined
+    ? item
+    : {
+        ...item,
+        form: {
+          ...item.form,
+          title: [...`${round} ${item.form.title.trim()}`].slice(0, TITLE_MAX).join('').trim(),
+        },
+      };
+
 // ─── 빠른 정산에 넣기 ───────────────────────────────────────
 
 const quickForm = (form: SheetForm): ExpenseForm => ({
@@ -182,17 +221,30 @@ const quickForm = (form: SheetForm): ExpenseForm => ({
   exact: form.exact,
 });
 
-/** 모두 넣거나, 하나라도 받을 수 없으면 아무것도 넣지 않는다. 입력 칸에 적던 한 건은 그대로 둔다. */
+/**
+ * 모두 넣거나, 하나라도 받을 수 없으면 아무것도 넣지 않는다. 입력 칸에 적던 한 건은 그대로 둔다.
+ * autoRound 를 끄면 차수 칸을 비운 건에 차수를 저절로 채우지 않는다(제목에 붙였거나 붙이지 않기로 했다).
+ */
 export function addQuickExpenses(
   draft: QuickDraft,
   forms: readonly SheetForm[],
   today: string,
+  autoRound = true,
 ): Result<QuickDraft> {
   let next = draft;
   for (const form of forms) {
     const added = submitExpense({ ...next, form: quickForm(form) }, today);
     if (!added.ok) return added;
     next = added.value;
+    if (!autoRound && form.roundLabel.trim() === '') {
+      const last = next.expenses.length - 1;
+      next = {
+        ...next,
+        expenses: next.expenses.map((item, at) =>
+          at === last ? { ...item, roundLabel: '' } : item,
+        ),
+      };
+    }
   }
   return { ok: true, value: { ...next, form: draft.form } };
 }

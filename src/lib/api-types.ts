@@ -272,6 +272,8 @@ export interface ReceiptDraft {
   date: string | null;
   /** 24시간 'HH:MM'. 여러 영수증을 구별하는 힌트로 보여 주기만 한다. */
   time?: string | null;
+  /** 결제한 때. 'YYYY-MM-DD HH:mm', 날짜를 모르면 'HH:mm'. 여러 건을 시간순으로 놓는 데만 쓴다. */
+  paid_at?: string | null;
   /** 글자가 흐리거나 잘려 금액을 잘못 읽었을 수 있다. */
   uncertain?: boolean;
   items: ReceiptItem[];

@@ -5,7 +5,14 @@
 import { ChevronDown, ChevronUp, ZoomIn } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { batchBadges, batchItemTitle, batchTotal, editItem } from '../../lib/expense-batch';
+import {
+  batchBadges,
+  batchItemTitle,
+  batchRounds,
+  batchTotal,
+  editItem,
+  withRound,
+} from '../../lib/expense-batch';
 import type { AutoBatch, BatchItem } from '../../lib/expense-batch';
 import { amountOf, splitPayBlocked } from '../../lib/expense-form';
 import type { SheetForm } from '../../lib/expense-form';
@@ -56,7 +63,7 @@ function BatchCard({
   checked,
   open,
   error,
-  roundPlaceholder,
+  round,
   amountField,
   pool,
   more,
@@ -72,7 +79,8 @@ function BatchCard({
   checked: boolean;
   open: boolean;
   error: string | undefined;
-  roundPlaceholder: string;
+  /** 등록할 때 제목 앞에 붙을 차수. */
+  round: string | undefined;
   amountField: (form: SheetForm, change: ChangeForm) => ReactNode;
   pool: PoolField | undefined;
   more: (form: SheetForm, change: ChangeForm) => ReactNode;
@@ -100,6 +108,11 @@ function BatchCard({
           onChange={(event) => onCheck(event.target.checked)}
         />
         <span className={`min-w-0 flex-1 break-words ${checked ? '' : 'text-sub'}`}>
+          {round !== undefined && (
+            <span className="mr-1.5 rounded-full bg-accent px-2 py-0.5 text-xs font-bold whitespace-nowrap text-white">
+              {round}
+            </span>
+          )}
           <span className="font-semibold">{title}</span>
           <span className="block text-sm text-sub">{summary(form, people)}</span>
         </span>
@@ -180,7 +193,7 @@ function BatchCard({
             <div className="w-24 shrink-0">
               <TextInput
                 label="차수"
-                placeholder={roundPlaceholder}
+                placeholder="1차"
                 maxLength={ROUND_LABEL_MAX}
                 value={form.roundLabel}
                 onChange={(event) => onChange({ roundLabel: event.target.value })}
@@ -247,7 +260,6 @@ export function BatchExpenseSheet({
   existing,
   blocked = null,
   hint,
-  roundPlaceholder = () => '1차',
   amountField,
   pool,
   more,
@@ -264,8 +276,6 @@ export function BatchExpenseSheet({
   /** 지금 등록할 수 없는 까닭. */
   blocked?: string | null;
   hint?: ReactNode;
-  /** 차수를 비웠을 때 저절로 붙는 이름이 있으면 그 이름. */
-  roundPlaceholder?: (index: number) => string;
   amountField: (form: SheetForm, change: ChangeForm) => ReactNode;
   pool?: PoolField;
   /** 통화, 나누기 등 부르는 쪽마다 다른 칸. */
@@ -290,7 +300,14 @@ export function BatchExpenseSheet({
     () => new Set(initial.filter(({ form }) => check(form) !== null).map(({ id }) => id)),
   );
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
+  const [progress, setProgress] = useState<{ done: number; of: number; before: number } | null>(
+    null,
+  );
+  /** 제목 앞에 차수를 붙일지. 한 건뿐이면 묻지 않고 붙이지 않는다. */
+  const [numbered, setNumbered] = useState(initial.length > 1);
+  /** 이 시트를 연 때의 지출 수와 여기서 등록한 수. 목록을 새로 받지 못해도 번호가 되돌아가지 않는다. */
+  const [startedWith] = useState(existing);
+  const [saved, setSaved] = useState(0);
   const [leaving, setLeaving] = useState(false);
   /** 사진을 크게 보는 건. */
   const [viewing, setViewing] = useState<string | null>(null);
@@ -306,6 +323,11 @@ export function BatchExpenseSheet({
   const busy = progress !== null;
   const selected = items.filter((item) => !skipped.has(item.id));
   const { total, missing } = batchTotal(selected);
+  // 등록하는 동안에는 누른 때의 번호를 그대로 보인다.
+  const before = progress
+    ? progress.before + progress.done
+    : Math.max(existing, startedWith + saved);
+  const rounds: ReadonlyMap<string, string> = numbered ? batchRounds(selected, before) : new Map();
   const viewed = items.findIndex((item) => item.id === viewing);
   const shown = items[viewed];
   const photos = new Set(initial.flatMap(({ photo }) => photo?.at ?? [])).size;
@@ -355,12 +377,14 @@ export function BatchExpenseSheet({
     running.current = true;
     setError(null);
     let done = 0;
-    setProgress({ done, of: selected.length });
+    setProgress({ done, of: selected.length, before });
     try {
-      const failure = await onRegister(selected, {
+      const outgoing = selected.map((item) => withRound(item, rounds.get(item.id)));
+      const failure = await onRegister(outgoing, {
         onSaved: (id) => {
           done += 1;
-          setProgress({ done, of: selected.length });
+          setSaved((count) => count + 1);
+          setProgress({ done, of: selected.length, before });
           setItems((current) => current.filter((item) => item.id !== id));
         },
         shouldStop: () => stopped.current,
@@ -453,7 +477,18 @@ export function BatchExpenseSheet({
           </p>
         )}
         {hint}
-        <fieldset disabled={busy} className="min-w-0">
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
+          {initial.length > 1 && (
+            <label className="flex min-h-11 items-center gap-3 font-semibold">
+              <input
+                type="checkbox"
+                className="size-6 shrink-0"
+                checked={numbered}
+                onChange={(event) => setNumbered(event.target.checked)}
+              />
+              제목 앞에 1차·2차 붙이기
+            </label>
+          )}
           <ul aria-label="지출 초안" className="flex flex-col gap-3">
             {items.map((item, index) => (
               <BatchCard
@@ -464,7 +499,7 @@ export function BatchExpenseSheet({
                 checked={!skipped.has(item.id)}
                 open={opened.has(item.id)}
                 error={errors[item.id]}
-                roundPlaceholder={roundPlaceholder(index)}
+                round={rounds.get(item.id)}
                 amountField={amountField}
                 pool={pool}
                 more={more}

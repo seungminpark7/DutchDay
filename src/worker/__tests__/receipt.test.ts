@@ -182,6 +182,7 @@ describe('정상 인식', () => {
       merchant: '제주 흑돼지',
       date: '2026-12-21',
       time: null,
+      paid_at: null,
       uncertain: false,
       items: [
         { name: '흑돼지 2인분', price: '36000' },
@@ -298,6 +299,7 @@ describe('정상 인식', () => {
       merchant: '카페 ***',
       date: null,
       time: null,
+      paid_at: null,
       uncertain: false,
       items: [{ name: '커피', price: null }],
     });
@@ -442,6 +444,35 @@ describe('카드·은행 결제내역 캡처', () => {
       { merchant: '편의점', total: '12000' },
       { merchant: '김민수', total: '30000' },
     ]);
+  });
+
+  it('결제한 때를 paid_at 으로 받고, 연도 없는 날짜를 풀 오늘(한국 날짜)을 알린다', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 25, 16));
+    const client = await newRoom();
+    await scan(client);
+    const { contents, generationConfig } = sentBody(calls[0]);
+    const prompt: string = contents[0].parts[1].text;
+    expect(prompt).toContain('Today is 2026-12-26 in Korea');
+    expect(prompt).toContain('- paid_at: when it was paid, as "YYYY-MM-DD HH:mm"');
+    const { items } = generationConfig.responseSchema.properties.receipts;
+    expect(items.properties.paid_at).toEqual({ type: 'STRING', nullable: true });
+    expect(items.required).not.toContain('paid_at');
+  });
+
+  it.each([
+    [{ paid_at: '2026-12-20 23:10' }, '2026-12-20 23:10', '2026-12-20', '23:10'],
+    [{ paid_at: '2026-12-20T23:10:59' }, '2026-12-20 23:10', '2026-12-20', '23:10'],
+    [{ paid_at: '23:10' }, '23:10', null, '23:10'],
+    [{ paid_at: '23:10', date: '2026-12-20' }, '2026-12-20 23:10', '2026-12-20', '23:10'],
+    [{ date: '2026-12-20', time: '19:05' }, '2026-12-20 19:05', '2026-12-20', '19:05'],
+    [{ paid_at: '2026-02-30 19:05' }, '19:05', null, '19:05'],
+    [{ paid_at: '2026-12-20', date: '2026-12-20' }, null, '2026-12-20', null],
+    [{ paid_at: '25:00' }, null, null, null],
+    [{ paid_at: '어제 저녁' }, null, null, null],
+    [{ paid_at: 2310 }, null, null, null],
+  ])('%j 의 결제한 때를 정리한다', async (fields, paid_at, date, time) => {
+    const { body } = await read([{ ...row('회', '50000'), ...fields }]);
+    expect(body.draft).toMatchObject({ paid_at, date, time });
   });
 
   it.each([6, 10, 20])('%i건을 화면의 순서대로 돌려준다', async (size) => {

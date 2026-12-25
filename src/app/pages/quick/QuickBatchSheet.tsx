@@ -35,7 +35,6 @@ export function QuickBatchSheet({ batch, onClose }: { batch: AutoBatch; onClose:
       initial={initial}
       people={members}
       existing={expenses.length}
-      roundPlaceholder={(index) => `${expenses.length + index + 1}차`}
       amountField={(form, change) => (
         <AmountInput
           label="금액"
@@ -62,6 +61,8 @@ export function QuickBatchSheet({ batch, onClose }: { batch: AutoBatch; onClose:
             current,
             items.map((item) => item.form),
             today,
+            // 두 건부터는 확인 시트가 제목에 차수를 붙인다.
+            initial.length < 2,
           ),
         );
         if (message === null) showToast(`지출 ${items.length}건을 넣었어요.`);

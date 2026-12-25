@@ -429,6 +429,7 @@ describe('방: 여러 건 확인', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '원본 사진' })).toBeNull());
     expect(screen.queryByText('금액 확인 필요')).toBeNull();
 
+    fireEvent.click(screen.getByRole('checkbox', { name: '제목 앞에 1차·2차 붙이기' }));
     click('3건 한 번에 등록');
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(create.mock.calls.map((call) => call[3])).toMatchObject([
@@ -463,7 +464,100 @@ describe('방: 여러 건 확인', () => {
     expect(chosen()).toBe('선택한 3건 합계 153,000원');
     click('3건 한 번에 등록');
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-    expect(create.mock.calls.map((call) => call[3].title)).toEqual(['흑돼지 식당', '카페', '택시']);
+    // 방에 지출이 2건 있어 3차부터 붙는다.
+    expect(create.mock.calls.map((call) => call[3].title)).toEqual([
+      '3차 흑돼지 식당',
+      '4차 카페',
+      '5차 택시',
+    ]);
+  });
+
+  describe('차수 붙이기', () => {
+    const TOGGLE = '제목 앞에 1차·2차 붙이기';
+    const toggle = () => screen.getByRole<HTMLInputElement>('checkbox', { name: TOGGLE });
+    const capture = (): AutoBatch => ({
+      source: 'receipt',
+      notes: [],
+      drafts: [
+        { ...receipt('노래방'), paid_at: '23:10' },
+        { ...receipt('회'), paid_at: '21:20' },
+        { ...receipt('약국'), paid_at: '20:00' },
+        { ...receipt('삼겹살'), paid_at: '19:05' },
+      ],
+    });
+    const emptyRoom = (): RoomView => ({ ...sampleView(), expenses: [] });
+    /** 카드의 차수 배지. */
+    const badges = () =>
+      screen
+        .getAllByRole('listitem', { name: /^지출 \d+$/ })
+        .map((item) => within(item).queryByText(/^\d+차$/)?.textContent ?? null);
+
+    it('역순 캡처를 시간순으로 놓고, 빼고 넣을 때마다 번호를 다시 매겨 등록한다', async () => {
+      const create = vi.spyOn(api, 'createExpense').mockResolvedValue(undefined as never);
+      const { onClose } = open(capture(), emptyRoom());
+      expect(toggle().checked).toBe(true);
+      expect(badges()).toEqual(['1차', '2차', '3차', '4차']);
+      const drug = screen.getByRole('checkbox', { name: '약국 등록' });
+      fireEvent.click(drug);
+      expect(badges()).toEqual(['1차', null, '2차', '3차']);
+      fireEvent.click(drug);
+      expect(badges()).toEqual(['1차', '2차', '3차', '4차']);
+      fireEvent.click(drug);
+      click('3건 한 번에 등록');
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      expect(create.mock.calls.map((call) => call[3])).toMatchObject([
+        { title: '1차 삼겹살', round_label: null },
+        { title: '2차 회', round_label: null },
+        { title: '3차 노래방', round_label: null },
+      ]);
+    });
+
+    it('끄면 배지가 사라지고 제목 그대로 등록한다', async () => {
+      const create = vi.spyOn(api, 'createExpense').mockResolvedValue(undefined as never);
+      open(capture(), emptyRoom());
+      fireEvent.click(toggle());
+      expect(badges()).toEqual([null, null, null, null]);
+      click('4건 한 번에 등록');
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(4));
+      expect(create.mock.calls.map((call) => call[3].title)).toEqual([
+        '삼겹살',
+        '약국',
+        '회',
+        '노래방',
+      ]);
+    });
+
+    it('중간에 끊기고 목록도 새로 받지 못해도, 남은 건은 같은 번호와 같은 요청으로 보낸다', async () => {
+      const create = vi
+        .spyOn(api, 'createExpense')
+        .mockResolvedValueOnce(undefined as never)
+        .mockRejectedValueOnce(new ApiError(400, 'BAD_RESPONSE', '멈춤'));
+      const { onClose } = open(capture(), emptyRoom());
+      click('4건 한 번에 등록');
+      await waitFor(() => expect(button('3건 한 번에 등록').disabled).toBe(false));
+      expect(badges()).toEqual(['2차', '3차', '4차']);
+      create.mockResolvedValue(undefined as never);
+      click('3건 한 번에 등록');
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      const calls = create.mock.calls;
+      expect(calls.map((call) => call[3].title)).toEqual([
+        '1차 삼겹살',
+        '2차 약국',
+        '2차 약국',
+        '3차 회',
+        '4차 노래방',
+      ]);
+      expect(calls[1]?.[2]).toBe(calls[2]?.[2]);
+    });
+
+    it('말할 때 차수를 붙인 건에는 겹쳐 붙이지 않고, 한 건뿐이면 묻지 않는다', () => {
+      open(spoken(MEAT, CAFE, { title: '택시', amountKrw: 9000 }), emptyRoom());
+      expect(badges()).toEqual([null, null, '3차']);
+      cleanup();
+      open({ ...capture(), drafts: [receipt('회')] } as AutoBatch);
+      expect(screen.queryByRole('checkbox', { name: TOGGLE })).toBeNull();
+      expect(badges()).toEqual([null]);
+    });
   });
 
   it('외화 영수증은 환율을 적어야 등록된다', async () => {
@@ -517,8 +611,25 @@ describe('빠른 정산: 여러 건 확인', () => {
     expect(stored).toContain('택시');
     expect(stored).not.toContain('비밀초안');
     expect(useQuickStore.getState().draft.expenses).toMatchObject([
-      { title: '고기', roundLabel: '1차', amountKrw: 30_000 },
-      { title: '택시', roundLabel: '2차', amountKrw: 9000 },
+      { title: '1차 고기', roundLabel: '', amountKrw: 30_000 },
+      { title: '2차 택시', roundLabel: '', amountKrw: 9000 },
+    ]);
+  });
+
+  it('차수 붙이기를 끄면 저절로 붙던 차수도 넣지 않는다', async () => {
+    const onClose = vi.fn();
+    render(
+      <QuickBatchSheet
+        batch={spoken({ title: '고기', amountKrw: 1000 }, { title: '택시', amountKrw: 1000 })}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.click(screen.getByRole('checkbox', { name: '제목 앞에 1차·2차 붙이기' }));
+    click('2건 한 번에 등록');
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(useQuickStore.getState().draft.expenses).toMatchObject([
+      { title: '고기', roundLabel: '' },
+      { title: '택시', roundLabel: '' },
     ]);
   });
 });
