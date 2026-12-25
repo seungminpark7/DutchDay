@@ -531,3 +531,21 @@ describe('전달 메시지의 계좌 넣기 기본값', () => {
     expect(toggle().getAttribute('aria-checked')).toBe('false');
   });
 });
+
+describe('전달 메시지의 지출 항목 넣기 기본값', () => {
+  const toggle = () => screen.getByRole('switch', { name: /^지출 항목 넣기/ });
+  const tab = () => (
+    <SettlementTab session={session()} onSend={vi.fn()} onPickName={vi.fn()} onRecord={vi.fn()} />
+  );
+
+  it('처음에는 켜져 있고, 꺼 두면 끈 채로 연다. 화면에서 켤 수 있다', () => {
+    const { unmount } = render(tab());
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+    unmount();
+    saveRoomDefaults(storage, { ...PLAIN_DEFAULTS, includeItems: false });
+    render(tab());
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+  });
+});

@@ -836,17 +836,21 @@ describe('새 방 기본 설정과 내 API 키', () => {
     require_approval: true,
     my_name: '김지영',
     include_pay_info: true,
+    include_items: false,
   };
   const put = (browser: Browser, body: unknown): Promise<Reply> =>
     browser.call('PUT', '/settings', body);
 
-  it('옛 화면이 계좌 넣기 항목 없이 저장하면 끈 것으로 둔다', async () => {
+  it('옛 화면이 전달 메시지 항목 없이 저장하면 계좌는 끄고 지출 항목은 켠 것으로 둔다', async () => {
     const { browser } = await member();
     const old: Partial<typeof DEFAULTS> = { ...DEFAULTS };
     delete old.include_pay_info;
+    delete old.include_items;
     expect((await put(browser, { room_defaults: old })).status).toBe(200);
     const { body } = await browser.call('GET');
-    expect(body.settings).toMatchObject({ room_defaults: { ...old, include_pay_info: false } });
+    expect(body.settings).toMatchObject({
+      room_defaults: { ...old, include_pay_info: false, include_items: true },
+    });
   });
 
   it('보낸 항목만 바꿔 다른 기기로 잇고, DB 에는 암호문만 있다', async () => {
@@ -932,6 +936,7 @@ describe('새 방 기본 설정과 내 API 키', () => {
       { room_defaults: { ...DEFAULTS, my_name: '가'.repeat(21) } },
       { room_defaults: { ...DEFAULTS, extra: 1 } },
       { room_defaults: { ...DEFAULTS, include_pay_info: 1 } },
+      { room_defaults: { ...DEFAULTS, include_items: 'false' } },
       { gemini_api_key: '' },
       { gemini_api_key: `${OWN} ${OWN}` },
       { gemini_api_key: 'k'.repeat(201) },

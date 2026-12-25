@@ -119,6 +119,7 @@ function readSettings(stored: Settings | undefined): Settings {
     room_defaults: defaults && {
       ...defaults,
       include_pay_info: defaults.include_pay_info === true,
+      include_items: defaults.include_items !== false,
     },
   };
 }
@@ -439,6 +440,7 @@ function parseDefaults(value: unknown): SyncedDefaults {
     'require_approval',
     'my_name',
     'include_pay_info',
+    'include_items',
   ]);
   return {
     rounding_unit: asOneOf(fields.rounding_unit, 'rounding_unit', [1, 10, 100, 1000]),
@@ -450,6 +452,8 @@ function parseDefaults(value: unknown): SyncedDefaults {
       fields.include_pay_info === undefined
         ? false
         : asBoolean(fields.include_pay_info, 'include_pay_info'),
+    include_items:
+      fields.include_items === undefined ? true : asBoolean(fields.include_items, 'include_items'),
   };
 }
 

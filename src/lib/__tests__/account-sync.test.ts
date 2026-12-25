@@ -642,6 +642,7 @@ describe('새 방 기본 설정과 내 API 키', () => {
       requireApproval: true,
       myName: '김지영',
       includePayInfo: true,
+      includeItems: false,
     } as const;
     phone.sync.changeRoomDefaults(custom);
     expect(phone.defaults()).toEqual(custom);
@@ -650,7 +651,12 @@ describe('새 방 기본 설정과 내 API 키', () => {
     await phone.sync.sync();
     expect(phone.sync.getSnapshot().waiting).toBe(false);
     expect(server.settings).toMatchObject({
-      room_defaults: { rounding_unit: 1000, my_name: '김지영', include_pay_info: true },
+      room_defaults: {
+        rounding_unit: 1000,
+        my_name: '김지영',
+        include_pay_info: true,
+        include_items: false,
+      },
       gemini_api_key: OWN,
     });
     expect(phone.backend.dump()).not.toContain(OWN);
@@ -673,7 +679,7 @@ describe('새 방 기본 설정과 내 API 키', () => {
     expect(laptop.ownKey()).toBe('');
   });
 
-  it('계좌 넣기 항목이 없는 예전 계정의 설정은 끈 것으로 받는다', async () => {
+  it('전달 메시지 항목이 없는 예전 계정의 설정은 계좌는 끄고 지출 항목은 켠 것으로 받는다', async () => {
     const server = new Server();
     server.settings = {
       version: 1,
@@ -689,7 +695,11 @@ describe('새 방 기본 설정과 내 API 키', () => {
     };
     const phone = device(server);
     await phone.sync.signIn('jiyoung', PASSWORD, false);
-    expect(phone.defaults()).toMatchObject({ roundingUnit: 10, includePayInfo: false });
+    expect(phone.defaults()).toMatchObject({
+      roundingUnit: 10,
+      includePayInfo: false,
+      includeItems: true,
+    });
   });
 
   it('설정이 없던 예전 계정은 이 기기의 설정을 이어 쓰고, 고르기 전에는 보내지 않는다', async () => {
@@ -726,6 +736,7 @@ describe('새 방 기본 설정과 내 API 키', () => {
       require_approval: false,
       my_name: '지영',
       include_pay_info: false,
+      include_items: true,
     });
   });
 

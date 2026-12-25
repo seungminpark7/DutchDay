@@ -281,3 +281,25 @@ export const roomStatus = (page: Page) =>
     const json = { ...((await response.json()) as object), ocr_enabled: true, voice_enabled: true };
     return route.fulfill({ response, json });
   });
+
+/**
+ * 시트의 토글마다 글자가 자기 버튼 안에 있고 다음 토글과 8px 넘게 떨어져 있는지 실제 좌표로 잰다.
+ * 시트가 넘칠 때 flex 항목이 눌리면 글자만 버튼 밖으로 나와 다음 제목에 겹친다.
+ */
+export async function expectSwitchesApart(dialog: Locator): Promise<void> {
+  const problems = await dialog.getByRole('switch').evaluateAll((switches) => {
+    const boxes = switches.map((node) => {
+      const own = node.getBoundingClientRect();
+      const text = node.querySelector('span')?.getBoundingClientRect() ?? own;
+      return { name: node.textContent?.slice(0, 20) ?? '', own, text };
+    });
+    return boxes.flatMap(({ name, own, text }, index) => {
+      const next = boxes[index + 1];
+      return [
+        ...(text.top < own.top - 0.5 || text.bottom > own.bottom + 0.5 ? [`넘침 ${name}`] : []),
+        ...(next && next.text.top - text.bottom < 8 ? [`겹침 ${name} / ${next.name}`] : []),
+      ];
+    });
+  });
+  expect(problems).toEqual([]);
+}

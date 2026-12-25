@@ -19,6 +19,7 @@ const CUSTOM: RoomDefaults = {
   requireApproval: true,
   myName: '지영',
   includePayInfo: true,
+  includeItems: false,
 };
 const FORM = { ...emptyCreateForm(), title: '제주', names: ['지영', '민수'] };
 
@@ -50,6 +51,20 @@ describe('새 방 기본 설정', () => {
     const storage = createJsonStorage(null);
     storage.write(STORAGE_KEYS.roomDefaults, { roundingUnit: 10, includePayInfo: 'true' });
     expect(loadRoomDefaults(storage).includePayInfo).toBe(false);
+  });
+
+  it('지출 항목 넣기는 처음에 켜져 있고, 끈 값만 끈다. 항목이 없는 예전 값은 켠 것이다', () => {
+    expect(PLAIN_DEFAULTS.includeItems).toBe(true);
+    const synced = toSyncedDefaults(CUSTOM);
+    expect(synced.include_items).toBe(false);
+    const old: { include_items?: boolean } & typeof synced = { ...synced };
+    delete old.include_items;
+    expect(fromSyncedDefaults(old).includeItems).toBe(true);
+    const storage = createJsonStorage(null);
+    storage.write(STORAGE_KEYS.roomDefaults, { roundingUnit: 10 });
+    expect(loadRoomDefaults(storage).includeItems).toBe(true);
+    saveRoomDefaults(storage, { ...PLAIN_DEFAULTS, includeItems: false });
+    expect(loadRoomDefaults(storage).includeItems).toBe(false);
   });
 
   it('내 기본 이름은 쓸 수 있는 것만 읽고, 새 빠른 정산의 첫 사람에 넣는다', () => {

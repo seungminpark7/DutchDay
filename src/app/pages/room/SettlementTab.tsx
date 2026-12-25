@@ -377,8 +377,10 @@ function ShareMessages({ session }: { session: RoomSession }) {
   // 손대기 전에는 새 방 기본 설정을 따른다. 계정의 설정이 늦게 와도 반영되게 useAccount 로 다시 그린다.
   useAccount();
   const [chosen, setWithAccounts] = useState<boolean | null>(null);
-  const withAccounts = chosen ?? loadRoomDefaults(storage).includePayInfo;
-  const [withItems, setWithItems] = useState(true);
+  const [chosenItems, setWithItems] = useState<boolean | null>(null);
+  const defaults = loadRoomDefaults(storage);
+  const withAccounts = chosen ?? defaults.includePayInfo;
+  const withItems = chosenItems ?? defaults.includeItems;
   const { payInfo, pending, error, retry } = usePayInfo(session, withAccounts);
   const balances = members.flatMap((member) =>
     settlement.balances.filter((row) => row.member_id === member.member_id),

@@ -27,7 +27,7 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title="새 방 기본 설정" onClose={onClose}>
       <p className="text-sm text-sub">
-        앞으로 새로 만드는 방에 적용돼요. 이미 만든 방은 바뀌지 않아요.
+        방 설정은 앞으로 새로 만드는 방에 적용돼요. 전달 메시지 기본값은 기존 방에도 바로 적용돼요.
       </p>
       <p className="text-sm text-sub">
         {signedIn
@@ -83,12 +83,26 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
         checked={value.requireApproval}
         onChange={(requireApproval) => change({ requireApproval })}
       />
-      <Switch
-        label="전달 메시지에 계좌·카카오페이 넣기"
-        description="켜 두면 단체·개인 전달 메시지를 열 때 계좌번호와 카카오페이 링크를 기본으로 포함해요. 각 화면에서 언제든 끄고 켤 수 있어요."
-        checked={value.includePayInfo}
-        onChange={(includePayInfo) => change({ includePayInfo })}
-      />
+      <section
+        aria-labelledby="message-defaults"
+        className="mt-2 flex flex-col gap-3 border-t border-line pt-4"
+      >
+        <h3 id="message-defaults" className="text-sm font-bold text-sub">
+          전달 메시지 기본값
+        </h3>
+        <Switch
+          label="전달 메시지에 계좌·카카오페이 넣기"
+          description="켜 두면 단체·개인 전달 메시지를 열 때 계좌번호와 카카오페이 링크를 기본으로 포함해요. 각 화면에서 언제든 끄고 켤 수 있어요."
+          checked={value.includePayInfo}
+          onChange={(includePayInfo) => change({ includePayInfo })}
+        />
+        <Switch
+          label="전달 메시지에 지출 항목 넣기"
+          description="켜 두면 단체 전달 메시지를 열 때 지출 내역 목록을 기본으로 포함해요. 각 화면에서 언제든 끄고 켤 수 있어요."
+          checked={value.includeItems}
+          onChange={(includeItems) => change({ includeItems })}
+        />
+      </section>
     </Sheet>
   );
 }

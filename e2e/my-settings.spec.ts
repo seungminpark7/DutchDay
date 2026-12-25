@@ -4,6 +4,7 @@ import {
   confirmIn,
   createRoom,
   expectCleanLayout,
+  expectSwitchesApart,
   FAKE_ACCOUNT,
   openSettings,
   storageDump,
@@ -62,8 +63,16 @@ test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 �
   await menu.getByRole('button', { name: '새 방 기본 설정' }).click();
   const defaults = page.getByRole('dialog', { name: '새 방 기본 설정' });
   await expect(defaults).toContainText(
-    '앞으로 새로 만드는 방에 적용돼요. 이미 만든 방은 바뀌지 않아요.',
+    '방 설정은 앞으로 새로 만드는 방에 적용돼요. 전달 메시지 기본값은 기존 방에도 바로 적용돼요.',
   );
+  const messages = defaults.getByRole('region', { name: '전달 메시지 기본값' });
+  await expect(messages.getByRole('switch')).toHaveCount(2);
+  // 주소창이 있는 휴대폰처럼 낮은 화면에서는 시트가 넘친다. 그때도 토글의 글자가 겹치지 않아야 한다.
+  const full = page.viewportSize();
+  if (!full) throw new Error('viewport');
+  await page.setViewportSize({ width: full.width, height: 664 });
+  await expectSwitchesApart(defaults);
+  await page.setViewportSize(full);
   await defaults.getByRole('button', { name: '1000원' }).click();
   await defaults.getByRole('button', { name: '올림', exact: true }).click();
   await defaults.getByRole('switch', { name: /^송금 횟수 줄이기/ }).click();

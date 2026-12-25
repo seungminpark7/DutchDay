@@ -1,5 +1,6 @@
 /**
  * 새 방을 만들 때 먼저 채우는 설정. 이미 만든 방은 바꾸지 않는다.
+ * 전달 메시지 화면의 처음 토글 상태(include*)도 함께 두며, 이 값은 이미 만든 방에도 바로 적용된다.
  *
  * 로그인하지 않았으면 이 기기에만 둔다. 로그인하면 계정과 맞추고(account-sync.ts), 연결이 없어도 쓰도록
  * accountDefaults 에 따로 적어 둔다. 계정에 저장한 적이 없으면 이 기기의 설정을 그대로 쓴다.
@@ -20,6 +21,8 @@ export interface RoomDefaults {
   readonly myName: string;
   /** 전달 메시지 화면의 '계좌번호 · 카카오페이 링크 넣기'를 켠 채로 연다. 방 설정은 아니다. */
   readonly includePayInfo: boolean;
+  /** 전달 메시지 화면의 '지출 항목 넣기'를 켠 채로 연다. 방 설정은 아니다. */
+  readonly includeItems: boolean;
 }
 
 export const PLAIN_DEFAULTS: RoomDefaults = {
@@ -29,6 +32,7 @@ export const PLAIN_DEFAULTS: RoomDefaults = {
   requireApproval: false,
   myName: '',
   includePayInfo: false,
+  includeItems: true,
 };
 
 const UNITS: readonly RoundingUnit[] = [1, 10, 100, 1000];
@@ -47,6 +51,8 @@ function parseRoomDefaults(value: unknown): RoomDefaults {
     requireApproval: value.requireApproval === true,
     myName: usableName(value.myName),
     includePayInfo: value.includePayInfo === true,
+    // 이 항목이 생기기 전의 화면은 늘 켠 채로 열었다.
+    includeItems: value.includeItems !== false,
   };
 }
 
@@ -68,6 +74,7 @@ export const toSyncedDefaults = (defaults: RoomDefaults): SyncedDefaults => ({
   require_approval: defaults.requireApproval,
   my_name: defaults.myName,
   include_pay_info: defaults.includePayInfo,
+  include_items: defaults.includeItems,
 });
 
 export const fromSyncedDefaults = (synced: SyncedDefaults): RoomDefaults =>
@@ -78,6 +85,7 @@ export const fromSyncedDefaults = (synced: SyncedDefaults): RoomDefaults =>
     requireApproval: synced.require_approval,
     myName: synced.my_name,
     includePayInfo: synced.include_pay_info,
+    includeItems: synced.include_items,
   });
 
 export const saveRoomDefaults = (storage: JsonStorage, defaults: RoomDefaults): void =>

@@ -209,3 +209,21 @@ test('새 방 기본 설정에서 켜 두면 전달 메시지가 계좌를 넣�
   await expect.poll(() => copied(page)).toContain(`국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
   expect(await copied(page)).toContain(LINK);
 });
+
+for (const includeItems of [true, false]) {
+  test(`지출 항목 넣기 기본값 ${includeItems ? '켬' : '끔'}: 전달 메시지의 처음 상태와 글에 반영한다`, async ({
+    page,
+  }) => {
+    await page.addInitScript((value) => {
+      localStorage.setItem('dutchday:room-defaults:v1', JSON.stringify({ includeItems: value }));
+    }, includeItems);
+    await setUp(page);
+    await expect(page.getByRole('switch', { name: /^지출 항목 넣기/ })).toHaveAttribute(
+      'aria-checked',
+      String(includeItems),
+    );
+    await page.getByRole('button', { name: '단톡방 전체 메시지 복사' }).click();
+    await expect.poll(() => copied(page)).toContain('제주 여행');
+    expect((await copied(page)).includes('지출 내역')).toBe(includeItems);
+  });
+}
