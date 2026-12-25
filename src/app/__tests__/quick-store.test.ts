@@ -4,7 +4,8 @@ import type { ApiClient } from '../../lib/api';
 import type { WriteResult } from '../../lib/api-types';
 import { addMember, emptyForm, submitExpense } from '../../lib/quick';
 import { createRecentRooms } from '../../lib/recent-rooms';
-import { createJsonStorage } from '../../lib/storage';
+import { PLAIN_DEFAULTS } from '../../lib/room-defaults';
+import { createJsonStorage, STORAGE_KEYS } from '../../lib/storage';
 import { memoryStore } from '../../lib/__tests__/memory';
 import { createQuickStore } from '../stores/quickStore';
 
@@ -82,6 +83,20 @@ describe('빠른 정산 스토어', () => {
     expect(api.createExpense).not.toHaveBeenCalled();
     expect(rooms.get(roomId)?.title).toBe('송년회');
   });
+
+  it.each(['roomDefaults', 'accountDefaults'] as const)(
+    '%s 의 지출 승인 설정을 켜 두면 공유 방에도 켠다',
+    async (key) => {
+      const backend = memoryStore();
+      createJsonStorage(backend).write(STORAGE_KEYS[key], {
+        ...PLAIN_DEFAULTS,
+        requireApproval: true,
+      });
+      const { api, store } = setup(backend);
+      expect((await store.getState().publish('송년회')).ok).toBe(true);
+      expect(api.createRoom.mock.calls[0]?.[2]).toMatchObject({ require_expense_approval: true });
+    },
+  );
 
   it('방 이름에 계좌번호 꼴이 있으면 보내지 않는다', async () => {
     const { api, store } = setup();
