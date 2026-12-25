@@ -43,7 +43,7 @@ describe('영수증 사진 줄이기', () => {
   it('WebP 로 압축하고 연 이미지를 닫는다', async () => {
     const tools = fakeTools();
     const result = await compressReceipt(photo, tools);
-    expect(result).toMatchObject({ mime: 'image/webp', width: 1200, height: 1600 });
+    expect(result).toMatchObject({ mime: 'image/webp', width: 1536, height: 2048 });
     expect(result.blob.size).toBeLessThanOrEqual(RECEIPT_MAX_BYTES);
     expect(tools.encode).toHaveBeenCalledTimes(1);
     expect(tools.close).toHaveBeenCalledTimes(1);
@@ -59,10 +59,23 @@ describe('영수증 사진 줄이기', () => {
     const tools = fakeTools({ bytesPerPixel: 1 });
     const result = await compressReceipt(photo, tools);
     expect(result.blob.size).toBeLessThanOrEqual(RECEIPT_MAX_BYTES);
-    expect(result.height).toBeLessThan(1600);
+    expect(result.height).toBeLessThan(2048);
     expect(tools.encode.mock.calls.slice(0, 4).map((call) => call[3])).toEqual([
-      0.8, 0.65, 0.5, 0.35,
+      0.8, 0.7, 0.6, 0.5,
     ]);
+  });
+
+  it('영수증이 나란히 찍힌 보통 사진은 긴 변을 1600px 아래로 줄이지 않는다', async () => {
+    // JPEG 3.1MP 가 품질 0.8 에서 약 750KB 인 사진.
+    const tools = fakeTools({
+      source: { width: 4000, height: 3000 },
+      bytesPerPixel: 0.3,
+      webp: false,
+    });
+    const result = await compressReceipt(photo, tools);
+    expect(result.width).toBeGreaterThanOrEqual(1600);
+    expect(result.width).toBeLessThanOrEqual(2048);
+    expect(result.blob.size).toBeLessThanOrEqual(RECEIPT_MAX_BYTES);
   });
 
   it.each([

@@ -176,18 +176,19 @@ describe('정상 인식', () => {
     const reply = await scan(client);
     expect(reply.status).toBe(200);
     expect(reply.headers.get('Cache-Control')).toBe('no-store');
-    expect(reply.body).toEqual({
-      draft: {
-        total: '45000',
-        currency: 'KRW',
-        merchant: '제주 흑돼지',
-        date: '2026-12-21',
-        items: [
-          { name: '흑돼지 2인분', price: '36000' },
-          { name: '공기밥', price: '2000' },
-        ],
-      },
-    });
+    const draft = {
+      total: '45000',
+      currency: 'KRW',
+      merchant: '제주 흑돼지',
+      date: '2026-12-21',
+      time: null,
+      uncertain: false,
+      items: [
+        { name: '흑돼지 2인분', price: '36000' },
+        { name: '공기밥', price: '2000' },
+      ],
+    };
+    expect(reply.body).toEqual({ draft, drafts: [draft] });
     const [call] = calls;
     expect(call?.url).toBe(`${GOOGLE}v1beta/models/${DEFAULT_GEMINI_MODELS[0]}:generateContent`);
     expect(new Headers(call?.init.headers).get('x-goog-api-key')).toBe(KEY);
@@ -296,8 +297,94 @@ describe('정상 인식', () => {
       currency: null,
       merchant: '카페 ***',
       date: null,
+      time: null,
+      uncertain: false,
       items: [{ name: '커피', price: null }],
     });
+  });
+});
+
+describe('사진 한 장의 여러 영수증', () => {
+  const RECEIPTS = [
+    { merchant: '고깃집', total: '120000', currency: 'KRW', time: '18:32', uncertain: false },
+    { merchant: '카페', total: '24,000원', currency: 'KRW', time: '21:05:10', uncertain: true },
+    { merchant: '택시', total: '9000', currency: 'KRW', time: '25:00', uncertain: 'x' },
+  ];
+  const read = async (text: string): Promise<Reply> => {
+    respond = () => gemini(text);
+    return scan(await newRoom());
+  };
+
+  it('영수증마다 따로, 순서대로 돌려주고 금액을 합치지 않는다', async () => {
+    const { status, body } = await read(JSON.stringify({ receipts: RECEIPTS }));
+    expect(status).toBe(200);
+    expect(body.drafts).toMatchObject([
+      { merchant: '고깃집', total: '120000', time: '18:32', uncertain: false },
+      { merchant: '카페', total: '24000', time: '21:05', uncertain: true },
+      { merchant: '택시', total: '9000', time: null, uncertain: false },
+    ]);
+    // 옛 화면은 첫 영수증만 읽는다.
+    expect(body.draft).toEqual(body.drafts[0]);
+  });
+
+  it('나누기, 합산 금지, 확인 필요 표시를 모델에 알리고 배열로 받는다', async () => {
+    await scan(await newRoom());
+    const sent = sentBody(calls[0]);
+    const prompt: string = sent.contents[0].parts[1].text;
+    for (const rule of ['NEVER add up', 'array of length 1', 'uncertain', 'HH:MM']) {
+      expect(prompt).toContain(rule);
+    }
+    const { receipts } = sent.generationConfig.responseSchema.properties;
+    expect(receipts.type).toBe('ARRAY');
+    expect(receipts.items.required).toEqual(['total', 'uncertain']);
+  });
+
+  const [one] = RECEIPTS;
+  it.each([
+    ['영수증이 하나인 배열', JSON.stringify({ receipts: [one] })],
+    ['객체 하나', JSON.stringify(one)],
+    ['receipts 에 든 객체 하나', JSON.stringify({ receipts: one })],
+    ['바깥이 배열', JSON.stringify([one])],
+    ['마크다운 펜스', `\`\`\`json\n${JSON.stringify({ receipts: [one] }, null, 2)}\n\`\`\``],
+    ['앞뒤에 붙은 말', `Here is the result:\n${JSON.stringify([one])}\nDone.`],
+  ])('%s 도 한 건으로 읽는다', async (_name, text) => {
+    const { status, body } = await read(text);
+    expect(status).toBe(200);
+    expect(body.drafts).toHaveLength(1);
+    expect(body.draft).toMatchObject({ merchant: '고깃집', total: '120000' });
+  });
+
+  it.each([
+    ['빈 배열', { receipts: [] }],
+    ['null', { receipts: null }],
+    ['읽은 것이 없는 항목', { receipts: [{ total: null, uncertain: true }, null, 'x', 3] }],
+    ['영수증이 아님', { is_receipt: false, receipts: [one] }],
+  ])('%s 이면 422', async (_name, answer) => {
+    const { status, body } = await read(JSON.stringify(answer));
+    expect(status).toBe(422);
+    expect(body.error.code).toBe('OCR_NO_RECEIPT');
+  });
+
+  it('금액이 잘못된 항목은 금액만 비우고, 읽을 것이 없는 항목은 뺀다', async () => {
+    const totals = ['-5000', '0', 'abc', '1e9', 12_000, { won: 1 }];
+    const { body } = await read(
+      JSON.stringify({
+        receipts: [...totals.map((total) => ({ merchant: '가게', total })), { total: 'abc' }],
+      }),
+    );
+    expect(body.drafts.map(({ total }: { total: unknown }) => total)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      '12000',
+      null,
+    ]);
+  });
+
+  it('같은 답을 되풀이해도 20장까지만 받는다', async () => {
+    const receipts = Array.from({ length: 50 }, () => one);
+    expect((await read(JSON.stringify({ receipts }))).body.drafts).toHaveLength(20);
   });
 });
 

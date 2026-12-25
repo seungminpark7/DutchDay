@@ -10,6 +10,8 @@ import { redactAccountNumbers } from './text';
 
 export const RECEIPT_NOTICE = '자동 인식 결과입니다. 금액을 꼭 확인해 주세요';
 
+const UNCERTAIN = '글자가 흐리거나 잘려 금액이 다를 수 있어요. 영수증과 비교해 주세요.';
+
 export interface FilledReceipt {
   /** 읽은 항목만 담는다. 읽지 못한 칸은 사용자가 적은 값이 남는다. */
   readonly patch: Partial<SheetForm>;
@@ -45,7 +47,7 @@ export function fillFromReceipt(
 ): FilledReceipt {
   const patch: { -readonly [K in keyof SheetForm]?: SheetForm[K] } = {};
   const warnings: string[] = [];
-  const { total, currency, merchant, date, items } = draft;
+  const { total, currency, merchant, date, uncertain, items } = draft;
   let unsupported = '';
 
   if (currency === null || currency === 'KRW') {
@@ -78,6 +80,8 @@ export function fillFromReceipt(
     warnings.push(`${currency}는 지원하지 않는 통화예요. 원화로 낸 금액을 적어 주세요.`);
   }
 
+  if (uncertain && total !== null) warnings.push(UNCERTAIN);
+
   const title = merchant === null ? '' : cleanTitle(merchant);
   if (title) patch.title = title;
   // 앞날의 날짜는 잘못 읽은 것이다.
@@ -91,7 +95,7 @@ export function fillFromReceipt(
  * 빠른 정산에는 내용과 원화 금액만 채운다. 외화 칸이 없으므로 외화 영수증은 금액을 비워 두고 알린다.
  * 원화 입력과 마찬가지로 읽지 못한 칸은 사용자가 적은 값이 남는다.
  */
-export function fillQuickFromReceipt({ total, currency, merchant }: ReceiptDraft): {
+export function fillQuickFromReceipt({ total, currency, merchant, uncertain }: ReceiptDraft): {
   readonly patch: Partial<Pick<ExpenseForm, 'amount' | 'title'>>;
   readonly warnings: readonly string[];
 } {
@@ -105,6 +109,7 @@ export function fillQuickFromReceipt({ total, currency, merchant }: ReceiptDraft
     if (won !== null) patch.amount = formatDigits(String(won));
     else warnings.push('금액은 읽지 못했어요. 직접 적어 주세요.');
   }
+  if (uncertain && total !== null) warnings.push(UNCERTAIN);
   const title = merchant === null ? '' : cleanTitle(merchant);
   if (title) patch.title = title;
   return { patch, warnings };

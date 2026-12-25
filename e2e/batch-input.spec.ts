@@ -21,8 +21,15 @@ test.use({ viewport: { width: 390, height: 844 } });
 
 const SHEET = '지출 여러 건 확인';
 /** 인식 API 가 차례로 돌려줄 답. */
-type Answer =
-  { merchant: string; total: string | null; currency?: string } | [number, string, string];
+type Receipt = {
+  merchant: string;
+  total: string | null;
+  currency?: string;
+  time?: string;
+  uncertain?: boolean;
+};
+/** 사진 한 장의 답: 영수증 하나, 영수증 여럿, 또는 오류. */
+type Answer = Receipt | { receipts: Receipt[] } | [number, string, string];
 
 /** 밖으로 나가려는 HTTP 요청을 막고 모은다. */
 async function blockOutside(page: Page): Promise<string[]> {
@@ -49,9 +56,15 @@ async function fakeScan(page: Page, path: string, answers: readonly Answer[], ho
       const [status, code, message] = answer;
       return route.fulfill({ status, json: { error: { code, message } } });
     }
-    return route.fulfill({
-      json: { draft: { currency: 'KRW', date: null, items: [], ...answer } },
-    });
+    const drafts = ('receipts' in answer ? answer.receipts : [answer]).map((receipt) => ({
+      currency: 'KRW',
+      date: null,
+      time: null,
+      uncertain: false,
+      items: [],
+      ...receipt,
+    }));
+    return route.fulfill({ json: { draft: drafts[0], drafts } });
   });
   return seen;
 }
@@ -151,6 +164,145 @@ test('방: 사진 한 장은 시트 없이 폼에 바로 채운다', async ({ pa
   await pickPhotos(page, add, 1);
   await expect(add.getByRole('textbox', { name: '금액', exact: true })).toHaveValue('45,000');
   await expect(page.getByRole('dialog', { name: SHEET })).toHaveCount(0);
+});
+
+test('방: 사진 한 장의 영수증 셋을 나눠, 원본과 견줘 고치고 한 번에 등록한다', async ({ page }) => {
+  const errors = watchErrors(page);
+  const outside = await blockOutside(page);
+  await roomStatus(page);
+  await fakeScan(page, '**/receipt-ocr', [
+    {
+      receipts: [
+        { merchant: '흑돼지 식당', total: '120000', time: '18:32' },
+        { merchant: '카페', total: '24000', uncertain: true },
+        { merchant: '택시', total: '9000' },
+      ],
+    },
+  ]);
+  // WebKit 은 Blob 요청 본문을 Playwright 에 알려 주지 않으므로 보낸 사진은 화면 안에서 잰다.
+  await page.addInitScript(() => {
+    const send = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      if (init?.body instanceof Blob) {
+        const { width, height } = await createImageBitmap(init.body);
+        document.documentElement.dataset.upload = JSON.stringify([width, height, init.body.size]);
+      }
+      return send(input, init);
+    };
+  });
+  await createRoom(page);
+  await page.reload();
+  const add = await openAdd(page);
+  await expect(add.getByText(/겹치지 않게 2~3장을 나란히 찍어 주세요/)).toBeVisible();
+  await expectCleanLayout(page, '방 · 영수증 안내');
+
+  // 휴대전화 사진 크기의, 글자가 빽빽한 영수증 셋.
+  const photo = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 4000;
+    canvas.height = 3000;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#8a6f52';
+    context.fillRect(0, 0, 4000, 3000);
+    for (let at = 0; at < 3; at += 1) {
+      const left = 150 + at * 1280;
+      context.fillStyle = '#fdfdf8';
+      context.fillRect(left, 100, 1150, 2800);
+      context.fillStyle = '#222';
+      context.font = '52px monospace';
+      for (let line = 0; line < 44; line += 1) {
+        context.fillText(
+          `${line * 7919} 품목 ${(line * 104729) % 99999}원`,
+          left + 40,
+          190 + line * 62,
+        );
+      }
+    }
+    return canvas.toDataURL('image/jpeg', 0.92).split(',')[1]!;
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await add.getByRole('button', { name: '사진 선택' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'three.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64') });
+
+  const sheet = page.getByRole('dialog', { name: SHEET });
+  await expect(
+    sheet.getByText('사진 1장에서 영수증 3장을 읽었어요. 금액을 꼭 확인해 주세요.'),
+  ).toBeVisible();
+  await expect(add).toBeHidden();
+  const [width = 0, , bytes = 0] = JSON.parse(
+    (await page.locator('html').getAttribute('data-upload')) ?? '[]',
+  ) as number[];
+  expect(width).toBeGreaterThanOrEqual(1600);
+  expect(width).toBeLessThanOrEqual(2048);
+  expect(bytes).toBeLessThanOrEqual(500 * 1024);
+
+  await expect(card(sheet, 1)).toContainText('1번째 사진 · 영수증 1/3 · 18:32');
+  await expect(sheet.getByText('금액 확인 필요')).toHaveCount(1);
+  await expect(card(sheet, 2).getByText('금액 확인 필요')).toBeVisible();
+  await expectCleanLayout(page, '방 · 나눈 영수증');
+
+  await card(sheet, 2).getByRole('button', { name: '카페 원본 사진 크게 보기' }).click();
+  const viewer = page.getByRole('dialog', { name: '원본 사진' });
+  const image = viewer.getByRole('img', { name: '카페 영수증 사진' });
+  // CSP 가 막지 않고 실제로 그려진다.
+  await expect
+    .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+    .toBe(width);
+  const before = (await image.boundingBox())?.width ?? 0;
+  await viewer.getByRole('button', { name: '사진 확대' }).click();
+  await expect
+    .poll(async () => ((await image.boundingBox())?.width ?? 0) / before)
+    .toBeGreaterThan(1.9);
+  // 키운 사진은 사진 칸 안에서만 움직인다.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await viewer.getByRole('textbox', { name: '금액' }).fill('21000');
+  await viewer.getByRole('button', { name: '확인했어요' }).click();
+  await expect(viewer).toBeHidden();
+  await expect(sheet.getByText('금액 확인 필요')).toHaveCount(0);
+
+  await sheet.getByRole('button', { name: '3건 한 번에 등록' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(expenseRow(page, '흑돼지 식당')).toContainText('120,000원');
+  await expect(expenseRow(page, '카페')).toContainText('21,000원');
+  await expect(expenseRow(page, '택시')).toContainText('9,000원');
+  expect(await storageDump(page)).not.toContain('blob:');
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('빠른 정산: 사진 두 장에서 두 건씩 읽어 네 건을 한 번에 넣는다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await quickStatus(page, false);
+  await fakeScan(page, '**/api/ocr/scan', [
+    {
+      receipts: [
+        { merchant: '고깃집', total: '45000' },
+        { merchant: '카페', total: '9000' },
+      ],
+    },
+    {
+      receipts: [
+        { merchant: '노래방', total: '30000' },
+        { merchant: '편의점', total: '7000' },
+      ],
+    },
+  ]);
+  await openQuick(page);
+  await expectCleanLayout(page, '빠른 정산 · 영수증 안내');
+  await pickPhotos(page, page, 2);
+  const sheet = page.getByRole('dialog', { name: SHEET });
+  await expect(sheet.getByText(/^사진 2장에서 영수증 4장을 읽었어요/)).toBeVisible();
+  await expect(card(sheet, 3)).toContainText('노래방');
+  await expect(card(sheet, 3)).toContainText('2번째 사진 · 영수증 1/2');
+  await expectCleanLayout(page, '빠른 정산 · 나눈 영수증');
+  await sheet.getByRole('button', { name: '4건 한 번에 등록' }).click();
+  await expect(page.getByRole('heading', { name: '지출 4건' })).toBeVisible();
+  await expect(page.getByText('4차 · 편의점')).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test('방: 여러 차수를 말해 등록하다 끊기면, 남은 건만 다시 등록한다', async ({ page }) => {

@@ -5,6 +5,7 @@ import {
   addQuickExpenses,
   batchBadges,
   batchTotal,
+  editItem,
   quickBatchItems,
   roomBatchItems,
   sendBatch,
@@ -43,6 +44,46 @@ const at = (items: readonly BatchItem[], index: number): BatchItem => {
   if (!item) throw new Error('없음');
   return item;
 };
+
+describe('사진에서 읽은 영수증', () => {
+  const blob = new Blob(['x']);
+  const batch = (...drafts: Partial<ReceiptDraft>[]): AutoBatch => ({
+    source: 'receipt',
+    notes: [],
+    drafts: drafts.map((patch, index) => ({
+      ...receipt(patch),
+      photo: { blob, at: 1, nth: index + 1, of: drafts.length },
+    })),
+  });
+
+  it('사진과 시각, 확인 필요 표시를 건마다 옮긴다', () => {
+    const drafts = batch({ time: '18:32' }, { uncertain: true });
+    for (const items of [
+      room(drafts),
+      quickBatchItems(drafts, { members: [{ id: 'q', name: '지영' }], today }),
+    ]) {
+      expect(items).toMatchObject([
+        { uncertain: false, time: '18:32', photo: { at: 1, nth: 1, of: 2 } },
+        { uncertain: true, photo: { blob, nth: 2 } },
+      ]);
+      expect(items.map(batchBadges)).toEqual([[], ['금액 확인 필요']]);
+      expect(at(items, 1).warnings.join()).toContain('영수증과 비교해 주세요');
+    }
+  });
+
+  it('금액을 고치면 확인한 것으로 보고, 다른 칸이나 쉼표만 바뀌면 그대로 둔다', () => {
+    const item = at(room(batch({ uncertain: true })), 0);
+    expect(editItem(item, { title: '저녁' }).uncertain).toBe(true);
+    expect(editItem(item, { amount: '12000' }).uncertain).toBe(true);
+    const edited = editItem(item, { amount: '13,000' });
+    expect(edited).toMatchObject({ uncertain: false, form: { amount: '13,000' } });
+    expect(batchBadges(edited)).toEqual([]);
+  });
+
+  it('금액을 아예 못 읽었으면 금액 누락만 표시한다', () => {
+    expect(room(batch({ total: null, uncertain: true })).map(batchBadges)).toEqual([['금액 누락']]);
+  });
+});
 
 describe('방의 초안', () => {
   it('말한 건마다 결제자와 빠진 사람을 따로 채우고, 듣지 못한 결제자는 나로 둔다', () => {

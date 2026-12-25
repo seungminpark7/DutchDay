@@ -1,18 +1,25 @@
 /**
- * 영수증 촬영이나 사진 선택 → 압축 → 인식. 사진은 이 함수 안의 메모리에만 있고, 찍은 사진은 갤러리에도
- * 남기지 않는다.
+ * 영수증 촬영이나 사진 선택 → 압축 → 인식. 사진은 메모리에만 있고, 찍은 사진은 갤러리에도 남기지 않는다.
+ * 영수증이 여럿이면 압축한 사진을 확인 시트에 넘겨 금액과 견줘 보게 하고, 시트를 닫으면 버린다.
  */
 import { Camera, Image } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../../lib/api';
-import type { ReceiptDraft } from '../../../lib/api-types';
+import type { ReceiptAnswer, ReceiptDraft } from '../../../lib/api-types';
 import {
   compressReceipt,
   MAX_RECEIPTS,
   PHOTO_INPUT,
   RECEIPT_INPUT,
 } from '../../../lib/receipt-image';
-import { receiptMessage, scanNotes, scanReceipts } from '../../../lib/receipt-queue';
+import {
+  draftsOf,
+  receiptMessage,
+  scanNotes,
+  scanReceipts,
+  withPhoto,
+} from '../../../lib/receipt-queue';
+import type { PhotoScan, ScannedReceipt } from '../../../lib/receipt-queue';
 import { canvasImageTools } from '../../image-tools';
 import { Button, ErrorText } from '../../components/ui';
 import { ocrCode } from '../../services';
@@ -31,7 +38,7 @@ export function ReceiptScan({
   onDrafts,
 }: {
   /** 압축한 사진을 인식에 보낸다. 방과 빠른 정산이 부르는 주소가 다르다. */
-  scan: (image: Blob, code: string | null) => Promise<{ draft: ReceiptDraft }>;
+  scan: (image: Blob, code: string | null) => Promise<ReceiptAnswer>;
   /** 이 서버는 사용 코드를 아는 사람에게만 인식을 연다. */
   requiresCode: boolean;
   /** 다른 입력을 받는 동안 버튼을 막는다. */
@@ -40,12 +47,12 @@ export function ReceiptScan({
   onStart: () => void;
   /** 서버가 그사이 인식을 껐다. */
   onDisabled: () => void;
-  /** 사진 한 장을 읽었다. */
+  /** 사진 한 장에서 영수증 하나를 읽었다. */
   onDraft: (draft: ReceiptDraft) => void;
   /** 사진 여러 장을 읽는 동안 true. */
   onScanning: (scanning: boolean) => void;
-  /** 사진을 두 장 이상 골라 한 장이라도 읽었다. notes 는 읽지 못한 사진의 안내다. */
-  onDrafts: (drafts: readonly ReceiptDraft[], notes: readonly string[]) => void;
+  /** 사진 한 장에 영수증이 여럿이거나, 사진을 두 장 이상 골랐다. notes 는 읽지 못한 사진의 안내다. */
+  onDrafts: (drafts: readonly ScannedReceipt[], notes: readonly string[]) => void;
 }) {
   const camera = useRef<HTMLInputElement>(null);
   const photo = useRef<HTMLInputElement>(null);
@@ -68,9 +75,9 @@ export function ReceiptScan({
     };
   }, []);
 
-  const read = async (file: File): Promise<ReceiptDraft> => {
+  const read = async (file: File): Promise<PhotoScan> => {
     const { blob } = await compressReceipt(file, canvasImageTools);
-    return (await send(blob, ocrCode.get())).draft;
+    return { blob, drafts: draftsOf(await send(blob, ocrCode.get())) };
   };
 
   /** 다시 시도해도 소용없는 오류를 처리했으면 true. */
@@ -89,9 +96,12 @@ export function ReceiptScan({
     setVerified(false);
     setError(null);
     try {
-      const draft = await read(file);
+      const result = await read(file);
       // 그 사이 시트를 닫았으면 버린다.
-      if (mounted.current) onDraft(draft);
+      if (!mounted.current) return;
+      const [draft] = result.drafts;
+      if (result.drafts.length > 1) onDrafts(withPhoto(result, 1), []);
+      else if (draft) onDraft(draft);
     } catch (caught) {
       if (!handled(caught, source, true)) setError(receiptMessage(caught));
     } finally {

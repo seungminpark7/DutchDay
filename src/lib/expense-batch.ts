@@ -12,15 +12,16 @@ import { submitExpense } from './quick';
 import type { ExpenseForm, QuickDraft, QuickMember, Result } from './quick';
 import { fillFromReceipt, fillQuickFromReceipt } from './receipt-draft';
 import type { FilledReceipt } from './receipt-draft';
+import type { ReceiptPhoto, ScannedReceipt } from './receipt-queue';
 import { fillQuickFromVoice, fillSheetFromVoice, unknownNames } from './voice-draft';
 import type { FilledVoice, VoiceDraft, VoicePerson } from './voice-draft';
 
-/** 두 건 이상을 말했거나 사진을 두 장 이상 골랐을 때의 결과. */
+/** 두 건 이상을 말했거나, 사진을 두 장 이상 골랐거나, 사진 한 장에 영수증이 여럿일 때의 결과. */
 export type AutoBatch = {
   /** 읽지 못한 사진, 상한을 넘어 뺀 건수 같은 전체 안내. */
   readonly notes: readonly string[];
 } & (
-  | { readonly source: 'receipt'; readonly drafts: readonly ReceiptDraft[] }
+  | { readonly source: 'receipt'; readonly drafts: readonly ScannedReceipt[] }
   | { readonly source: 'voice'; readonly drafts: readonly VoiceDraft[] }
 );
 
@@ -32,6 +33,11 @@ export interface BatchItem {
   readonly unknownNames: readonly string[];
   /** 외화로 읽었거나 들었다. */
   readonly foreign: boolean;
+  /** 금액을 잘못 읽었을 수 있다. 사용자가 금액을 고치면 꺼진다. */
+  readonly uncertain: boolean;
+  readonly photo?: ReceiptPhoto;
+  /** 영수증에 찍힌 시각. */
+  readonly time?: string;
 }
 
 /** 건마다 빈 지출 폼에서 시작해 읽은 칸만 채운다. */
@@ -47,24 +53,28 @@ function toItems(
   const item = (
     { patch, warnings }: FilledReceipt,
     foreign: boolean,
-    names: readonly string[] = [],
+    extra: Partial<Pick<BatchItem, 'unknownNames' | 'uncertain' | 'photo' | 'time'>> = {},
   ): BatchItem => ({
     id: createToken(),
     form: { ...empty, ...patch },
     warnings,
-    unknownNames: names,
+    unknownNames: [],
     foreign,
+    uncertain: false,
+    ...extra,
   });
   return batch.source === 'receipt'
     ? batch.drafts.map((draft) =>
-        item(fill.receipt(draft), draft.currency !== null && draft.currency !== 'KRW'),
+        item(fill.receipt(draft), draft.currency !== null && draft.currency !== 'KRW', {
+          uncertain: draft.uncertain === true,
+          ...(draft.photo && { photo: draft.photo }),
+          ...(draft.time && { time: draft.time }),
+        }),
       )
     : batch.drafts.map((draft) =>
-        item(
-          fill.voice(draft, context),
-          draft.amountKrw === null && draft.foreignAmount !== '',
-          unknownNames(draft, context),
-        ),
+        item(fill.voice(draft, context), draft.amountKrw === null && draft.foreignAmount !== '', {
+          unknownNames: unknownNames(draft, context),
+        }),
       );
 }
 
@@ -112,8 +122,27 @@ export function quickBatchItems(
   );
 }
 
+const digits = (text: string | undefined): string => (text ?? '').replace(/,/g, '');
+
+/** 카드의 칸을 고친다. 금액을 고쳤으면 사용자가 확인한 것으로 본다(자릿수 쉼표만 바뀐 것은 아니다). */
+export function editItem(item: BatchItem, patch: Partial<SheetForm>): BatchItem {
+  const checked = (['amount', 'foreign', 'billed'] as const).some(
+    (key) => patch[key] !== undefined && digits(patch[key]) !== digits(item.form[key]),
+  );
+  return {
+    ...item,
+    form: { ...item.form, ...patch },
+    uncertain: item.uncertain && !checked,
+  };
+}
+
 /** 카드에 붙이는 짧은 표시. 금액은 고치면 바로 사라지게 지금 값으로 본다. */
-export function batchBadges({ form, foreign, unknownNames: names }: BatchItem): string[] {
+export function batchBadges({
+  form,
+  foreign,
+  uncertain,
+  unknownNames: names,
+}: BatchItem): string[] {
   const missing = amountOf(form) === null;
   return [
     ...(form.currency !== '' || (foreign && missing)
@@ -121,6 +150,7 @@ export function batchBadges({ form, foreign, unknownNames: names }: BatchItem): 
       : missing
         ? ['금액 누락']
         : []),
+    ...(uncertain && (form.amount !== '' || form.foreign !== '') ? ['금액 확인 필요'] : []),
     ...(names.length > 0 ? ['미등록 이름'] : []),
   ];
 }

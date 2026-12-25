@@ -201,7 +201,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 - 순서: 방 확인 → 초대키 이상 → 키 설정(없으면 503 `OCR_DISABLED`) → 확정 여부(409 `ROOM_LOCKED`) → 사용 코드(`OCR_ACCESS_CODE`가 있을 때만, 403 `OCR_CODE_INVALID`) → 형식과 앞부분 바이트(415) → 크기(413) → 호출 상한(429 `RATE_LIMITED`) → Gemini.
 - 사진, 인식 결과, Gemini의 응답 원문은 D1·R2·로그에 남기지 않는다. 로그는 `{"event":"ocr_error","code":...}`뿐이다. 키는 `x-goog-api-key` 헤더로만 보낸다.
-- 응답은 `{ draft: { total, currency, merchant, date, items[{name, price}] } }`다. 서버가 필드마다 다시 검사하고 9자리 이상 이어지는 숫자는 가린다. 화면은 지출 폼에 채우기만 하며 저장은 사용자가 누를 때 `POST /expenses`로 한다.
+- 응답은 `{ draft, drafts: [{ total, currency, merchant, date, time, uncertain, items[{name, price}] }] }`다. `drafts`는 사진에 보이는 영수증마다 하나이고 `draft`는 그 첫 번째다(여러 건을 모르는 옛 화면용, `CLIENT_VERSION` 유지). 서버가 필드마다 다시 검사하고 9자리 이상 이어지는 숫자는 가린다. 화면은 지출 폼에 채우기만 하며 저장은 사용자가 누를 때 `POST /expenses`로 한다.
 - 화면은 코드를 저장하기 전에 `POST /api/ocr/verify`(본문 없음, `X-OCR-Passcode`)로 확인한다. 맞으면 `{ ok: true }`, 틀리면 `{ ok: false }`(둘 다 200)이며 D1과 Gemini를 쓰지 않는다. 접속 대역당 분당 5회(`OCR_VERIFY_RATE_LIMITER`)까지다.
 - 사용 코드는 해시끼리 상수 시간으로 비교한다. 틀린 코드는 본문을 읽기 전에 거부하므로 D1 기록과 Gemini 한도를 쓰지 않는다.
 - 모델 폴백은 `src/worker/gemini.ts`다. 요청 본문(base64)은 한 번만 만들어 모든 시도가 같이 쓰고, 호출 상한도 한 번만 센다. 규칙과 설정은 `docs/DEPLOY_0C.md` §5.3.
@@ -209,6 +209,9 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - **방 없는 인식**(빠른 정산): `POST /api/ocr/scan`은 방 확인·키·확정 여부만 빼고 `receipt-ocr`과 같은 함수(`routes/receipt.ts`의 `recognize`)를 거친다. 본문과 응답 형식도 같다. 화면은 내용과 원화 금액만 채우며 외화 영수증은 금액을 비워 두고 알린다.
 - `GET /api/ocr/status`는 `{ ocr_enabled, voice_enabled, ocr_requires_code }`만 돌려준다. `voice_enabled`는 `ocr_enabled`처럼 키 설정 여부이며 방 조회에도 있다. 빠른 정산이 버튼을 보일지 정하며 D1과 Gemini를 쓰지 않는다.
 
+- **사진 한 장의 여러 영수증**: 모델에 영수증마다 따로 적고 금액을 합치지 말라고 지시하고 `receipts` 배열로 받는다. 모델이 객체 하나, 바깥이 배열인 답, 마크다운 펜스가 섞인 답을 보내도 배열로 맞춘다(`toDrafts`, `parseAnswer`). 읽은 것이 없는 항목은 빼고 20장까지만 받으며, 하나도 없으면 422 `OCR_NO_RECEIPT`다. 한 건이면 지출 폼에 바로 채우고 두 건부터는 §10.6의 시트를 연다. 옛 화면은 첫 영수증만 채운다.
+- **확인 필요**: 글자가 흐리거나 잘려 금액이 불확실하면 `uncertain`이 `true`다. 화면은 안내와 '금액 확인 필요' 표시만 하며 등록을 막지 않는다. `time`(`HH:MM`)은 영수증을 구별하는 힌트로 보여 주기만 하고 저장하지 않는다.
+- **사진 크기**: 화면은 긴 변을 2048px까지 줄이고 WebP(지원하지 않으면 JPEG) 품질을 0.8에서 0.5까지 낮춘다. 그래도 500KB를 넘으면 크기를 0.8배씩 줄인다(`src/lib/receipt-image.ts`).
 - **여러 장**: 화면은 갤러리에서 한 번에 5장까지 고르게 하고, 한 요청에 묶지 않고 장마다 압축해 같은 API를 차례로 부른다(`src/lib/receipt-queue.ts`). 요청당 CPU 상한(10ms)과 §10.2의 호출 상한이 한 장일 때와 같다. 한 장의 실패(422·502 등)는 건너뛰고, 다음 장도 실패할 오류(401·403·404·409·426·429, `OCR_DISABLED`, `GEMINI_KEY_INVALID`)나 사용자의 취소면 남은 장을 보내지 않는다. 이미 읽은 초안은 버리지 않고 §10.6의 시트로 넘긴다.
 
 ### 10.2 호출 상한
@@ -260,6 +263,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 `src/app/components/BatchExpenseSheet.tsx`를 방(`RoomBatchSheet`)과 빠른 정산(`QuickBatchSheet`)이 함께 쓴다. 규칙은 `src/lib/expense-batch.ts`다. 서버 API와 D1 스키마는 바꾸지 않았다.
 
 - 초안은 메모리에만 있다. 새로고침하면 사라지며, 닫을 때 한 번 더 묻는다.
+- 영수증은 사진의 순서대로, 사진 안에서는 읽은 순서대로 한 목록에 이어 붙인다. 카드마다 어느 사진의 몇 번째 영수증인지 보이고, 누르면 사진을 키워 보며 금액을 고친다. 사진은 인식에 보낸 압축본이며 시트를 닫을 때까지 메모리에만 있다.
 - 고른 건을 모두 지출 폼과 같은 함수(`buildExpenseBody`, `submitExpense`)로 확인하고, 하나라도 받을 수 없으면 아무것도 보내지 않는다.
 - 방은 기존 `POST /expenses`를 건마다 다른 `X-Op-Id`로 차례로 부르고 실패한 곳에서 멈춘다. 등록한 건은 시트에서 빠진다. 다시 누르면 본문이 그대로인 건은 같은 `X-Op-Id`로, 고친 건은 같은 `expense_id`로 보내므로 응답만 잃은 건도 두 번 등록되지 않는다.
 - 빠른 정산은 모두 한 번에 넣거나 아무것도 넣지 않는다.

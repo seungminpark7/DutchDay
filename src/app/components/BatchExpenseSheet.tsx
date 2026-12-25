@@ -2,10 +2,10 @@
  * 인식한 지출 여러 건을 한 화면에서 고치고, 고른 것만 한 번에 등록한다. 방과 빠른 정산이 함께 쓴다.
  * 등록하는 방법과 통화·나누기 같은 나머지 칸은 부르는 쪽이 넘긴다.
  */
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, ZoomIn } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { batchBadges, batchItemTitle, batchTotal } from '../../lib/expense-batch';
+import { batchBadges, batchItemTitle, batchTotal, editItem } from '../../lib/expense-batch';
 import type { AutoBatch, BatchItem } from '../../lib/expense-batch';
 import { amountOf, splitPayBlocked } from '../../lib/expense-form';
 import type { SheetForm } from '../../lib/expense-form';
@@ -15,6 +15,7 @@ import { ROUND_LABEL_MAX, TITLE_MAX } from '../../lib/text';
 import { ConfirmButton, ConfirmPanel } from './Confirm';
 import { PayerPicker } from './PayerPicker';
 import type { PoolChoice } from './PayerPicker';
+import { PhotoImage, photoLabel, PhotoSheet } from './ReceiptPhoto';
 import { Sheet } from './Sheet';
 import { Button, Chip, ErrorText, TextInput, Won } from './ui';
 
@@ -63,6 +64,7 @@ function BatchCard({
   onOpen,
   onChange,
   onRemove,
+  onPhoto,
 }: {
   item: BatchItem;
   index: number;
@@ -78,8 +80,9 @@ function BatchCard({
   onOpen: () => void;
   onChange: ChangeForm;
   onRemove: () => void;
+  onPhoto: () => void;
 }) {
-  const { form, warnings } = item;
+  const { form, warnings, photo, time } = item;
   const title = batchItemTitle(item, index);
   const amount = amountOf(form);
   const badges = batchBadges(item);
@@ -126,6 +129,28 @@ function BatchCard({
         </p>
       )}
       <ErrorText>{error}</ErrorText>
+      {photo && (
+        <button
+          type="button"
+          aria-label={`${title} 원본 사진 크게 보기`}
+          className="flex min-h-14 items-center gap-3 rounded-xl bg-page p-1.5 text-left"
+          onClick={onPhoto}
+        >
+          <PhotoImage
+            blob={photo.blob}
+            alt=""
+            className="size-11 shrink-0 rounded-lg object-cover"
+          />
+          <span className="min-w-0 flex-1 text-sm text-sub">
+            {photoLabel(photo)}
+            {time !== undefined && ` · ${time}`}
+          </span>
+          <span className="flex shrink-0 items-center gap-1 pr-2 text-sm font-semibold text-accent">
+            <ZoomIn aria-hidden size={18} />
+            크게 보기
+          </span>
+        </button>
+      )}
       <div className="flex flex-wrap gap-2">
         <ConfirmButton
           before={
@@ -267,6 +292,8 @@ export function BatchExpenseSheet({
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
   const [leaving, setLeaving] = useState(false);
+  /** 사진을 크게 보는 건. */
+  const [viewing, setViewing] = useState<string | null>(null);
   const running = useRef(false);
   const stopped = useRef(false);
   useEffect(() => {
@@ -279,6 +306,9 @@ export function BatchExpenseSheet({
   const busy = progress !== null;
   const selected = items.filter((item) => !skipped.has(item.id));
   const { total, missing } = batchTotal(selected);
+  const viewed = items.findIndex((item) => item.id === viewing);
+  const shown = items[viewed];
+  const photos = new Set(initial.flatMap(({ photo }) => photo?.at ?? [])).size;
 
   const toggle = (set: ReadonlySet<string>, id: string, on: boolean): ReadonlySet<string> => {
     const next = new Set(set);
@@ -295,11 +325,7 @@ export function BatchExpenseSheet({
   const change = (id: string, patch: Partial<SheetForm>): void => {
     if (running.current) return;
     clearError(id);
-    setItems((current) =>
-      current.map((item) =>
-        item.id === id ? { ...item, form: { ...item.form, ...patch } } : item,
-      ),
-    );
+    setItems((current) => current.map((item) => (item.id === id ? editItem(item, patch) : item)));
   };
   const remove = (id: string): void => {
     const rest = items.filter((item) => item.id !== id);
@@ -363,95 +389,108 @@ export function BatchExpenseSheet({
   };
 
   return (
-    <Sheet
-      title="지출 여러 건 확인"
-      animateClose={false}
-      onClose={close}
-      footer={
-        <>
-          <ErrorText>{error}</ErrorText>
-          {leaving && (
-            <ConfirmPanel
-              question={
-                progress
-                  ? `등록하는 중이에요. 여기서 그만할까요? 이미 등록한 ${progress.done}건은 남아요.`
-                  : `등록하지 않은 지출 ${items.length}건이 사라져요. 닫을까요?`
-              }
-              confirmLabel={busy ? '그만하기' : '닫기'}
-              cancelLabel="계속 확인하기"
-              onCancel={() => setLeaving(false)}
-              onConfirm={onClose}
-            />
-          )}
-          <p role="status" aria-label="선택한 지출" className="font-semibold">
-            {progress ? (
-              `${Math.min(progress.done + 1, progress.of)}/${progress.of}건 등록 중…`
-            ) : (
-              <>
-                선택한 {selected.length}건 합계 <Won amount={total} />
-                {missing > 0 && (
-                  <span className="text-sm text-send"> · 금액 없는 {missing}건 빼고</span>
-                )}
-              </>
+    <>
+      <Sheet
+        title="지출 여러 건 확인"
+        animateClose={false}
+        onClose={close}
+        footer={
+          <>
+            <ErrorText>{error}</ErrorText>
+            {leaving && (
+              <ConfirmPanel
+                question={
+                  progress
+                    ? `등록하는 중이에요. 여기서 그만할까요? 이미 등록한 ${progress.done}건은 남아요.`
+                    : `등록하지 않은 지출 ${items.length}건이 사라져요. 닫을까요?`
+                }
+                confirmLabel={busy ? '그만하기' : '닫기'}
+                cancelLabel="계속 확인하기"
+                onCancel={() => setLeaving(false)}
+                onConfirm={onClose}
+              />
             )}
-          </p>
-          <Button
-            variant="primary"
-            disabled={busy || blocked !== null || selected.length === 0}
-            onClick={() => void register()}
-          >
-            {busy ? '등록 중…' : `${selected.length}건 한 번에 등록`}
-          </Button>
-        </>
-      }
-    >
-      <p role="status" className="font-semibold">
-        {source === 'voice'
-          ? `말한 내용에서 지출 ${initial.length}건을 찾았어요. 금액과 사람을 확인해 주세요.`
-          : `영수증 ${initial.length}장을 읽었어요. 금액을 꼭 확인해 주세요.`}
-      </p>
-      {notes.length > 0 && (
-        <ul
-          aria-label="읽지 못한 내용"
-          className="flex flex-col gap-1 rounded-xl border border-send p-3 text-sm font-semibold break-words text-send"
-        >
-          {notes.map((note) => (
-            <li key={note}>{note}</li>
-          ))}
-        </ul>
-      )}
-      {blocked !== null && (
-        <p role="alert" className="font-semibold text-accent">
-          {blocked}
+            <p role="status" aria-label="선택한 지출" className="font-semibold">
+              {progress ? (
+                `${Math.min(progress.done + 1, progress.of)}/${progress.of}건 등록 중…`
+              ) : (
+                <>
+                  선택한 {selected.length}건 합계 <Won amount={total} />
+                  {missing > 0 && (
+                    <span className="text-sm text-send"> · 금액 없는 {missing}건 빼고</span>
+                  )}
+                </>
+              )}
+            </p>
+            <Button
+              variant="primary"
+              disabled={busy || blocked !== null || selected.length === 0}
+              onClick={() => void register()}
+            >
+              {busy ? '등록 중…' : `${selected.length}건 한 번에 등록`}
+            </Button>
+          </>
+        }
+      >
+        <p role="status" className="font-semibold">
+          {source === 'voice'
+            ? `말한 내용에서 지출 ${initial.length}건을 찾았어요. 금액과 사람을 확인해 주세요.`
+            : `${photos > 0 && photos !== initial.length ? `사진 ${photos}장에서 ` : ''}영수증 ${initial.length}장을 읽었어요. 금액을 꼭 확인해 주세요.`}
         </p>
+        {notes.length > 0 && (
+          <ul
+            aria-label="읽지 못한 내용"
+            className="flex flex-col gap-1 rounded-xl border border-send p-3 text-sm font-semibold break-words text-send"
+          >
+            {notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        )}
+        {blocked !== null && (
+          <p role="alert" className="font-semibold text-accent">
+            {blocked}
+          </p>
+        )}
+        {hint}
+        <fieldset disabled={busy} className="min-w-0">
+          <ul aria-label="지출 초안" className="flex flex-col gap-3">
+            {items.map((item, index) => (
+              <BatchCard
+                key={item.id}
+                item={item}
+                index={index}
+                people={people}
+                checked={!skipped.has(item.id)}
+                open={opened.has(item.id)}
+                error={errors[item.id]}
+                roundPlaceholder={roundPlaceholder(index)}
+                amountField={amountField}
+                pool={pool}
+                more={more}
+                onCheck={(checked) => {
+                  clearError(item.id);
+                  setSkipped(toggle(skipped, item.id, !checked));
+                }}
+                onOpen={() => setOpened(toggle(opened, item.id, !opened.has(item.id)))}
+                onChange={(patch) => change(item.id, patch)}
+                onRemove={() => remove(item.id)}
+                onPhoto={() => setViewing(item.id)}
+              />
+            ))}
+          </ul>
+        </fieldset>
+      </Sheet>
+      {shown?.photo && (
+        <PhotoSheet
+          photo={shown.photo}
+          title={batchItemTitle(shown, viewed)}
+          form={shown.form}
+          amountField={amountField}
+          onChange={(patch) => change(shown.id, patch)}
+          onClose={() => setViewing(null)}
+        />
       )}
-      {hint}
-      <fieldset disabled={busy} className="min-w-0">
-        <ul aria-label="지출 초안" className="flex flex-col gap-3">
-          {items.map((item, index) => (
-            <BatchCard
-              key={item.id}
-              item={item}
-              index={index}
-              people={people}
-              checked={!skipped.has(item.id)}
-              open={opened.has(item.id)}
-              error={errors[item.id]}
-              roundPlaceholder={roundPlaceholder(index)}
-              amountField={amountField}
-              pool={pool}
-              more={more}
-              onCheck={(checked) => {
-                clearError(item.id);
-                setSkipped(toggle(skipped, item.id, !checked));
-              }}
-              onOpen={() => setOpened(toggle(opened, item.id, !opened.has(item.id)))}
-              onChange={(patch) => change(item.id, patch)}
-              onRemove={() => remove(item.id)}
-            />
-          ))}
-        </ul>
-      </fieldset>
-    </Sheet>
+    </>
   );
 }

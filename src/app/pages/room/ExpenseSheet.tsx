@@ -326,6 +326,8 @@ export function ExpenseSheet({
           onVoice={applyVoice}
           onScanning={setScanning}
           onBatch={(batch) => {
+            // 저장하는 중이면 한 건을 채울 때처럼 버린다.
+            if (running.current) return;
             // 적던 한 건은 남겨 두어 다음에 '지출 추가'를 누르면 이어서 적는다.
             drafts.close(target, true);
             onBatch(batch);

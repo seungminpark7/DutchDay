@@ -19,12 +19,14 @@ export const PHOTO_INPUT = { type: 'file', accept: 'image/*', multiple: true } a
 /** 한 번에 읽는 사진 수. 서버의 분당 호출 상한(OCR_LIMITS)과 같다. */
 export const MAX_RECEIPTS = 5;
 
-/** 긴 변의 픽셀. 영수증 글자를 읽을 수 있으면서 작은 크기다. */
-export const RECEIPT_MAX_EDGE = 1600;
+/** 긴 변의 픽셀. 사진 한 장에 영수증 2~3장이 나란히 있어도 작은 숫자를 읽을 수 있는 크기다. */
+export const RECEIPT_MAX_EDGE = 2048;
 export const RECEIPT_MAX_BYTES = 500 * 1024;
 /** 휴대전화 원본 사진보다 넉넉한 상한. */
 export const RECEIPT_MAX_SOURCE_BYTES = 30 * 1024 * 1024;
-const QUALITIES = [0.8, 0.65, 0.5, 0.35];
+/** 이보다 낮추면 숫자의 테두리가 뭉개지므로, 품질 대신 크기를 줄인다. */
+const QUALITIES = [0.8, 0.7, 0.6, 0.5];
+const EDGE_STEP = 0.8;
 const MIN_EDGE = 640;
 
 export type ReceiptMime = 'image/webp' | 'image/jpeg';
@@ -86,7 +88,7 @@ export async function compressReceipt<T extends ReceiptSource>(
   try {
     if (!(image.width > 0 && image.height > 0)) throw new ReceiptError('UNREADABLE');
     let mime: ReceiptMime = 'image/webp';
-    for (let edge = maxEdge; ; edge = Math.max(MIN_EDGE, Math.round(edge * 0.75))) {
+    for (let edge = maxEdge; ; edge = Math.max(MIN_EDGE, Math.round(edge * EDGE_STEP))) {
       const size = fitSize(image, edge);
       for (const quality of QUALITIES) {
         let blob = await tools.encode(image, size, mime, quality);

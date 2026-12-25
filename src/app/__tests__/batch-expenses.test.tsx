@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /** 여러 장의 영수증을 차례로 읽는 화면과, 여러 건을 한 번에 확인해 등록하는 시트. */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
-import type { ReceiptDraft, RoomView } from '../../lib/api-types';
+import type { ReceiptAnswer, ReceiptDraft, RoomView } from '../../lib/api-types';
 import type { AutoBatch } from '../../lib/expense-batch';
 import { MAX_EXPENSES } from '../../lib/quick';
 import { STORAGE_KEYS } from '../../lib/storage';
@@ -23,8 +23,21 @@ vi.mock('../image-tools', () => ({
   },
 }));
 
+/** jsdom 에는 Blob 주소가 없다. 열린 주소를 세어 닫히는지 본다. */
+const urls = new Set<string>();
+beforeEach(() => {
+  let made = 0;
+  URL.createObjectURL = () => {
+    const url = `blob:photo-${(made += 1)}`;
+    urls.add(url);
+    return url;
+  };
+  URL.revokeObjectURL = (url) => urls.delete(url);
+});
+
 afterEach(() => {
   cleanup();
+  expect(urls.size).toBe(0);
   vi.restoreAllMocks();
   useQuickStore.getState().reset();
   window.localStorage.clear();
@@ -41,7 +54,7 @@ const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('b
 const click = (name: string | RegExp) => fireEvent.click(button(name));
 
 describe('갤러리에서 여러 장 고르기', () => {
-  const open = (scan: () => Promise<{ draft: ReceiptDraft }>) => {
+  const open = (scan: () => Promise<ReceiptAnswer>) => {
     const spies = { onReceipt: vi.fn(), onBatch: vi.fn(), onScanning: vi.fn() };
     const view = render(
       <AutoFill
@@ -77,6 +90,49 @@ describe('갤러리에서 여러 장 고르기', () => {
     pick(GALLERY, 1);
     await waitFor(() => expect(onReceipt).toHaveBeenCalledWith(draft));
     expect(onBatch).not.toHaveBeenCalled();
+  });
+
+  it.each([GALLERY, '영수증 사진'])(
+    '%s: 한 장에서 영수증이 여럿 나오면 폼 대신 확인 시트로 넘긴다',
+    async (input) => {
+      const drafts = [receipt('고깃집'), { ...receipt('카페'), uncertain: true }];
+      const { onReceipt, onBatch } = open(() => Promise.resolve({ draft: drafts[0]!, drafts }));
+      pick(input, 1);
+      await waitFor(() => expect(onBatch).toHaveBeenCalledOnce());
+      expect(onReceipt).not.toHaveBeenCalled();
+      const batch = onBatch.mock.calls[0]?.[0] as AutoBatch;
+      expect(batch).toMatchObject({
+        source: 'receipt',
+        notes: [],
+        drafts: [
+          { merchant: '고깃집', photo: { at: 1, nth: 1, of: 2 } },
+          { merchant: '카페', uncertain: true, photo: { at: 1, nth: 2, of: 2 } },
+        ],
+      });
+      // 원본이 아니라 인식에 보낸 압축본이다.
+      expect(batch.source === 'receipt' && batch.drafts[0]?.photo?.blob.type).toBe('image/webp');
+    },
+  );
+
+  it('사진 두 장에서 두 건씩 나오면 고른 순서대로 네 건을 한 시트에 모은다', async () => {
+    const answer = (...names: string[]): ReceiptAnswer => {
+      const drafts = names.map((name) => receipt(name));
+      return { draft: drafts[0]!, drafts };
+    };
+    const scan = vi
+      .fn<() => Promise<ReceiptAnswer>>()
+      .mockResolvedValueOnce(answer('a1', 'a2'))
+      .mockResolvedValueOnce(answer('b1', 'b2'));
+    const { onBatch } = open(scan);
+    pick(GALLERY, 2);
+    await waitFor(() => expect(onBatch).toHaveBeenCalledOnce());
+    const { drafts } = onBatch.mock.calls[0]?.[0] as { drafts: ReceiptDraft[] };
+    expect(drafts.map(({ merchant }) => merchant)).toEqual(['a1', 'a2', 'b1', 'b2']);
+  });
+
+  it('나란히 찍어도 나눠 읽는다고 안내한다', () => {
+    open(() => Promise.reject(new Error()));
+    expect(screen.getByText(/겹치지 않게 2~3장을 나란히 찍어 주세요/)).toBeTruthy();
   });
 
   it('6장을 고르면 5장만 차례로 읽고, 진행을 보이며 다른 입력을 막는다', async () => {
@@ -339,6 +395,46 @@ describe('방: 여러 건 확인', () => {
         false,
       ),
     );
+  });
+
+  it('사진에서 나눈 영수증을 원본과 견줘 금액을 고친 뒤 한 번에 등록한다', async () => {
+    const create = vi.spyOn(api, 'createExpense').mockResolvedValue(undefined as never);
+    const blob = new Blob(['x'], { type: 'image/webp' });
+    const photo = (nth: number) => ({ photo: { blob, at: 1, nth, of: 3 } });
+    const { onClose } = open({
+      source: 'receipt',
+      notes: [],
+      drafts: [
+        { ...receipt('고깃집', '120000'), time: '18:32', ...photo(1) },
+        { ...receipt('카페', '24000'), uncertain: true, ...photo(2) },
+        { ...receipt('택시', '9000'), ...photo(3) },
+      ],
+    });
+    expect(
+      screen.getByText('사진 1장에서 영수증 3장을 읽었어요. 금액을 꼭 확인해 주세요.'),
+    ).toBeTruthy();
+    expect(card(1).getByText('1번째 사진 · 영수증 1/3 · 18:32')).toBeTruthy();
+    expect(screen.getAllByText('금액 확인 필요')).toHaveLength(1);
+    expect(card(2).getByText('금액 확인 필요')).toBeTruthy();
+
+    click('카페 원본 사진 크게 보기');
+    const viewer = within(screen.getByRole('dialog', { name: '원본 사진' }));
+    const image = viewer.getByRole<HTMLImageElement>('img', { name: '카페 영수증 사진' });
+    expect(image.src).toMatch(/^blob:/);
+    fireEvent.click(viewer.getByRole('button', { name: '사진 확대' }));
+    expect(viewer.getByRole('status').textContent).toBe('200%');
+    fireEvent.change(viewer.getByRole('textbox', { name: '금액' }), { target: { value: '21000' } });
+    fireEvent.click(viewer.getByRole('button', { name: '확인했어요' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '원본 사진' })).toBeNull());
+    expect(screen.queryByText('금액 확인 필요')).toBeNull();
+
+    click('3건 한 번에 등록');
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(create.mock.calls.map((call) => call[3])).toMatchObject([
+      { title: '고깃집', amount_krw: 120_000 },
+      { title: '카페', amount_krw: 21_000 },
+      { title: '택시', amount_krw: 9000 },
+    ]);
   });
 
   it('외화 영수증은 환율을 적어야 등록된다', async () => {
