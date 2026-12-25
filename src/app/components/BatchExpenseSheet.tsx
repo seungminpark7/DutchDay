@@ -435,7 +435,7 @@ export function BatchExpenseSheet({
         <p role="status" className="font-semibold">
           {source === 'voice'
             ? `말한 내용에서 지출 ${initial.length}건을 찾았어요. 금액과 사람을 확인해 주세요.`
-            : `${photos > 0 && photos !== initial.length ? `사진 ${photos}장에서 ` : ''}영수증 ${initial.length}장을 읽었어요. 금액을 꼭 확인해 주세요.`}
+            : `${photos > 0 && photos !== initial.length ? `사진 ${photos}장에서 ` : ''}지출 ${initial.length}건을 읽었어요. 금액을 꼭 확인해 주세요.`}
         </p>
         {notes.length > 0 && (
           <ul

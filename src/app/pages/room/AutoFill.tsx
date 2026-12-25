@@ -95,8 +95,9 @@ export function AutoFill({
         )}
       </div>
       <p className="text-sm leading-relaxed text-sub">
-        영수증이 여러 장이면 사진을 {MAX_RECEIPTS}장까지 한 번에 고르거나, 겹치지 않게 2~3장을
-        나란히 찍어 주세요. 자동으로 나눠서 읽어요.
+        영수증 사진이나 카드·은행 결제내역 캡처를 올리면 자동으로 나눠서 읽어요. 사진은{' '}
+        {MAX_RECEIPTS}장까지 한 번에 고를 수 있고, 영수증은 겹치지 않게 2~3장을 나란히 찍어도 돼요.
+        모임 외 항목은 확인 화면에서 뺄 수 있어요.
       </p>
       <p className="text-xs leading-relaxed text-sub">
         사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요. 촬영 시 카드번호

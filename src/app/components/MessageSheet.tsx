@@ -15,10 +15,6 @@ interface Draft {
   readonly value: string;
 }
 
-/** 글칸과 높이를 재는 사본이 같은 곳에서 줄을 바꾸도록 함께 쓴다. */
-const TEXT_BOX =
-  'col-start-1 row-start-1 min-w-0 rounded-xl border p-3 text-base whitespace-pre-wrap break-words';
-
 export function MessageSheet({
   title,
   text,
@@ -84,6 +80,7 @@ export function MessageSheet({
     <Sheet
       title={title}
       onClose={onClose}
+      fill
       footer={
         <>
           <p role="status" className="text-sm text-sub empty:hidden">
@@ -135,20 +132,14 @@ export function MessageSheet({
           고치는 동안 정산 내용이 바뀌었어요. '원래대로'를 누르면 새 글이 나와요.
         </p>
       )}
-      {/* 사본이 글의 높이를 만들어 글칸이 함께 자란다. 스크롤은 시트 본문 하나만 생긴다. */}
-      <div className="grid grid-cols-1">
-        <div aria-hidden className={`${TEXT_BOX} invisible min-h-48 border-transparent`}>
-          {`${value} `}
-        </div>
-        <textarea
-          aria-label="보낼 메시지"
-          rows={1}
-          value={value}
-          readOnly={pending}
-          className={`${TEXT_BOX} resize-none overflow-hidden border-line bg-card`}
-          onChange={(event) => edit(event.target.value)}
-        />
-      </div>
+      {/* 남는 높이를 글칸이 채우고 글은 그 안에서만 스크롤한다. 키보드로 화면이 낮아져도 min-h 는 남긴다. */}
+      <textarea
+        aria-label="보낼 메시지"
+        value={value}
+        readOnly={pending}
+        className="min-h-24 flex-1 resize-none overflow-y-auto overscroll-contain rounded-xl border border-line bg-card p-3 text-base"
+        onChange={(event) => edit(event.target.value)}
+      />
     </Sheet>
   );
 }

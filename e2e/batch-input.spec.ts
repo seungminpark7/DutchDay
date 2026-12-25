@@ -109,7 +109,7 @@ test('방: 영수증 여러 장을 차례로 읽어 고치고, 고른 것만 한
   await pickPhotos(page, add, 6);
 
   const sheet = page.getByRole('dialog', { name: SHEET });
-  await expect(sheet.getByText('영수증 4장을 읽었어요. 금액을 꼭 확인해 주세요.')).toBeVisible();
+  await expect(sheet.getByText('지출 4건을 읽었어요. 금액을 꼭 확인해 주세요.')).toBeVisible();
   await expect(add).toBeHidden();
   expect(seen.calls).toBe(5);
   await expect(sheet.getByText('사진은 한 번에 5장까지예요. 앞의 5장만 읽었어요.')).toBeVisible();
@@ -193,7 +193,7 @@ test('방: 사진 한 장의 영수증 셋을 나눠, 원본과 견줘 고치고
   await createRoom(page);
   await page.reload();
   const add = await openAdd(page);
-  await expect(add.getByText(/겹치지 않게 2~3장을 나란히 찍어 주세요/)).toBeVisible();
+  await expect(add.getByText(/겹치지 않게 2~3장을 나란히 찍어도 돼요/)).toBeVisible();
   await expectCleanLayout(page, '방 · 영수증 안내');
 
   // 휴대전화 사진 크기의, 글자가 빽빽한 영수증 셋.
@@ -228,7 +228,7 @@ test('방: 사진 한 장의 영수증 셋을 나눠, 원본과 견줘 고치고
 
   const sheet = page.getByRole('dialog', { name: SHEET });
   await expect(
-    sheet.getByText('사진 1장에서 영수증 3장을 읽었어요. 금액을 꼭 확인해 주세요.'),
+    sheet.getByText('사진 1장에서 지출 3건을 읽었어요. 금액을 꼭 확인해 주세요.'),
   ).toBeVisible();
   await expect(add).toBeHidden();
   const [width = 0, , bytes = 0] = JSON.parse(
@@ -238,7 +238,7 @@ test('방: 사진 한 장의 영수증 셋을 나눠, 원본과 견줘 고치고
   expect(width).toBeLessThanOrEqual(2048);
   expect(bytes).toBeLessThanOrEqual(500 * 1024);
 
-  await expect(card(sheet, 1)).toContainText('1번째 사진 · 영수증 1/3 · 18:32');
+  await expect(card(sheet, 1)).toContainText('1번째 사진 · 지출 1/3 · 18:32');
   await expect(sheet.getByText('금액 확인 필요')).toHaveCount(1);
   await expect(card(sheet, 2).getByText('금액 확인 필요')).toBeVisible();
   await expectCleanLayout(page, '방 · 나눈 영수증');
@@ -274,6 +274,43 @@ test('방: 사진 한 장의 영수증 셋을 나눠, 원본과 견줘 고치고
   expect(outside).toEqual([]);
 });
 
+test('방: 결제내역 캡처 한 장의 5건에서 개인 결제 2건을 빼고 3건을 등록한다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await roomStatus(page);
+  await fakeScan(page, '**/receipt-ocr', [
+    {
+      receipts: [
+        { merchant: '흑돼지 식당', total: '120000' },
+        { merchant: '개인 구독', total: '9900' },
+        { merchant: '카페', total: '24000' },
+        { merchant: '약국', total: '5000' },
+        { merchant: '택시', total: '9000' },
+      ],
+    },
+  ]);
+  await createRoom(page);
+  await page.reload();
+  const add = await openAdd(page);
+  await expect(add.getByText(/카드·은행 결제내역 캡처/)).toBeVisible();
+  await pickPhotos(page, add, 1);
+
+  const sheet = page.getByRole('dialog', { name: SHEET });
+  await expect(sheet.getByText(/^사진 1장에서 지출 5건을 읽었어요/)).toBeVisible();
+  await sheet.getByRole('checkbox', { name: '개인 구독 등록' }).uncheck();
+  await sheet.getByRole('checkbox', { name: '약국 등록' }).uncheck();
+  await expect(sheet.getByRole('status', { name: '선택한 지출' })).toHaveText(
+    '선택한 3건 합계 153,000원',
+  );
+  await expectCleanLayout(page, '방 · 결제내역 캡처');
+  await sheet.getByRole('button', { name: '3건 한 번에 등록' }).click();
+  await expect(sheet).toBeHidden();
+  for (const title of ['흑돼지 식당', '카페', '택시']) {
+    await expect(expenseRow(page, title)).toHaveCount(1);
+  }
+  for (const title of ['개인 구독', '약국']) await expect(expenseRow(page, title)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('빠른 정산: 사진 두 장에서 두 건씩 읽어 네 건을 한 번에 넣는다', async ({ page }) => {
   const errors = watchErrors(page);
   await quickStatus(page, false);
@@ -295,9 +332,9 @@ test('빠른 정산: 사진 두 장에서 두 건씩 읽어 네 건을 한 번�
   await expectCleanLayout(page, '빠른 정산 · 영수증 안내');
   await pickPhotos(page, page, 2);
   const sheet = page.getByRole('dialog', { name: SHEET });
-  await expect(sheet.getByText(/^사진 2장에서 영수증 4장을 읽었어요/)).toBeVisible();
+  await expect(sheet.getByText(/^사진 2장에서 지출 4건을 읽었어요/)).toBeVisible();
   await expect(card(sheet, 3)).toContainText('노래방');
-  await expect(card(sheet, 3)).toContainText('2번째 사진 · 영수증 1/2');
+  await expect(card(sheet, 3)).toContainText('2번째 사진 · 지출 1/2');
   await expectCleanLayout(page, '빠른 정산 · 나눈 영수증');
   await sheet.getByRole('button', { name: '4건 한 번에 등록' }).click();
   await expect(page.getByRole('heading', { name: '지출 4건' })).toBeVisible();

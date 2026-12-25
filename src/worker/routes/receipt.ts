@@ -1,5 +1,5 @@
 /**
- * 영수증 사진 → 지출 초안들. 사진 한 장에 영수증이 여럿이면 나눠 읽는다. 사진은 메모리에서 Gemini 로 한 번 보내고 버린다.
+ * 영수증 사진이나 카드·은행 결제내역 캡처 → 지출 초안들. 한 장에 여럿이면 나눠 읽는다. 사진은 메모리에서 Gemini 로 한 번 보내고 버린다.
  * D1·R2·로그 어디에도 사진, 인식 결과, 외부 API 의 응답 원문을 남기지 않는다.
  */
 import type { ReceiptAnswer, ReceiptDraft, ReceiptItem } from '../../lib/api-types';
@@ -15,19 +15,32 @@ import { MAX_RECEIPT_BYTES } from '../limits';
 import type { RoomRow } from '../rows';
 import { reserveOcrCall, roomNotFound } from '../write';
 
-/** 사진 한 장에서 받는 영수증 수. 모델이 같은 답을 되풀이해도 여기서 멈춘다. 화면은 2~3장을 권한다. */
+/** 사진 한 장에서 받는 영수증이나 결제 행의 수. 모델이 같은 답을 되풀이해도 여기서 멈춘다. */
 const MAX_RECEIPTS_PER_PHOTO = 20;
 const MAX_ITEMS = 30;
 const ITEM_NAME_MAX = 40;
 /** 상호가 없어 품목명으로 대신할 때의 길이. */
 const FALLBACK_TITLE_MAX = 30;
 
-const PROMPT = `You read a photo that shows one or more receipts. Answer with JSON only: an object whose "receipts" is an array with one entry per receipt.
+const PROMPT = `You read an image of payments. It is one of two kinds:
+(A) a photo of one or more paper or mobile receipts, or
+(B) a screenshot of a payment history list (이용내역, 결제내역) from a card, bank or easy-payment app, such as 카카오뱅크, 토스, 삼성카드, 현대카드, 신한카드, 국민카드, 카카오페이 or 네이버페이.
+Answer with JSON only: an object whose "receipts" is an array with one entry per receipt (A) or per payment row (B).
+Rules for (A) receipts:
 - If the photo shows several receipts (side by side, stacked or tilted), return each one as its own entry, left to right, then top to bottom. NEVER add up amounts of different receipts and never mix their lines.
 - If the photo shows one receipt, return an array of length 1. Do not split one receipt into several entries, and do not list the same receipt twice.
-- If the photo has no receipt or nothing can be read, return an empty array.
-For each receipt:
-- total: the final amount actually paid on that receipt, digits with an optional decimal point, no separators or symbols. For Korean won it is a whole number. Do not use subtotal, tax, change or cash tendered.
+Rules for (B) payment history lists:
+- Return every payment row (merchant name and amount) as its own entry, from top to bottom. NEVER add up rows. Two rows with the same merchant and amount are two payments; keep both.
+- NEVER return summary numbers at the top or bottom as entries: 총 이용금액, 이번 달 합계, 청구 예정 금액, 계좌 잔액, 포인트, 적립 or 할인 totals. A balance printed next to a row is not its amount.
+- Skip rows marked 승인취소, 결제취소, 취소, 환불, 입금 or 충전, and rows whose amount has a minus sign (-).
+- Date separators, advertisements and banners are not entries.
+- merchant: only the core business name. Remove labels attached to it such as 일시불, 할부, 승인, 정상. If the row shows only a payment service name, use that name.
+- date: the date on the row or on the date separator above it. If the year is not shown, use null.
+- items: always an empty array.
+- If a row is cut off at the edge of the image, set uncertain to true when its amount may be incomplete.
+If the image has no receipt and no payment row, or nothing can be read, return an empty array.
+For each entry (rules for (B) above come first):
+- total: the final amount actually paid on that receipt or row, digits with an optional decimal point, no separators or symbols. For Korean won it is a whole number. Do not use subtotal, tax, change or cash tendered.
 - currency: ISO 4217 code of that total (KRW for Korean won).
 - merchant: what the payment was for, as printed.
   1st choice: the actual store or business name (restaurant, cafe, mart, etc.).
@@ -138,12 +151,22 @@ function cleanText(value: unknown, max: number): string | null {
   return [...text].slice(0, max).join('').trim() || null;
 }
 
+const bareAmount = (value: string | number): string =>
+  String(value)
+    .replace(/[\s,₩￦$€£¥]/g, '')
+    .replace(/(?:원|KRW)$/i, '');
+
+/** 0원이거나 '-5,000', '△5,000', '(5,000)' 같은 취소·환불 금액. 읽지 못한 금액(null)과 다르다. */
+function isNotPaid(value: unknown): boolean {
+  if (typeof value !== 'string' && typeof value !== 'number') return false;
+  const text = bareAmount(value);
+  return /^(?:KRW)?[-−–—△▲]\d/i.test(text) || /^\(\d.*\)$/.test(text) || /^0+(?:\.0+)?$/.test(text);
+}
+
 /** '12,300', '₩12300', 12.5 → 구분 기호 없는 양수 글자. 읽을 수 없거나 0 이면 null. */
 function cleanAmount(value: unknown): string | null {
   if (typeof value !== 'string' && typeof value !== 'number') return null;
-  const text = String(value)
-    .replace(/[\s,₩￦$€£¥]/g, '')
-    .replace(/(?:원|KRW)$/i, '');
+  const text = bareAmount(value);
   return /^\d{1,13}(\.\d{1,3})?$/.test(text) && Number(text) > 0 ? text : null;
 }
 
@@ -173,10 +196,13 @@ function titleFromItems(items: readonly ReceiptItem[]): string | null {
   return `${name.trim()}${rest}`;
 }
 
-/** 영수증 하나. 모델의 답을 믿지 않고 필드마다 다시 검사한다. 읽은 것이 없으면 null. */
+/**
+ * 영수증이나 결제 행 하나. 모델의 답을 믿지 않고 필드마다 다시 검사한다. 읽은 것이 없거나 낸 돈이 아니면 null.
+ * 금액만 읽지 못한 것은 남겨 화면에서 적게 한다. 소리 없이 빠지면 사용자가 빠진 줄 모른다.
+ */
 function toDraft(answer: unknown): ReceiptDraft | null {
   const fields = record(answer);
-  if (!fields || fields.is_receipt === false) return null;
+  if (!fields || fields.is_receipt === false || isNotPaid(fields.total)) return null;
   const currency = typeof fields.currency === 'string' ? fields.currency.trim().toUpperCase() : '';
   const read = (Array.isArray(fields.items) ? fields.items : []).flatMap((item): ReceiptItem[] => {
     const name = cleanText(record(item)?.name, ITEM_NAME_MAX);
@@ -198,7 +224,7 @@ function toDraft(answer: unknown): ReceiptDraft | null {
 
 /**
  * 답을 영수증 배열로 맞춘다. 형식을 정해 두어도 모델은 가끔 배열만 보내거나 영수증 하나를 객체로 보낸다.
- * 읽은 것이 없는 항목은 뺀다.
+ * 읽은 것이 없거나 0원·음수인 항목은 빼고 나서 상한을 센다.
  */
 export function toDrafts(answer: unknown): ReceiptDraft[] {
   const fields = record(answer);

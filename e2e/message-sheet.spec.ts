@@ -48,11 +48,7 @@ test('단톡방 메시지를 고쳐서 복사하고 원래대로 되돌린다', 
   const copy = sheet.getByRole('button', { name: '복사', exact: true });
   await expect(box).toHaveValue(/제주 여행/);
   const original = await box.inputValue();
-  // 긴 글은 시트 본문이 스크롤하고, 아래 버튼은 화면 안에 남는다. 글칸 안에는 스크롤이 없다.
   await expect(copy).toBeInViewport({ ratio: 1 });
-  expect(await box.evaluate((area) => area.scrollHeight - area.clientHeight)).toBeLessThanOrEqual(
-    1,
-  );
   await expect(sheet.getByRole('button', { name: '공유' })).toHaveCount(0);
   await expectCleanLayout(page, '단톡방 메시지');
 
@@ -96,3 +92,53 @@ test('개인 메시지: 시트에서 받는 사람을 바꾸고, 고친 글을 �
   // 공유 시트를 닫은 것은 알리지 않는다.
   await expect(sheet.getByText('공유하지 못했어요', { exact: false })).toHaveCount(0);
 });
+
+for (const [kind, opener] of [
+  ['단톡방', '단톡방 메시지 만들기'],
+  ['개인', '민수 개인 메시지 만들기'],
+] as const) {
+  test(`${kind}: 긴 글은 글칸 안에서만 스크롤하고 위아래 줄은 그대로다`, async ({ page }) => {
+    await stubShare(page, true);
+    await setUp(page);
+    await page.getByRole('button', { name: opener }).click();
+    const sheet = page.getByRole('dialog', { name: /메시지$/ });
+    const box = sheet.getByRole('textbox', { name: '보낼 메시지' });
+    await expect(box).toHaveValue(/\S/);
+    await box.fill(Array.from({ length: 80 }, (_, i) => `지출 ${i + 1} · 30,000원`).join('\n'));
+    const reset = sheet.getByRole('button', { name: '원래대로' });
+    const fixed = [
+      reset,
+      ...(kind === '개인' ? [sheet.getByRole('group', { name: '받는 사람' })] : []),
+      sheet.getByRole('button', { name: '복사', exact: true }),
+      sheet.getByRole('button', { name: '공유' }),
+    ];
+
+    // 올라오는 움직임이 끝난 뒤에 잰다.
+    await sheet.evaluate((panel) =>
+      Promise.all(panel.getAnimations().map((animation) => animation.finished)),
+    );
+
+    // 844 는 보통 화면, 450 은 가상 키보드가 올라온 정도의 높이.
+    for (const height of [844, 450]) {
+      await page.setViewportSize({ width: 390, height });
+      await expect
+        .poll(() => sheet.evaluate((panel) => panel.getBoundingClientRect().height))
+        .toBeLessThanOrEqual(height);
+      const top = (await reset.boundingBox())?.y;
+      const scrolled = await box.evaluate((area) => {
+        area.scrollTop = area.scrollHeight;
+        const body = area.parentElement as HTMLElement;
+        return {
+          box: area.scrollTop,
+          boxHeight: area.clientHeight,
+          outer: body.scrollHeight - body.clientHeight,
+        };
+      });
+      expect(scrolled.box).toBeGreaterThan(0);
+      expect(scrolled.boxHeight).toBeGreaterThanOrEqual(90);
+      expect(scrolled.outer).toBeLessThanOrEqual(0);
+      for (const part of fixed) await expect(part).toBeInViewport({ ratio: 1 });
+      expect((await reset.boundingBox())?.y).toBe(top);
+    }
+  });
+}

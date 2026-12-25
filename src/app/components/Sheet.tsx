@@ -46,11 +46,14 @@ export function Sheet({
   footer,
   children,
   animateClose = true,
+  fill = false,
 }: {
   title: string;
   onClose: () => void;
   /** onClose 가 닫기를 거절할 수 있으면 끈다. 내려갔다가 다시 올라오지 않게 한다. */
   animateClose?: boolean;
+  /** 시트를 최대 높이로 열고 본문이 남는 높이를 차지한다. 안의 한 칸이 flex-1 로 채운다. */
+  fill?: boolean;
   footer?: ReactNode;
   children: ReactNode;
 }) {
@@ -97,6 +100,8 @@ export function Sheet({
     }
   }, [inset]);
 
+  const maxHeight = height > 0 ? height - 12 : '92dvh';
+
   return (
     <div className="fixed inset-0 z-20">
       <div
@@ -113,7 +118,7 @@ export function Sheet({
         className={`absolute inset-x-0 mx-auto flex max-w-md flex-col rounded-t-3xl bg-card outline-none ${
           closing ? 'animate-sheet-out' : 'animate-sheet-in'
         }`}
-        style={{ bottom: inset, maxHeight: height > 0 ? height - 12 : '92dvh' }}
+        style={{ bottom: inset, maxHeight, height: fill ? maxHeight : undefined }}
         onKeyDown={(event) => {
           if (event.key !== 'Escape') return;
           // 시트 위에 겹친 시트에서는 맨 위만 닫는다.
@@ -133,7 +138,9 @@ export function Sheet({
           </button>
         </header>
         {/* 넘치면 항목을 누르지 않고 스크롤한다. min-h-11 인 토글은 눌리면 글자가 다음 항목에 겹친다. */}
-        <div className="sheet-gutter flex min-h-0 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-4 *:shrink-0">
+        <div
+          className={`sheet-gutter flex min-h-0 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-4 *:shrink-0 ${fill ? 'flex-1' : ''}`}
+        >
           {children}
         </div>
         {footer && (

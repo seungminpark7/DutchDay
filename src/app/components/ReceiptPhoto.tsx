@@ -25,9 +25,9 @@ export function PhotoImage({
   return <img ref={image} alt={alt} className={className} />;
 }
 
-/** '2번째 사진 · 영수증 1/3' */
+/** '2번째 사진 · 지출 1/3' */
 export const photoLabel = ({ at, nth, of }: ReceiptPhoto): string =>
-  `${at}번째 사진${of > 1 ? ` · 영수증 ${nth}/${of}` : ''}`;
+  `${at}번째 사진${of > 1 ? ` · 지출 ${nth}/${of}` : ''}`;
 
 const ZOOMS = [100, 200, 300, 400];
 

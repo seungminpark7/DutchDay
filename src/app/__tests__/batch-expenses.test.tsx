@@ -130,9 +130,10 @@ describe('갤러리에서 여러 장 고르기', () => {
     expect(drafts.map(({ merchant }) => merchant)).toEqual(['a1', 'a2', 'b1', 'b2']);
   });
 
-  it('나란히 찍어도 나눠 읽는다고 안내한다', () => {
+  it('나란히 찍은 영수증과 결제내역 캡처도 나눠 읽는다고 안내한다', () => {
     open(() => Promise.reject(new Error()));
-    expect(screen.getByText(/겹치지 않게 2~3장을 나란히 찍어 주세요/)).toBeTruthy();
+    expect(screen.getByText(/카드·은행 결제내역 캡처를 올리면 자동으로 나눠서/)).toBeTruthy();
+    expect(screen.getByText(/겹치지 않게 2~3장을 나란히 찍어도 돼요/)).toBeTruthy();
   });
 
   it('6장을 고르면 5장만 차례로 읽고, 진행을 보이며 다른 입력을 막는다', async () => {
@@ -411,9 +412,9 @@ describe('방: 여러 건 확인', () => {
       ],
     });
     expect(
-      screen.getByText('사진 1장에서 영수증 3장을 읽었어요. 금액을 꼭 확인해 주세요.'),
+      screen.getByText('사진 1장에서 지출 3건을 읽었어요. 금액을 꼭 확인해 주세요.'),
     ).toBeTruthy();
-    expect(card(1).getByText('1번째 사진 · 영수증 1/3 · 18:32')).toBeTruthy();
+    expect(card(1).getByText('1번째 사진 · 지출 1/3 · 18:32')).toBeTruthy();
     expect(screen.getAllByText('금액 확인 필요')).toHaveLength(1);
     expect(card(2).getByText('금액 확인 필요')).toBeTruthy();
 
@@ -435,6 +436,34 @@ describe('방: 여러 건 확인', () => {
       { title: '카페', amount_krw: 21_000 },
       { title: '택시', amount_krw: 9000 },
     ]);
+  });
+
+  it('결제내역 캡처의 5건에서 개인 결제 2건의 체크를 풀고 3건만 등록한다', async () => {
+    const create = vi.spyOn(api, 'createExpense').mockResolvedValue(undefined as never);
+    const blob = new Blob(['x'], { type: 'image/webp' });
+    const rows = [
+      ['흑돼지 식당', '120000'],
+      ['개인 구독', '9900'],
+      ['카페', '24000'],
+      ['약국', '5000'],
+      ['택시', '9000'],
+    ] as const;
+    const { onClose } = open({
+      source: 'receipt',
+      notes: [],
+      drafts: rows.map(([merchant, total], index) => ({
+        ...receipt(merchant, total),
+        photo: { blob, at: 1, nth: index + 1, of: rows.length },
+      })),
+    });
+    expect(chosen()).toBe('선택한 5건 합계 167,900원');
+    // 확인 창 없이 한 번 눌러 뺀다.
+    fireEvent.click(screen.getByRole('checkbox', { name: '개인 구독 등록' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '약국 등록' }));
+    expect(chosen()).toBe('선택한 3건 합계 153,000원');
+    click('3건 한 번에 등록');
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(create.mock.calls.map((call) => call[3].title)).toEqual(['흑돼지 식당', '카페', '택시']);
   });
 
   it('외화 영수증은 환율을 적어야 등록된다', async () => {

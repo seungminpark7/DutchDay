@@ -284,7 +284,7 @@ describe('정상 인식', () => {
       gemini(
         JSON.stringify({
           is_receipt: true,
-          total: '-3',
+          total: '3만',
           currency: '원',
           merchant: '카페\n0000-0000-0000-0000',
           date: '2026-02-30',
@@ -365,16 +365,14 @@ describe('사진 한 장의 여러 영수증', () => {
     expect(body.error.code).toBe('OCR_NO_RECEIPT');
   });
 
-  it('금액이 잘못된 항목은 금액만 비우고, 읽을 것이 없는 항목은 뺀다', async () => {
-    const totals = ['-5000', '0', 'abc', '1e9', 12_000, { won: 1 }];
+  it('금액을 읽지 못한 항목은 금액만 비우고, 읽을 것이 없는 항목은 뺀다', async () => {
+    const totals = ['abc', '1e9', 12_000, { won: 1 }];
     const { body } = await read(
       JSON.stringify({
         receipts: [...totals.map((total) => ({ merchant: '가게', total })), { total: 'abc' }],
       }),
     );
     expect(body.drafts.map(({ total }: { total: unknown }) => total)).toEqual([
-      null,
-      null,
       null,
       null,
       '12000',
@@ -385,6 +383,80 @@ describe('사진 한 장의 여러 영수증', () => {
   it('같은 답을 되풀이해도 20장까지만 받는다', async () => {
     const receipts = Array.from({ length: 50 }, () => one);
     expect((await read(JSON.stringify({ receipts }))).body.drafts).toHaveLength(20);
+  });
+});
+
+describe('카드·은행 결제내역 캡처', () => {
+  const row = (merchant: string | null, total: unknown) => ({
+    merchant,
+    total,
+    currency: 'KRW',
+    uncertain: false,
+    items: [],
+  });
+  const read = async (receipts: unknown[]): Promise<Reply> => {
+    respond = () => gemini(JSON.stringify({ receipts }));
+    return scan(await newRoom());
+  };
+
+  it('목록을 행마다 나누고 합계·취소를 빼라고 모델에 알린다', async () => {
+    await scan(await newRoom());
+    const { contents, generationConfig } = sentBody(calls[0]);
+    const prompt: string = contents[0].parts[1].text;
+    for (const word of [
+      ...['이용내역', '결제내역', '카카오뱅크', '토스', '네이버페이', 'from top to bottom'],
+      ...['총 이용금액', '이번 달 합계', '청구 예정 금액', '계좌 잔액', '포인트'],
+      ...['승인취소', '결제취소', '환불', '입금', '충전', 'minus sign', 'Date separators'],
+      ...['일시불', '할부', '정상'],
+    ]) {
+      expect(prompt).toContain(word);
+    }
+    // 정하지 않으면 모델의 최대치까지 쓴다. 작게 정하면 긴 목록의 JSON 이 중간에 잘린다.
+    expect(generationConfig).not.toHaveProperty('maxOutputTokens');
+  });
+
+  it.each([6, 10, 20])('%i건을 화면의 순서대로 돌려준다', async (size) => {
+    const rows = Array.from({ length: size }, (_, i) => row(`가게${i}`, `${i + 1},000원`));
+    const { status, body } = await read(rows);
+    expect(status).toBe(200);
+    expect(body.drafts).toHaveLength(size);
+    expect(body.drafts).toMatchObject(
+      rows.map(({ merchant }, i) => ({ merchant, total: `${i + 1}000` })),
+    );
+  });
+
+  it('같은 가게에서 같은 금액을 두 번 낸 것은 둘 다 남긴다', async () => {
+    expect((await read([row('카페', '4500'), row('카페', '4500')])).body.drafts).toHaveLength(2);
+  });
+
+  it.each([
+    ...['-5,000원', '-₩5,000', '₩-5,000', '−5000', '△5,000', '(5,000)', -5000],
+    ...['0', '0원', '0.00', 0],
+  ])('%s 인 행은 뺀다', async (total) => {
+    const { body } = await read([
+      row('식당', '30,000'),
+      row('취소한 곳', total),
+      row('카페', 9000),
+    ]);
+    expect(body.drafts.map(({ merchant }: { merchant: string }) => merchant)).toEqual([
+      '식당',
+      '카페',
+    ]);
+  });
+
+  it('빈 행과 형식이 다른 항목을 빼고, 뺀 것은 상한에 넣지 않는다', async () => {
+    const junk = [null, 'x', 3, [], {}, row(null, null), row(' ', ''), row('환불', '-100')];
+    const rows = Array.from({ length: 25 }, (_, i) => row(`가게${i}`, 1000 + i));
+    const { body } = await read([...junk, ...junk, ...junk, ...rows]);
+    expect(body.drafts).toHaveLength(20);
+    expect(body.draft.merchant).toBe('가게0');
+    expect(body.drafts[19].merchant).toBe('가게19');
+  });
+
+  it('취소한 행뿐이면 422', async () => {
+    const { status, body } = await read([row('카페', '-4500'), row('식당', 0)]);
+    expect(status).toBe(422);
+    expect(body.error.code).toBe('OCR_NO_RECEIPT');
   });
 });
 
