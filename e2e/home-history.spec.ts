@@ -17,15 +17,20 @@ const historyState = (page: Page) =>
   page.evaluate(() => (window.history.state ?? {}) as { idx?: number; dutchdaySheet?: number });
 const length = (page: Page) => page.evaluate(() => window.history.length);
 
-/** 첫 홈에서 뒤로가기는 앱에 들어오기 전 화면(빈 탭)이다. */
+/**
+ * 앱에 들어오기 전 화면. 첫 홈에서의 뒤로가기가 여기에 닿는지 본다. Firefox 는 처음의 빈 탭을
+ * 기록에 남기지 않아 빈 탭으로는 확인할 수 없다.
+ */
+const BEFORE = '/dutchday-logo-header.png';
 async function expectNothingBehind(page: Page) {
   await expect(home(page)).toBeVisible();
   await expect.poll(async () => (await historyState(page)).idx).toBe(0);
   await page.goBack();
-  await expect(page).toHaveURL('about:blank');
+  await expect(page).toHaveURL(new RegExp(`${BEFORE}$`));
 }
 
 test('홈에서 방에 들어갔다가 돌아오면 뒤로가기가 방을 다시 열지 않는다', async ({ page }) => {
+  await page.goto(BEFORE);
   await createRoom(page);
   const entries = await length(page);
   await homeLink(page).click();
@@ -47,6 +52,7 @@ test('홈에서 방에 들어갔다가 돌아오면 뒤로가기가 방을 다�
 test('방 링크로 바로 들어왔다가 홈으로 가면 방 기록이 남지 않는다', async ({ page, browser }) => {
   const room = await createRoom(page);
   const [context, guest] = await newPhone(browser);
+  await guest.goto(BEFORE);
   await guest.goto(inviteLink(room));
   const names = guest.getByRole('dialog', { name: '내 이름을 골라 주세요' });
   await names.getByRole('button', { name: '닫기', exact: true }).click();
@@ -58,6 +64,7 @@ test('방 링크로 바로 들어왔다가 홈으로 가면 방 기록이 남지
 });
 
 test('방을 삭제한 뒤 홈에서 뒤로가기를 눌러도 방으로 돌아가지 않는다', async ({ page }) => {
+  await page.goto(BEFORE);
   await createRoom(page);
   const settings = await openSettings(page);
   await settings.getByRole('button', { name: '방 즉시 삭제' }).click();
