@@ -17,14 +17,16 @@ interface Rendered {
 
 function Preview({
   build,
+  defaultIncludeItems,
   accounts,
   pending,
 }: {
   build: (includeItems: boolean) => ShareCardData;
+  defaultIncludeItems: boolean;
   accounts: boolean;
   pending: boolean;
 }) {
-  const [includeItems, setIncludeItems] = useState(false);
+  const [includeItems, setIncludeItems] = useState(defaultIncludeItems);
   const [rendered, setRendered] = useState<Rendered | null>(null);
   const [error, setError] = useState<string | null>(null);
   const source = JSON.stringify(build(includeItems));
@@ -112,10 +114,13 @@ function Preview({
 
 export function ShareImageButton({
   build,
+  defaultIncludeItems = false,
   accounts,
   pending = false,
 }: {
   build: (includeItems: boolean) => ShareCardData;
+  /** 시트를 열 때마다 '지출 내역도 넣기'의 처음 상태. 시트에서 바꾼 값은 닫으면 잊는다. */
+  defaultIncludeItems?: boolean;
   /** 계좌를 넣기로 했는지. */
   accounts: boolean;
   /** 넣을 계좌를 아직 받지 못했다. */
@@ -134,7 +139,12 @@ export function ShareImageButton({
       </Button>
       {open && (
         <Sheet title="정산표 이미지" onClose={() => setOpen(false)}>
-          <Preview build={build} accounts={accounts} pending={pending} />
+          <Preview
+            build={build}
+            defaultIncludeItems={defaultIncludeItems}
+            accounts={accounts}
+            pending={pending}
+          />
         </Sheet>
       )}
     </>

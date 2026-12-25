@@ -8,6 +8,7 @@ import {
 } from '../../core/calc';
 import type { FxCurrency, Payer, Share, Split } from '../../core/calc';
 import { authorHash, hostKeyRequired, isHostCredential } from '../auth';
+import { deletedStaySettled, expenseAfter, expenseRemoved } from '../deleted-balance';
 import { badRequest, HttpError } from '../http';
 import {
   MAX_ACTIVE_MEMBERS,
@@ -354,6 +355,14 @@ const approvalSql = (isHost: boolean, keep: string): string =>
     : `(SELECT CASE WHEN r.require_expense_approval = 1 THEN 'pending' ELSE ${keep} END
         FROM rooms r WHERE r.room_id = ?)`;
 
+/** 고친 뒤의 approval_status. approvalSql 과 같은 규칙을 guard 안의 `rooms r`, `expenses e` 로 적는다. */
+const statusAfter = (isHost: boolean, approve: boolean): string =>
+  approve
+    ? "'approved'"
+    : isHost
+      ? 'e.approval_status'
+      : "(CASE WHEN r.require_expense_approval = 1 THEN 'pending' ELSE e.approval_status END)";
+
 /**
  * 승인 방에서 참여자는 자기가 올린 승인 대기 지출만 고치거나 지울 수 있다. 승인된 지출이나 다른 사람의
  * 지출을 정산에서 빼낼 수 없다. 방 설정과 승인 여부는 커밋 시점의 값으로 본다.
@@ -502,6 +511,7 @@ export async function patchExpense(
   /** null 이면 결제자를 바꾸지 않는다. 빈 배열이면 한 명이 낸 지출이 된다. */
   let payers: readonly Payer[] | null = null;
   let payerId: string | null = null;
+  let amountKrw: number | null = null;
   let fromPool: 0 | 1 | null = null;
   if ('payer_id' in fields) {
     payerId = asToken(fields.payer_id, 'payer_id');
@@ -527,6 +537,7 @@ export async function patchExpense(
   if ('split' in fields) {
     const money = parseMoney(fields);
     shares = money.shares;
+    amountKrw = money.amountKrw;
     payers = money.payers;
     sets.push('amount_krw = ?', 'split_type = ?', ...FX_COLUMNS.map((name) => `${name} = ?`));
     params.push(money.amountKrw, money.splitType, ...money.fx);
@@ -546,6 +557,19 @@ export async function patchExpense(
         : []),
       ...(payerId !== null || fromPool !== null
         ? [poolPayerAfter(expenseId, payerId, fromPool)]
+        : []),
+      ...(payers || approve
+        ? [
+            deletedStaySettled(
+              expenseRemoved(expenseId),
+              expenseAfter(expenseId, statusAfter(isHost, approve), {
+                payerId,
+                amountKrw,
+                payers,
+                shares,
+              }),
+            ),
+          ]
         : []),
     ],
     // 기존 분담·결제자 행을 지우기 전에 실행되므로 옛 행 수를 DB 에서 직접 뺀다.
@@ -590,6 +614,7 @@ export async function deleteExpense(context: WriteContext, expenseId: string): P
     conditions: [
       ...expenseAt(expenseId, baseVersion, await editable(context, expenseId)),
       unlocked,
+      deletedStaySettled(expenseRemoved(expenseId)),
     ],
     room: {
       set: `share_row_count = share_row_count - ${OLD_SHARE_COUNT} - ${OLD_PAYER_COUNT}`,

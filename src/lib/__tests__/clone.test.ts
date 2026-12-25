@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { RoomExpense, RoomMember, RoomView } from '../api-types';
-import { buildClonePlan } from '../clone';
+import { buildClonePlan, cloneTooLarge } from '../clone';
 import { buildSummaryText } from '../summary';
 import { PLAIN_EXPENSE, token } from './memory';
 import { sampleView } from './view-fixture';
@@ -107,4 +107,47 @@ it('승인 설정은 옮기고 승인 대기 지출은 옮기지 않는다', () 
   );
   expect(plan.room.body.require_expense_approval).toBe(true);
   expect(plan.expenses.map((item) => item.body.title)).toEqual([first.title]);
+});
+
+describe('방의 최대 인원', () => {
+  /** 지금 참여자 active 명, 저녁 지출에 남은 삭제된 참여자 past 명, 지출에 없는 삭제된 참여자 1명. */
+  const crowd = (active: number, past: number, patch: Partial<RoomExpense> = {}): RoomView => {
+    const view = sampleView();
+    const [person] = view.members;
+    const [expense] = view.expenses;
+    if (!person || !expense) throw new Error('fixture');
+    const people = Array.from({ length: active + past + 1 }, (_, index) => ({
+      ...person,
+      member_id: token(`p${index}`),
+      name: `사람${index}`,
+      is_host: index === 0,
+      deleted_at: index < active ? null : 1,
+    }));
+    const shares = people.slice(0, active + past).map(({ member_id }) => ({
+      member_id,
+      amount_krw: 100,
+      weight: null,
+      deducted_amount: 0,
+    }));
+    return {
+      ...view,
+      members: people,
+      expenses: [{ ...expense, payer_id: token('p0'), shares, ...patch }],
+    };
+  };
+  const sizeOf = (view: RoomView, includeExpenses: boolean): number =>
+    buildClonePlan(view, { title: '복사', includeExpenses }).room.body.members.length;
+
+  it('지출에 남은 삭제된 참여자까지 50명이면 복사하고, 51명이면 막는다', () => {
+    expect(cloneTooLarge(crowd(48, 2), true)).toBe(false);
+    expect(sizeOf(crowd(48, 2), true)).toBe(50);
+    expect(cloneTooLarge(crowd(49, 2), true)).toBe(true);
+    expect(cloneTooLarge(crowd(50, 1), true)).toBe(true);
+  });
+
+  it('지출을 빼면 지금 참여자만 세고, 승인 대기 지출의 참여자는 세지 않는다', () => {
+    expect(cloneTooLarge(crowd(50, 1), false)).toBe(false);
+    expect(sizeOf(crowd(50, 1), false)).toBe(50);
+    expect(cloneTooLarge(crowd(50, 1, { approval_status: 'pending' }), true)).toBe(false);
+  });
 });

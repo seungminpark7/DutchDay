@@ -398,7 +398,7 @@ function ShareMessages({ session }: { session: RoomSession }) {
         />
         <Switch
           label="지출 항목 넣기"
-          description="단톡방 글에 지출 목록을 함께 적어요."
+          description="단톡방 글과 표(이미지)에 지출 목록을 함께 적어요."
           checked={withItems}
           onChange={setWithItems}
         />
@@ -415,6 +415,7 @@ function ShareMessages({ session }: { session: RoomSession }) {
           text={buildGroupMessage(view, { includeItems: withItems, payInfo })}
         />
         <ShareImageButton
+          defaultIncludeItems={withItems}
           accounts={withAccounts}
           pending={pending}
           build={(includeItems) =>

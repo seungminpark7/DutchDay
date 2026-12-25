@@ -57,7 +57,7 @@ async function roomWithExpense(page: Page) {
   return room;
 }
 
-test('정산표 이미지: 미리보기를 만들고 PNG 로 저장한다. 계좌와 지출 내역은 고른 때만 넣는다', async ({
+test('정산표 이미지: 미리보기를 만들고 PNG 로 저장한다. 계좌는 고른 때만 넣고 지출 내역은 뺄 수 있다', async ({
   page,
 }) => {
   const errors = watchErrors(page);
@@ -79,8 +79,11 @@ test('정산표 이미지: 미리보기를 만들고 PNG 로 저장한다. 계�
   expect(plain.width).toBe(780);
   await expectCleanLayout(page, '정산표 이미지');
 
-  await sheet.getByRole('switch', { name: '지출 내역도 넣기' }).click();
-  await expect.poll(async () => (await natural(preview)).height).toBeGreaterThan(plain.height);
+  // '지출 항목 넣기'의 기본값이 켬이라 지출 내역이 든 채로 연다.
+  const items = sheet.getByRole('switch', { name: '지출 내역도 넣기' });
+  await expect(items).toBeChecked();
+  await items.click();
+  await expect.poll(async () => (await natural(preview)).height).toBeLessThan(plain.height);
 
   const saving = page.waitForEvent('download');
   await sheet.getByRole('button', { name: '표 저장하기' }).click();

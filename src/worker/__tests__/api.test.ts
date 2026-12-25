@@ -431,7 +431,7 @@ describe('멤버', () => {
     const view = await client.view();
     expect(view.members[1].deleted_at).toBeTypeOf('number');
     expect(view.settlement.balances).toHaveLength(3);
-    // 삭제된 멤버는 새 지출에 넣을 수 없지만 원래 들어 있던 지출은 고칠 수 있다.
+    // 삭제된 멤버는 새 지출에 넣을 수 없지만, 그 사람의 몫이 그대로면 원래 들어 있던 지출은 고칠 수 있다.
     const split = { type: 'equal', member_ids: client.members };
     const added = await client.call('POST', '/expenses', {
       body: {
@@ -443,11 +443,15 @@ describe('멤버', () => {
       },
     });
     expect(added.body.error.code).toBe('MEMBER_NOT_FOUND');
-    const edited = await client.call('PATCH', `/expenses/${expenseId}`, {
-      version: 1,
-      body: { amount_krw: 33_000, split },
-    });
-    expect(edited.status).toBe(200);
+    const edit = (body: unknown) =>
+      client.call('PATCH', `/expenses/${expenseId}`, { version: 1, body });
+    const changed = await edit({ amount_krw: 33_000, split });
+    expect(changed.body.error.code).toBe('DELETED_MEMBER_BALANCE_NONZERO');
+    const shares = client.members.map((id) => ({
+      member_id: id,
+      amount_krw: id === member ? 10_000 : 11_500,
+    }));
+    expect((await edit({ amount_krw: 33_000, split: { type: 'exact', shares } })).status).toBe(200);
   });
 
   const rename = (client: RoomClient, member: number, name: unknown, version = 1) =>

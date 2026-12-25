@@ -67,6 +67,9 @@ test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 �
   );
   const messages = defaults.getByRole('region', { name: '전달 메시지 기본값' });
   await expect(messages.getByRole('switch')).toHaveCount(2);
+  await expect(messages).toContainText(
+    '단체 메시지와 정산표 이미지에 지출 내역을 기본으로 넣어요.',
+  );
   // 주소창이 있는 휴대폰처럼 낮은 화면에서는 시트가 넘친다. 그때도 토글의 글자가 겹치지 않아야 한다.
   const full = page.viewportSize();
   if (!full) throw new Error('viewport');

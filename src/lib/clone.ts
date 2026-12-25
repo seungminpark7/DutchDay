@@ -7,6 +7,7 @@ import type { CreateExpenseBody, RoomExpense, RoomView, SplitBody } from './api-
 import { createToken } from './ids';
 import { buildPublishPlan } from './publish';
 import type { PublishPlan } from './publish';
+import { MAX_MEMBERS } from './quick';
 import { activeMembers, approvedOf } from './room-view';
 import { NAME_MAX } from './text';
 
@@ -33,11 +34,8 @@ function splitBody(expense: RoomExpense, rename: (id: string) => string): SplitB
   }
 }
 
-export function buildClonePlan(
-  view: RoomView,
-  { title, includeExpenses }: { title: string; includeExpenses: boolean },
-): PublishPlan {
-  const { room, members, expenses } = view;
+/** 새 방으로 옮길 지출과 참여자. 참여자는 첫 번째가 방장이 된다. */
+function cloneSource({ members, expenses }: RoomView, includeExpenses: boolean) {
   const copied = includeExpenses ? approvedOf(expenses) : [];
   const referenced = new Set(
     copied.flatMap((expense) => [
@@ -45,11 +43,24 @@ export function buildClonePlan(
       ...[...(expense.payers ?? []), ...expense.shares].map((item) => item.member_id),
     ]),
   );
-  // 첫 번째가 방장이 된다. 지출을 옮길 때는 그 지출에 남은 삭제된 멤버도 필요하다.
+  // 지출을 옮길 때는 그 지출에 남은 삭제된 멤버도 필요하다.
   const source = [
     ...activeMembers(members),
     ...members.filter((m) => m.deleted_at !== null && referenced.has(m.member_id)),
   ].sort((a, b) => Number(b.is_host) - Number(a.is_host));
+  return { copied, source };
+}
+
+/** 지출에 남은 삭제된 멤버까지 더하면 방의 최대 인원을 넘는지. 넘으면 서버가 새 방을 받지 않는다. */
+export const cloneTooLarge = (view: RoomView, includeExpenses: boolean): boolean =>
+  cloneSource(view, includeExpenses).source.length > MAX_MEMBERS;
+
+export function buildClonePlan(
+  view: RoomView,
+  { title, includeExpenses }: { title: string; includeExpenses: boolean },
+): PublishPlan {
+  const { room } = view;
+  const { copied, source } = cloneSource(view, includeExpenses);
 
   // member_id 의 정렬 순서를 유지해 1원 나머지를 내는 사람이 바뀌지 않게 한다.
   const oldIds = source.map((member) => member.member_id).sort();
