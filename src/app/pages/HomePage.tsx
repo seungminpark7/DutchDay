@@ -97,6 +97,8 @@ function CreateRoomForm() {
           mine,
         ).catch(() => showToast(ACCOUNT_NOT_SAVED));
       }
+      // 만드는 동안 연 시트의 엔트리가 방 아래에 남지 않게 한다.
+      await leaveSheetHistory();
       await navigate(`/room/${plan.value.roomId}`);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : '방을 만들지 못했어요.');
