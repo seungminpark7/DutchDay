@@ -44,6 +44,14 @@ test('회비를 걷어 회비에서 내고, 미리 보낸 돈은 총무가 확�
   browser,
 }) => {
   const room = await createRoom(page);
+  // 모은 회비가 없으면 결제한 사람에 '회비' 칩이 없다.
+  await page.getByRole('button', { name: '지출 추가' }).click();
+  const empty = page.getByRole('dialog', { name: '지출 추가' });
+  await expect(empty.getByRole('group', { name: '결제한 사람' })).toBeVisible();
+  await expect(empty.getByRole('button', { name: '회비', exact: true })).toHaveCount(0);
+  await empty.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(empty).toBeHidden();
+
   await openTab(page, '정산 현황');
   await page.getByRole('button', { name: '회비 · 미리 보낸 돈 적기' }).click();
   const record = page.getByRole('dialog', { name: '회비 · 미리 보낸 돈' });
@@ -54,8 +62,22 @@ test('회비를 걷어 회비에서 내고, 미리 보낸 돈은 총무가 확�
   await expect(page.getByLabel('회비 현황')).toContainText('남은 회비150,000원');
 
   await openTab(page, '지출 내역');
-  const sheet = await openMore(page, '90000', '숙소');
-  await sheet.getByRole('switch', { name: /모아둔 회비에서 냈어요/ }).click();
+  await page.getByRole('button', { name: '지출 추가' }).click();
+  const sheet = page.getByRole('dialog', { name: '지출 추가' });
+  await sheet.getByRole('textbox', { name: '금액' }).fill('90000');
+  await sheet.getByRole('textbox', { name: '내용' }).fill('숙소');
+  // '더 보기'를 열지 않고 칩 한 번으로 고른다. 총무 칩을 누르면 다시 총무의 개인 결제다.
+  const payer = sheet.getByRole('group', { name: '결제한 사람' });
+  const pool = payer.getByRole('button', { name: '회비', exact: true });
+  const host = payer.getByRole('button', { name: '지영', exact: true });
+  await pool.click();
+  await expect(pool).toHaveAttribute('aria-pressed', 'true');
+  await expect(host).toHaveAttribute('aria-pressed', 'false');
+  await expect(payer).toContainText('결제자는 총무(지영)');
+  await host.click();
+  await expect(host).toHaveAttribute('aria-pressed', 'true');
+  await expect(pool).toHaveAttribute('aria-pressed', 'false');
+  await pool.click();
   await save(sheet);
   await expect(expenseRow(page, '숙소')).toContainText('회비에서');
   await openTab(page, '정산 현황');

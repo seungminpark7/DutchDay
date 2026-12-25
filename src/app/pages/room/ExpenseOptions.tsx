@@ -1,4 +1,4 @@
-/** 지출 시트의 '더 보기': 날짜·차수, 통화, 나누기, 혼자 먹은 것, 환불, 회비, 메모. */
+/** 지출 시트의 '더 보기': 날짜·차수, 통화, 나누기, 혼자 먹은 것, 환불, 메모. 회비는 결제한 사람 칩에서 고른다. */
 import { Fragment, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { RoomExpense, RoomMember } from '../../../lib/api-types';
@@ -45,8 +45,6 @@ export function ExpenseOptions({
   form,
   members,
   expenses,
-  hostMemberId,
-  showPool,
   change,
   onEnter,
 }: {
@@ -54,9 +52,6 @@ export function ExpenseOptions({
   members: readonly RoomMember[];
   /** 마지막에 쓴 환율을 찾는 데 쓴다. */
   expenses: readonly RoomExpense[];
-  hostMemberId: string;
-  /** 모아둔 회비가 있는 방에서만 회비 칸을 보인다. */
-  showPool: boolean;
   change: (patch: Partial<SheetForm>) => void;
   onEnter: () => void;
 }) {
@@ -249,14 +244,6 @@ export function ExpenseOptions({
         checked={form.refund}
         onChange={(refund) => change({ refund })}
       />
-      {showPool && (
-        <Switch
-          label="모아둔 회비에서 냈어요"
-          description="결제한 사람은 회비를 맡은 총무가 돼요."
-          checked={form.fromPool}
-          onChange={(fromPool) => change({ fromPool, ...(fromPool && { payerId: hostMemberId }) })}
-        />
-      )}
       <TextInput
         label="메모"
         maxLength={MEMO_MAX}

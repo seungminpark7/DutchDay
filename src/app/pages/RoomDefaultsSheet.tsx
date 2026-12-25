@@ -92,7 +92,7 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
         </h3>
         <Switch
           label="계좌·카카오페이 넣기"
-          description="단체·개인 메시지에 계좌와 링크를 기본으로 넣어요."
+          description="단체·개인 메시지와 빠른 정산에 계좌·링크를 기본으로 넣어요."
           checked={value.includePayInfo}
           onChange={(includePayInfo) => change({ includePayInfo })}
         />

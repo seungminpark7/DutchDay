@@ -162,6 +162,8 @@ export function ExpenseSheet({
   const { form } = draft;
   const participants = participantsOf(form, members);
   const applied = more ? [] : appliedOptions(form, members);
+  const hostMemberId = hostId(view.members);
+  const hostName = view.members.find((member) => member.member_id === hostMemberId)?.name ?? '?';
   const shares = form.splitType === 'equal' ? previewShares(form, members) : null;
   const perPerson = shares && perPersonLabel([...shares.values()]);
   const locked = view.room.is_locked;
@@ -401,14 +403,16 @@ export function ExpenseSheet({
         payerId={form.payerId}
         refund={form.refund}
         blocked={splitPayBlocked(form)}
-        onSingle={(payerId) =>
-          // 회비는 총무가 맡고 있으므로 다른 사람을 고르면 회비에서 낸 것이 아니다.
-          change({
-            payerId,
-            ...NO_PAYERS,
-            ...(payerId !== form.payerId && { fromPool: false }),
-          })
-        }
+        {...((form.fromPool || poolOf(view).deposited > 0) && {
+          pool: {
+            selected: form.fromPool,
+            note: `${form.refund ? '회비로 돌려받아요' : '회비에서 냈어요'}. 결제자는 총무(${hostName})로 기록돼요.`,
+            // 회비는 총무가 맡고 있으므로 결제자를 총무로 둔다.
+            onSelect: () => change({ fromPool: true, payerId: hostMemberId, ...NO_PAYERS }),
+          },
+        })}
+        // 사람을 고르면 총무라도 회비에서 낸 것이 아니다.
+        onSingle={(payerId) => change({ payerId, fromPool: false, ...NO_PAYERS })}
         onChange={change}
         onEnter={submit}
       />
@@ -465,8 +469,6 @@ export function ExpenseSheet({
           form={form}
           members={members}
           expenses={view.expenses}
-          hostMemberId={hostId(view.members)}
-          showPool={form.fromPool || poolOf(view).deposited > 0}
           change={change}
           onEnter={submit}
         />

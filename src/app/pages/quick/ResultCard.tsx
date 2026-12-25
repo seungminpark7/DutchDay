@@ -7,6 +7,7 @@ import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { shortPayers } from '../../../lib/payers';
 import { expenseShares, settleDraft } from '../../../lib/quick';
 import type { QuickDraft, QuickExpense } from '../../../lib/quick';
+import { loadRoomDefaults } from '../../../lib/room-defaults';
 import { dateLabel } from '../../../lib/room-view';
 import type { SavedAccount } from '../../../lib/saved-account';
 import type { ShareCardData } from '../../../lib/share-card';
@@ -20,7 +21,7 @@ import { Sheet } from '../../components/Sheet';
 import { TossQr } from '../../components/TossQr';
 import { Button, Card, Chip, Switch, Won } from '../../components/ui';
 import { usePresets } from '../../hooks';
-import { savedAccounts } from '../../services';
+import { savedAccounts, storage } from '../../services';
 
 export function quickSummary(draft: QuickDraft, title: string) {
   const { rawBalances, rounding, plan } = settleDraft(draft);
@@ -173,7 +174,8 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   // 빠른 정산에는 계좌를 적는 칸이 없다. 저장해 둔 대표 계좌가 있으면 내가 받을 때 쓴다.
   const account = usePresets(savedAccounts).value[0] ?? null;
   const receiving = transfers.some((line) => line.toId === meId);
-  const [withAccount, setWithAccount] = useState(false);
+  // 처음 상태는 새 방 기본 설정의 '계좌·카카오페이 넣기'를 따른다.
+  const [withAccount, setWithAccount] = useState(() => loadRoomDefaults(storage).includePayInfo);
   const [showQr, setShowQr] = useState(false);
   const usable = account !== null && receiving;
   /** 요약 글과 표에 넣을 계좌. */

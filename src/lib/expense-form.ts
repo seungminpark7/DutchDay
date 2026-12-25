@@ -246,7 +246,6 @@ export function previewShares(
 export function appliedOptions(form: SheetForm, members: readonly RoomMember[]): string[] {
   return [
     form.refund && '환불',
-    form.fromPool && '회비에서',
     form.currency !== '' && form.currency,
     form.splitType === 'exact' && '직접 지정',
     form.splitType === 'weight' && '인분',
