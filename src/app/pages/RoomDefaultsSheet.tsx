@@ -98,7 +98,7 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
         />
         <Switch
           label="지출 항목 넣기"
-          description="단체 메시지에 지출 내역을 기본으로 넣어요."
+          description="단체 메시지와 정산표 이미지에 지출 내역을 기본으로 넣어요."
           checked={value.includeItems}
           onChange={(includeItems) => change({ includeItems })}
         />

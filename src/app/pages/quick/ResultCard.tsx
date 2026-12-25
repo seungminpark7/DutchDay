@@ -20,7 +20,7 @@ import { ShareImageButton } from '../../components/ShareImage';
 import { Sheet } from '../../components/Sheet';
 import { TossQr } from '../../components/TossQr';
 import { Button, Card, Chip, Switch, Won } from '../../components/ui';
-import { usePresets } from '../../hooks';
+import { useAccount, usePresets } from '../../hooks';
 import { savedAccounts, storage } from '../../services';
 
 export function quickSummary(draft: QuickDraft, title: string) {
@@ -168,6 +168,8 @@ function ReceiveQr({
 }
 
 export function ResultCard({ draft, title }: { draft: QuickDraft; title: string }) {
+  // 계정의 새 방 기본 설정이 늦게 와도 표의 처음 상태에 반영되게 다시 그린다.
+  useAccount();
   const summary = quickSummary(draft, title);
   const { balances, transfers, rounding, text, name } = summary;
   const meId = draft.members[0]?.id ?? '';
@@ -270,6 +272,7 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
       )}
       <CopyButton label="카톡 정산 요약 복사" text={text(shared)} />
       <ShareImageButton
+        defaultIncludeItems={loadRoomDefaults(storage).includeItems}
         accounts={usable && withAccount}
         build={(includeItems) =>
           quickShareCard(draft, title, summary, {

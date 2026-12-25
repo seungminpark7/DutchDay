@@ -1,4 +1,5 @@
 import { hostKeyRequired, isHostCredential } from '../auth';
+import { deletedStaySettled, transferAdded, transferChanged } from '../deleted-balance';
 import { badRequest, HttpError } from '../http';
 import { MAX_TRANSFERS } from '../limits';
 import type { TransferStatus } from '../rows';
@@ -98,7 +99,10 @@ export async function createTransfer(
     entityId: transferId,
     baseVersion: 0,
     // 위 검사는 모두 baseRevision 상태로 했다. 커밋 시점에도 같으면 결과가 유효하다.
-    conditions: [revisionIs(baseRevision)],
+    conditions: [
+      revisionIs(baseRevision),
+      deletedStaySettled(transferAdded(fromId, toId, amountKrw)),
+    ],
     statements: [
       db
         .prepare(
@@ -169,6 +173,7 @@ export async function patchTransfer(
         params: [transferId],
         error: unlocked.error,
       },
+      deletedStaySettled(transferChanged(transferId, status)),
     ],
     statements: [
       db

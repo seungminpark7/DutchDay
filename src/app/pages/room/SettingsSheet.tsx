@@ -4,13 +4,14 @@ import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '../../../lib/api';
 import type { PatchRoomBody } from '../../../lib/api-types';
-import { buildClonePlan } from '../../../lib/clone';
+import { buildClonePlan, cloneTooLarge } from '../../../lib/clone';
 import { createExpenseDrafts } from '../../../lib/expense-form';
 import { publishRoom } from '../../../lib/flows';
 import { createToken } from '../../../lib/ids';
 import { buildRoomLink } from '../../../lib/links';
 import type { PublishPlan } from '../../../lib/publish';
 import { publishSteps } from '../../../lib/publish';
+import { MAX_MEMBERS } from '../../../lib/quick';
 import { reissueKeys } from '../../../lib/reissue';
 import type { ReissueTarget } from '../../../lib/reissue';
 import { isPending } from '../../../lib/room-view';
@@ -243,6 +244,8 @@ function LinkSection({ session }: { session: RoomSession }) {
   );
 }
 
+const CLONE_TOO_LARGE = `지출에 포함된 이전 참여자까지 합쳐 ${MAX_MEMBERS}명을 넘어 지출과 함께 복사할 수 없어요. 지출 내역 복사를 끄면 지금 참여자만 복사할 수 있어요.`;
+
 function CloneSection({ session: { view } }: { session: RoomSession }) {
   const navigate = useNavigate();
   const [title, setTitle] = useState(() =>
@@ -253,6 +256,7 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
   const [plan, setPlan] = useState<PublishPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tooLarge = plan === null && cloneTooLarge(view, includeExpenses);
 
   const clone = async (): Promise<void> => {
     const problem = plan ? null : textProblem(title, TITLE_MAX);
@@ -300,8 +304,8 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
           복사 {plan.done}/{publishSteps(plan)}
         </p>
       )}
-      <ErrorText>{error}</ErrorText>
-      <Button disabled={busy} onClick={() => void clone()}>
+      <ErrorText>{tooLarge ? CLONE_TOO_LARGE : error}</ErrorText>
+      <Button disabled={busy || tooLarge} onClick={() => void clone()}>
         {busy ? '복사 중…' : plan ? '이어서 복사' : '새 방으로 복사'}
       </Button>
     </>
