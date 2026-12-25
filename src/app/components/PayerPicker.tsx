@@ -3,6 +3,7 @@ import { formatDigits, parseAmount } from '../../lib/amount';
 import { payersTotal, restForLast, shortPayers, withPayers } from '../../lib/payers';
 import type { NamedPayer, PayerFields } from '../../lib/payers';
 import { AmountInput } from './AmountInput';
+import { ChipRow, MANY_PEOPLE } from './ChipRow';
 import { Button, Chip, PRESS, Won } from './ui';
 
 /** 모아둔 회비가 있는 방의 '회비' 칩. */
@@ -98,7 +99,10 @@ export function PayerPicker({
       </div>
       {payers !== null && <p className="text-sm text-sub">함께 낸 사람을 모두 골라 주세요</p>}
       {blocked !== null && <p className="text-sm text-sub">{blocked}</p>}
-      <div className="flex flex-wrap gap-2">
+      <ChipRow
+        scroll={people.length >= MANY_PEOPLE}
+        reveal={payers === null ? (pool?.selected ? 'pool' : payerId) : undefined}
+      >
         {people.map(({ id, name }) => (
           <Chip
             key={id}
@@ -116,7 +120,7 @@ export function PayerPicker({
             회비
           </Chip>
         )}
-      </div>
+      </ChipRow>
       {pool?.selected && (
         <p role="status" className="text-sm font-semibold text-accent">
           {pool.note}

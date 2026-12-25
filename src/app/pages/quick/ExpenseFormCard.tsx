@@ -14,8 +14,9 @@ import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
 import { fillQuickFromVoice, VOICE_NOTICE } from '../../../lib/voice-draft';
 import type { VoiceDraft } from '../../../lib/voice-draft';
 import { AmountInput } from '../../components/AmountInput';
+import { ParticipantPicker } from '../../components/ParticipantPicker';
 import { PayerPicker } from '../../components/PayerPicker';
-import { Button, Card, Chip, ErrorText, TextInput } from '../../components/ui';
+import { Button, Card, ErrorText, TextInput } from '../../components/ui';
 import { useAutoFill } from '../../hooks';
 import { api, ownGeminiKey } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
@@ -145,33 +146,17 @@ export function ExpenseFormCard() {
         onChange={change}
         onEnter={submit}
       />
-      <div role="group" aria-label="함께한 사람" className="flex flex-col gap-2">
-        <span className="text-sm font-semibold text-sub">
-          함께한 사람 {participants.length}명 · 빠진 사람만 눌러 주세요
-        </span>
-        <div className="flex flex-wrap gap-2">
-          {members.map((member) => (
-            <Chip
-              key={member.id}
-              selected={!form.excludedIds.includes(member.id)}
-              onClick={() =>
-                change({
-                  excludedIds: form.excludedIds.includes(member.id)
-                    ? form.excludedIds.filter((id) => id !== member.id)
-                    : [...form.excludedIds, member.id],
-                })
-              }
-            >
-              {member.name}
-            </Chip>
-          ))}
-        </div>
+      <ParticipantPicker
+        people={members}
+        excludedIds={form.excludedIds}
+        onChange={(excludedIds) => change({ excludedIds })}
+      >
         {perPerson && (
           <p role="status" aria-label="1인당 금액" className="font-bold text-accent">
             {perPerson}
           </p>
         )}
-      </div>
+      </ParticipantPicker>
       <SplitFields
         form={form}
         participants={participants}

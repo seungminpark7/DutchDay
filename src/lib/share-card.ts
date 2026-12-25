@@ -3,6 +3,8 @@
  * 정한다. 글자 폭을 재는 함수를 받으므로 캔버스 없이도 시험할 수 있다.
  */
 import { formatWon } from './format';
+import { everyoneLabel, groupLabel } from './transfer-rows';
+import type { TransferRow } from './transfer-rows';
 
 export interface CardMember {
   readonly name: string;
@@ -18,11 +20,7 @@ export interface ShareCardData {
   readonly dateLabel: string;
   readonly totalKrw: number;
   readonly members: readonly CardMember[];
-  readonly transfers: readonly {
-    readonly fromName: string;
-    readonly toName: string;
-    readonly amount: string;
-  }[];
+  readonly transfers: readonly TransferRow[];
   /** 계좌를 넣기로 했을 때만 있다. */
   readonly accounts: readonly { readonly name: string; readonly lines: readonly string[] }[];
   /** 지출 내역을 넣기로 했을 때만 있다. */
@@ -183,6 +181,23 @@ export function layoutShareCard(data: ShareCardData, measure: Measure): CardLayo
   section('보낼 사람 → 받을 사람');
   if (data.transfers.length === 0) paragraph('주고받을 돈이 없어요', BODY, 'sub');
   for (const line of data.transfers) {
+    if (line.kind === 'group') {
+      paragraph(groupLabel(line.toName, line.amount, line.names.length), STRONG, 'ink');
+      // 이름 안의 띄어쓰기에서는 줄을 나누지 않는다. '친구 12' 가 두 줄로 갈라지지 않게 한다.
+      paragraph(line.names.map((name) => name.replaceAll(' ', '\u00a0')).join(', '), BODY, 'sub');
+      y += 6;
+      continue;
+    }
+    if (line.kind === 'everyone') {
+      const [who, each] = [everyoneLabel(line.toName, line.count), `각 ${line.amount}`];
+      // 이름이 길어 한 줄에 못 들어가면 줄이지 않고 두 줄로 적는다.
+      if (measure(who, BODY) + measure(each, STRONG) + 12 <= INNER) row(who, each, BODY);
+      else {
+        paragraph(who, BODY, 'ink');
+        paragraph(each, STRONG, 'ink');
+      }
+      continue;
+    }
     const room = INNER - measure(line.amount, STRONG) - 12;
     // 두 이름이 모두 보이도록 반씩 나눠 줄인다.
     const half = (room - measure(' → ', BODY)) / 2;

@@ -1,7 +1,7 @@
 import { QrCode, SquarePen } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { tossUrl } from '../../../lib/banks';
-import { formatWon, localDate } from '../../../lib/format';
+import { localDate } from '../../../lib/format';
 import { heroOf } from '../../../lib/hero';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { shortPayers } from '../../../lib/payers';
@@ -12,6 +12,8 @@ import { dateLabel } from '../../../lib/room-view';
 import type { SavedAccount } from '../../../lib/saved-account';
 import type { ShareCardData } from '../../../lib/share-card';
 import { buildSummaryText, payerLabel } from '../../../lib/summary';
+import { canGroup, orderTransfers, plainEntry, transferRows } from '../../../lib/transfer-rows';
+import { GroupSwitch } from '../../components/GroupSwitch';
 import { HeroAmount } from '../../components/Hero';
 import { MessageSheet } from '../../components/MessageSheet';
 import { PayersLine } from '../../components/PayerPicker';
@@ -43,15 +45,19 @@ export function quickSummary(draft: QuickDraft, title: string) {
       net: nets.get(member.id) ?? 0,
     };
   });
-  const transfers = plan.transfers.map((line) => ({
+  const memberIds = draft.members.map((member) => member.id);
+  const transfers = orderTransfers(plan.transfers, memberIds, (line) => line).map((line) => ({
     fromId: line.fromId,
     toId: line.toId,
     fromName: name(line.fromId),
     toName: name(line.toId),
     amountKrw: line.amountKrw,
   }));
+  const entries = transfers.map(plainEntry);
+  /** 표와 글에 적는 송금. grouped 면 같은 금액을 묶는다. */
+  const rows = (grouped: boolean) => transferRows(entries, { memberIds, grouped });
   /** account 는 내 계좌를 넣기로 한 때만 넘긴다. */
-  const text = (account: SavedAccount | null = null): string =>
+  const text = (account: SavedAccount | null = null, grouped = true): string =>
     buildSummaryText({
       title,
       memberCount: draft.members.length,
@@ -61,14 +67,23 @@ export function quickSummary(draft: QuickDraft, title: string) {
         payerName: payerName(expense),
         participantCount: expenseShares(expense).length,
       })),
-      transfers,
+      transfers: rows(grouped),
       appliedUnit: rounding.appliedUnit,
       payment:
         account && draft.members[0]
           ? { name: draft.members[0].name, lines: accountLines(account) }
           : null,
     });
-  return { balances, transfers, rounding, text, name, payerName };
+  return {
+    balances,
+    transfers,
+    rows,
+    groupable: canGroup(entries),
+    rounding,
+    text,
+    name,
+    payerName,
+  };
 }
 
 const accountLines = (account: SavedAccount): string[] => [
@@ -82,12 +97,13 @@ type QuickSummary = ReturnType<typeof quickSummary>;
 export function quickShareCard(
   draft: QuickDraft,
   title: string,
-  { balances, transfers, rounding, payerName }: QuickSummary,
+  { balances, transfers, rows, rounding, payerName }: QuickSummary,
   {
     includeItems,
     account,
     today,
-  }: { includeItems: boolean; account: SavedAccount | null; today: string },
+    grouped = true,
+  }: { includeItems: boolean; account: SavedAccount | null; today: string; grouped?: boolean },
 ): ShareCardData {
   const me = draft.members[0];
   return {
@@ -95,11 +111,7 @@ export function quickShareCard(
     dateLabel: dateLabel(today),
     totalKrw: draft.expenses.reduce((sum, expense) => sum + expense.amountKrw, 0),
     members: balances.map((row) => ({ name: row.name, shareKrw: row.share, netKrw: row.net })),
-    transfers: transfers.map((line) => ({
-      fromName: line.fromName,
-      toName: line.toName,
-      amount: formatWon(line.amountKrw),
-    })),
+    transfers: rows(grouped),
     accounts:
       account && me && transfers.some((line) => line.toId === me.id)
         ? [{ name: me.name, lines: accountLines(account) }]
@@ -186,7 +198,7 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   // 계정의 새 방 기본 설정이 늦게 와도 표의 처음 상태에 반영되게 다시 그린다.
   useAccount();
   const summary = quickSummary(draft, title);
-  const { balances, transfers, rounding, text, name } = summary;
+  const { balances, transfers, groupable, rounding, text, name } = summary;
   const meId = draft.members[0]?.id ?? '';
   // 빠른 정산에는 계좌를 적는 칸이 없다. 저장해 둔 대표 계좌가 있으면 내가 받을 때 쓴다.
   const account = usePresets(savedAccounts).value[0] ?? null;
@@ -195,6 +207,8 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   const [withAccount, setWithAccount] = useState(() => loadRoomDefaults(storage).includePayInfo);
   const [showQr, setShowQr] = useState(false);
   const [composing, setComposing] = useState(false);
+  const [grouped, setGrouped] = useState(true);
+  const groupSwitch = groupable && <GroupSwitch checked={grouped} onChange={setGrouped} />;
   const usable = account !== null && receiving;
   /** 요약 글과 표에 넣을 계좌. */
   const shared = usable && withAccount ? account : null;
@@ -295,18 +309,22 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
       {composing && (
         <MessageSheet
           title="단톡방 메시지"
-          text={text(shared)}
+          text={text(shared, grouped)}
           onClose={() => setComposing(false)}
-        />
+        >
+          {groupSwitch}
+        </MessageSheet>
       )}
       <ShareImageButton
         defaultIncludeItems={loadRoomDefaults(storage).includeItems}
         accounts={usable && withAccount}
+        options={groupSwitch}
         build={(includeItems) =>
           quickShareCard(draft, title, summary, {
             includeItems,
             account: shared,
             today: localDate(new Date()),
+            grouped,
           })
         }
       />

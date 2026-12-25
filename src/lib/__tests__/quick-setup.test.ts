@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { addMember, createDraft, MAX_MEMBERS } from '../quick';
-import { clampHeadcount, fillSlots, friendSlots, isPristine, startDraft } from '../quick-setup';
+import {
+  clampHeadcount,
+  fillSlots,
+  friendSlots,
+  headcountDigits,
+  isPristine,
+  startDraft,
+} from '../quick-setup';
 
 const names = (result: ReturnType<typeof startDraft>): string[] =>
   result.ok ? result.value.members.map((member) => member.name) : [result.message];
@@ -8,6 +15,13 @@ const names = (result: ReturnType<typeof startDraft>): string[] =>
 describe('빠른 정산 인원 스테퍼', () => {
   it('2명에서 방의 상한까지만 고른다', () => {
     expect([0, 1, 4, 99].map(clampHeadcount)).toEqual([2, 2, 4, MAX_MEMBERS]);
+  });
+
+  it('직접 적은 글에서 첫 숫자만 읽는다', () => {
+    const typed = ['29', '29명', '２９', '007', '0', '-5', '3.7', '12345', '', ' ', '명', 'e'];
+    expect(typed.map(headcountDigits)).toEqual([
+      ...['29', '29', '29', '7', '0', '5', '3', '123', '', '', '', ''],
+    ]);
   });
 
   it('인원을 바꿔도 적은 이름은 남는다', () => {

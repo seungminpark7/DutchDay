@@ -12,7 +12,6 @@ import {
   markSent,
   NEW_EXPENSE,
   newDraft,
-  participantsOf,
   previewShares,
   resumeDraft,
   selectableMembers,
@@ -32,9 +31,10 @@ import { fillSheetFromVoice, VOICE_NOTICE } from '../../../lib/voice-draft';
 import type { VoiceDraft } from '../../../lib/voice-draft';
 import { AmountInput } from '../../components/AmountInput';
 import { ConfirmButton } from '../../components/Confirm';
+import { ParticipantPicker } from '../../components/ParticipantPicker';
 import { PayerPicker } from '../../components/PayerPicker';
 import { Sheet } from '../../components/Sheet';
-import { Button, Chip, ErrorText, TextInput } from '../../components/ui';
+import { Button, ErrorText, TextInput } from '../../components/ui';
 import { useAutoFill } from '../../hooks';
 import { api, ownGeminiKey, storage } from '../../services';
 import { AutoFill, FilledBanner } from './AutoFill';
@@ -117,8 +117,8 @@ export function ExpenseSheet({
   }
 
   const members = selectableMembers(view.members, expense);
+  const people = members.map((member) => ({ id: member.member_id, name: member.name }));
   const { form } = draft;
-  const participants = participantsOf(form, members);
   const applied = more ? [] : appliedOptions(form, members);
   const pool = poolChoice(view, form, (patch) => change(patch));
   const shares = form.splitType === 'equal' ? previewShares(form, members) : null;
@@ -175,7 +175,7 @@ export function ExpenseSheet({
     setError(null);
     setDraft((current) => {
       const { patch, warnings } = fillSheetFromVoice(voice, {
-        people: members.map((member) => ({ id: member.member_id, name: member.name })),
+        people,
         meId: me,
       });
       const next = { ...current, form: { ...current.form, ...patch } };
@@ -364,7 +364,7 @@ export function ExpenseSheet({
       />
       <PayerPicker
         form={form}
-        people={members.map((member) => ({ id: member.member_id, name: member.name }))}
+        people={people}
         payerId={form.payerId}
         refund={form.refund}
         blocked={splitPayBlocked(form)}
@@ -374,36 +374,17 @@ export function ExpenseSheet({
         onChange={change}
         onEnter={submit}
       />
-      <div role="group" aria-label="함께한 사람" className="flex flex-col gap-2">
-        <span className="text-sm font-semibold text-sub">
-          함께한 사람 {participants.length}명 · 빠진 사람만 눌러 주세요
-        </span>
-        <div className="flex flex-wrap gap-2">
-          {members.map((member) => {
-            const excluded = form.excludedIds.includes(member.member_id);
-            return (
-              <Chip
-                key={member.member_id}
-                selected={!excluded}
-                onClick={() =>
-                  change({
-                    excludedIds: excluded
-                      ? form.excludedIds.filter((id) => id !== member.member_id)
-                      : [...form.excludedIds, member.member_id],
-                  })
-                }
-              >
-                {member.name}
-              </Chip>
-            );
-          })}
-        </div>
+      <ParticipantPicker
+        people={people}
+        excludedIds={form.excludedIds}
+        onChange={(excludedIds) => change({ excludedIds })}
+      >
         {perPerson && (
           <p role="status" aria-label="1인당 금액" className="font-bold text-accent">
             {perPerson}
           </p>
         )}
-      </div>
+      </ParticipantPicker>
       <button
         type="button"
         aria-expanded={more}

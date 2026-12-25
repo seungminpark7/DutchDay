@@ -9,7 +9,7 @@ import type {
 import { formatWon, localDate } from '../../../lib/format';
 import { groupByMe, heroOf } from '../../../lib/hero';
 import { createToken } from '../../../lib/ids';
-import { buildGroupMessage, buildPersonalMessage } from '../../../lib/messages';
+import { buildGroupMessage, buildPersonalMessage, transferEntries } from '../../../lib/messages';
 import { namedPayers } from '../../../lib/payers';
 import {
   approvedOf,
@@ -28,7 +28,9 @@ import {
   unpaidOf,
 } from '../../../lib/room-view';
 import { roomShareCard } from '../../../lib/share-card-data';
+import { canGroup } from '../../../lib/transfer-rows';
 import { ConfirmButton } from '../../components/Confirm';
+import { GroupSwitch } from '../../components/GroupSwitch';
 import { HeroAmount } from '../../components/Hero';
 import { MessageSheet } from '../../components/MessageSheet';
 import { PayersLine } from '../../components/PayerPicker';
@@ -394,6 +396,10 @@ function ShareMessages({ session }: { session: RoomSession }) {
     .map((row) => row.member_id)
     .filter((memberId) => isHost || memberId === me);
   const [composing, setComposing] = useState<Composing | null>(null);
+  const [grouped, setGrouped] = useState(true);
+  const groupSwitch = canGroup(transferEntries(view)) && (
+    <GroupSwitch checked={grouped} onChange={setGrouped} />
+  );
   const recipient =
     composing?.kind === 'personal' && recipients.includes(composing.memberId)
       ? composing.memberId
@@ -433,8 +439,9 @@ function ShareMessages({ session }: { session: RoomSession }) {
           defaultIncludeItems={withItems}
           accounts={withAccounts}
           pending={pending}
+          options={groupSwitch}
           build={(includeItems) =>
-            roomShareCard(view, { includeItems, payInfo, today: localDate(new Date()) })
+            roomShareCard(view, { includeItems, payInfo, today: localDate(new Date()), grouped })
           }
         />
       </Card>
@@ -474,12 +481,14 @@ function ShareMessages({ session }: { session: RoomSession }) {
       {composing?.kind === 'group' && (
         <MessageSheet
           title="단톡방 메시지"
-          text={buildGroupMessage(view, { includeItems: withItems, payInfo })}
+          text={buildGroupMessage(view, { includeItems: withItems, payInfo, grouped })}
           pending={pending}
           error={error}
           onRetry={retry}
           onClose={() => setComposing(null)}
-        />
+        >
+          {groupSwitch}
+        </MessageSheet>
       )}
       {recipient !== null && (
         <MessageSheet

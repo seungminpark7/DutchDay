@@ -20,11 +20,12 @@ import { NO_PAYERS, shortPayers } from '../../lib/payers';
 import { MAX_EXPENSES } from '../../lib/quick';
 import { ROUND_LABEL_MAX, TITLE_MAX } from '../../lib/text';
 import { ConfirmButton, ConfirmPanel } from './Confirm';
+import { ParticipantPicker } from './ParticipantPicker';
 import { PayerPicker } from './PayerPicker';
 import type { PoolChoice } from './PayerPicker';
 import { PhotoImage, photoLabel, PhotoSheet } from './ReceiptPhoto';
 import { Sheet } from './Sheet';
-import { Button, Chip, ErrorText, TextInput, Won } from './ui';
+import { Button, ErrorText, TextInput, Won } from './ui';
 
 export interface BatchPerson {
   readonly id: string;
@@ -219,32 +220,11 @@ function BatchCard({
             onChange={onChange}
             onEnter={() => {}}
           />
-          <div role="group" aria-label="함께한 사람" className="flex flex-col gap-2">
-            <span className="text-sm font-semibold text-sub">
-              함께한 사람 {people.filter(({ id }) => !form.excludedIds.includes(id)).length}명 ·
-              빠진 사람만 눌러 주세요
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {people.map(({ id, name }) => {
-                const excluded = form.excludedIds.includes(id);
-                return (
-                  <Chip
-                    key={id}
-                    selected={!excluded}
-                    onClick={() =>
-                      onChange({
-                        excludedIds: excluded
-                          ? form.excludedIds.filter((other) => other !== id)
-                          : [...form.excludedIds, id],
-                      })
-                    }
-                  >
-                    {name}
-                  </Chip>
-                );
-              })}
-            </div>
-          </div>
+          <ParticipantPicker
+            people={people}
+            excludedIds={form.excludedIds}
+            onChange={(excludedIds) => onChange({ excludedIds })}
+          />
           {more(form, onChange)}
         </div>
       )}

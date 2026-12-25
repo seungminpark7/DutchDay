@@ -260,6 +260,8 @@ export async function expectCleanLayout(page: Page, screen: string): Promise<voi
       }
     }
     for (const element of root.querySelectorAll('*')) {
+      // 옆으로 넘기는 줄의 안쪽은 화면 밖에 있어도 된다. 그 줄 자체는 넘치면 안 된다.
+      if (element.parentElement?.closest('.overflow-x-auto')) continue;
       const box = element.getBoundingClientRect();
       if (box.width > 0 && (box.right > width + 1 || box.left < -1)) {
         overflow.push(`${element.tagName} "${element.textContent?.trim().slice(0, 30) ?? ''}"`);

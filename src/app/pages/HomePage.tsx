@@ -23,6 +23,7 @@ import type { RecentRoom } from '../../lib/recent-rooms';
 import { STORAGE_KEYS } from '../../lib/storage';
 import { putNewHostAccount } from '../../lib/saved-account';
 import { TITLE_MAX } from '../../lib/text';
+import { FoldedList } from '../components/ChipRow';
 import { ConfirmPanel } from '../components/Confirm';
 import { MyAccountCheckbox } from '../components/MyAccountCheckbox';
 import { NameAdder } from '../components/NameAdder';
@@ -116,8 +117,9 @@ function CreateRoomForm() {
         onChange={(event) => change({ ...form, title: event.target.value })}
       />
       {form.names.length > 0 && (
-        <ul className="flex flex-wrap gap-2">
-          {form.names.map((name, index) => (
+        <FoldedList
+          total={form.names.length}
+          items={form.names.map((name, index) => (
             <li key={name}>
               <Button
                 aria-label={`${name} 빼기`}
@@ -130,7 +132,7 @@ function CreateRoomForm() {
               </Button>
             </li>
           ))}
-        </ul>
+        />
       )}
       <NameAdder
         label="참여자 닉네임"

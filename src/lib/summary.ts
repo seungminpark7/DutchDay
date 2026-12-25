@@ -1,5 +1,7 @@
 /** 카카오톡에 붙여넣는 정산 요약. 링크와 키는 넣지 않는다. */
 import { formatWon } from './format';
+import { transferLines } from './transfer-rows';
+import type { TransferRow } from './transfer-rows';
 
 export interface SummaryInput {
   readonly title: string;
@@ -10,11 +12,7 @@ export interface SummaryInput {
     readonly payerName: string;
     readonly participantCount: number;
   }[];
-  readonly transfers: readonly {
-    readonly fromName: string;
-    readonly toName: string;
-    readonly amountKrw: number;
-  }[];
+  readonly transfers: readonly TransferRow[];
   readonly appliedUnit: number;
   /** 넣기로 한 때만 넘긴다. 받는 사람 이름과 계좌·카카오페이 줄. */
   readonly payment?: { readonly name: string; readonly lines: readonly string[] } | null;
@@ -49,11 +47,7 @@ export function buildSummaryText({
     `총 지출 ${formatWon(total)} · ${memberCount}명`,
     '',
     '■ 보낼 돈',
-    ...(transfers.length === 0
-      ? ['- 보낼 돈이 없어요']
-      : transfers.map(
-          (line) => `- ${line.fromName} → ${line.toName}: ${formatWon(line.amountKrw)}`,
-        )),
+    ...transferLines(transfers),
     ...(payment && first !== undefined
       ? ['', '■ 입금 안내', `- ${payment.name}: ${first}`, ...rest.map((line) => `  ${line}`)]
       : []),

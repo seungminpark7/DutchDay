@@ -21,6 +21,8 @@ import {
 } from './room-view';
 import type { BreakdownItem } from './room-view';
 import { expenseLine, payerLabel } from './summary';
+import { orderTransfers, transferLines, transferRows } from './transfer-rows';
+import type { TransferEntry, TransferRow } from './transfer-rows';
 
 /** 송금 시트 응답 중 글에 넣는 부분. */
 export type PayInfo = Pick<TransferSheetView, 'accounts' | 'kakaopay'>;
@@ -55,6 +57,28 @@ export function lineAmount({
     : `${formatWon(remaining)} (확인 대기 ${formatWon(pending)})`;
 }
 
+/** 보낼 돈을 참여자 순서로. */
+export function transferEntries({ members, settlement }: RoomView): TransferEntry[] {
+  return orderTransfers(
+    openLines(settlement.transfers).map((line) => ({
+      fromId: line.from_member_id,
+      toId: line.to_member_id,
+      fromName: memberName(members, line.from_member_id),
+      toName: memberName(members, line.to_member_id),
+      amount: lineAmount(line),
+      groupKrw: line.pending_krw === 0 ? line.remaining_krw : null,
+    })),
+    members.map((member) => member.member_id),
+    (entry) => entry,
+  );
+}
+
+export const roomTransferRows = (view: RoomView, grouped: boolean): TransferRow[] =>
+  transferRows(transferEntries(view), {
+    memberIds: activeMembers(view.members).map((member) => member.member_id),
+    grouped,
+  });
+
 function header({ room, settlement }: RoomView): string[] {
   return [
     `[DutchDay 정산] ${room.title}`,
@@ -82,7 +106,16 @@ const join = (blocks: readonly (readonly string[])[]): string =>
 /** 단톡방 전체 공유용. */
 export function buildGroupMessage(
   view: RoomView,
-  { includeItems, payInfo }: { includeItems: boolean; payInfo: PayInfo | null },
+  {
+    includeItems,
+    payInfo,
+    grouped = true,
+  }: {
+    includeItems: boolean;
+    payInfo: PayInfo | null;
+    /** 같은 금액을 묶어 적을지. */
+    grouped?: boolean;
+  },
 ): string {
   const { members, settlement } = view;
   const expenses = approvedOf(view.expenses);
@@ -96,15 +129,7 @@ export function buildGroupMessage(
       ...header(view),
       `총 지출 ${formatWon(totalOf(expenses))} · ${expenses.length}건 · ${activeMembers(members).length}명`,
     ],
-    [
-      '■ 보낼 돈',
-      ...(lines.length === 0
-        ? ['- 보낼 돈이 없어요']
-        : lines.map(
-            (line) =>
-              `- ${name(line.from_member_id)} → ${name(line.to_member_id)}: ${lineAmount(line)}`,
-          )),
-    ],
+    ['■ 보낼 돈', ...transferLines(roomTransferRows(view, grouped))],
     payInfo && recipients.length > 0
       ? [
           '■ 입금 안내',

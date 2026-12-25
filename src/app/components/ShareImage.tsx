@@ -1,6 +1,7 @@
 /** '표(이미지)' 공유: 미리보기를 만들어 두고 OS 공유 시트로 보내거나 내려받는다. */
 import { Download, Image, Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { cardFileName } from '../../lib/share-card';
 import type { ShareCardData } from '../../lib/share-card';
 import { downloadBlob } from '../download';
@@ -20,11 +21,13 @@ function Preview({
   defaultIncludeItems,
   accounts,
   pending,
+  options,
 }: {
   build: (includeItems: boolean) => ShareCardData;
   defaultIncludeItems: boolean;
   accounts: boolean;
   pending: boolean;
+  options: ReactNode;
 }) {
   const [includeItems, setIncludeItems] = useState(defaultIncludeItems);
   const [rendered, setRendered] = useState<Rendered | null>(null);
@@ -75,6 +78,7 @@ function Preview({
         checked={includeItems}
         onChange={setIncludeItems}
       />
+      {options}
       <p className="text-sm text-sub">
         {accounts ? '계좌번호가 들어간 표예요.' : '계좌번호는 넣지 않았어요.'}
       </p>
@@ -117,6 +121,7 @@ export function ShareImageButton({
   defaultIncludeItems = false,
   accounts,
   pending = false,
+  options,
 }: {
   build: (includeItems: boolean) => ShareCardData;
   /** 시트를 열 때마다 '지출 내역도 넣기'의 처음 상태. 시트에서 바꾼 값은 닫으면 잊는다. */
@@ -125,6 +130,8 @@ export function ShareImageButton({
   accounts: boolean;
   /** 넣을 계좌를 아직 받지 못했다. */
   pending?: boolean;
+  /** 시트에 더 놓는 옵션. */
+  options?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -144,6 +151,7 @@ export function ShareImageButton({
             defaultIncludeItems={defaultIncludeItems}
             accounts={accounts}
             pending={pending}
+            options={options}
           />
         </Sheet>
       )}
