@@ -119,7 +119,7 @@ test('2) 초대 키만 가진 참여자: 이름 선택, 총무 전용 액션 비
     '정산 확정하기',
     '총무 링크 다시 보관',
     '초대 링크 새로 만들기',
-    '새 방으로 복제',
+    '새 방으로 복사',
     '방 즉시 삭제',
   ]) {
     await expect(settings.getByRole('button', { name, exact: true })).toHaveCount(0);

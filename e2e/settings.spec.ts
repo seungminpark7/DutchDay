@@ -1,4 +1,4 @@
-/** 그 밖의 Phase 1-B 흐름: 426 갱신, 카카오톡 배너, 키 재발급·복제·삭제. */
+/** 그 밖의 Phase 1-B 흐름: 426 갱신, 카카오톡 배너, 키 재발급·복사·삭제. */
 import { expect, test } from '@playwright/test';
 import {
   addExpense,
@@ -57,7 +57,7 @@ test('카카오톡 인앱에서는 외부 브라우저 배너를 보여 준다',
   await context.close();
 });
 
-test('총무: 초대 링크 재발급 → 복제 → 방 삭제', async ({ page, browser }) => {
+test('총무: 초대 링크 재발급 → 복사 → 방 삭제', async ({ page, browser }) => {
   const room = await createRoom(page);
   await addExpense(page, '30000', '저녁');
 
@@ -74,7 +74,7 @@ test('총무: 초대 링크 재발급 → 복제 → 방 삭제', async ({ page,
   await context.close();
 
   await settings.getByRole('switch', { name: /지출 내역도 함께 복사/ }).click();
-  await settings.getByRole('button', { name: '새 방으로 복제' }).click();
+  await settings.getByRole('button', { name: '새 방으로 복사' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('제주 여행 복사');
   await expect(expenseRow(page, '저녁')).toBeVisible();
   await openTab(page, '정산 현황');
@@ -83,7 +83,8 @@ test('총무: 초대 링크 재발급 → 복제 → 방 삭제', async ({ page,
   );
 
   settings = await openSettings(page);
-  await expect(settings).toContainText('Time Travel');
+  await expect(settings).toContainText('서버 백업에 최대 7일간');
+  await expect(settings).not.toContainText(/Cloudflare|D1|Time Travel|복구할 수 있어요/);
   await settings.getByRole('button', { name: '방 즉시 삭제' }).click();
   await confirmIn(settings, '삭제하기');
   await expect(page.getByRole('link', { name: /제주 여행 복사/ })).toHaveCount(0);
