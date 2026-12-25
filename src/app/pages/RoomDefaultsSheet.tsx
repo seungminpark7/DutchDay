@@ -91,14 +91,14 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
           전달 메시지 기본값
         </h3>
         <Switch
-          label="전달 메시지에 계좌·카카오페이 넣기"
-          description="켜 두면 단체·개인 전달 메시지를 열 때 계좌번호와 카카오페이 링크를 기본으로 포함해요. 각 화면에서 언제든 끄고 켤 수 있어요."
+          label="계좌·카카오페이 넣기"
+          description="단체·개인 메시지에 계좌와 링크를 기본으로 넣어요."
           checked={value.includePayInfo}
           onChange={(includePayInfo) => change({ includePayInfo })}
         />
         <Switch
-          label="전달 메시지에 지출 항목 넣기"
-          description="켜 두면 단체 전달 메시지를 열 때 지출 내역 목록을 기본으로 포함해요. 각 화면에서 언제든 끄고 켤 수 있어요."
+          label="지출 항목 넣기"
+          description="단체 메시지에 지출 내역을 기본으로 넣어요."
           checked={value.includeItems}
           onChange={(includeItems) => change({ includeItems })}
         />
