@@ -195,3 +195,17 @@ test('영수증: 키가 없는 서버에서는 버튼이 없고, 인식 결과�
   await expect(addSheet).toBeHidden();
   await expect(expenseRow(page, '흑돼지 식당')).toContainText('46,000원');
 });
+
+test('새 방 기본 설정에서 켜 두면 전달 메시지가 계좌를 넣은 채로 열린다', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('dutchday:room-defaults:v1', JSON.stringify({ includePayInfo: true }));
+  });
+  await setUp(page);
+  const accounts = page.getByRole('switch', { name: /^계좌번호 · 카카오페이 링크 넣기/ });
+  await expect(accounts).toHaveAttribute('aria-checked', 'true');
+  const group = page.getByRole('button', { name: '단톡방 전체 메시지 복사' });
+  await expect(group).toBeEnabled();
+  await group.click();
+  await expect.poll(() => copied(page)).toContain(`국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
+  expect(await copied(page)).toContain(LINK);
+});

@@ -74,6 +74,17 @@ export const storedRoom = (page: Page, roomId: string) =>
   }, roomId);
 
 /**
+ * 시트를 닫으면 history 를 한 칸 되돌린다. 끝나기 전에 다음 주소를 열면 그 이동이 끊기므로(ERR_ABORTED)
+ * 다른 주소를 열기 전에 기다린다.
+ */
+const sheetsSettled = (page: Page): Promise<void> =>
+  expect
+    .poll(() =>
+      page.evaluate(() => (history.state as { dutchdaySheet?: number } | null)?.dutchdaySheet ?? 0),
+    )
+    .toBe(0);
+
+/**
  * 홈의 2필드(방 이름, 닉네임) 폼으로 방을 만든다. 첫 닉네임이 총무다.
  * withoutAccount 는 저장해 둔 대표 계좌를 넣는 체크를 끈다.
  */
@@ -82,7 +93,10 @@ export async function createRoom(
   names = ['지영', '민수', '수진'],
   { withoutAccount = false } = {},
 ): Promise<Room> {
-  await page.goto('/');
+  // 시트를 막 닫았으면 history 를 되돌리는 중이라 이동이 끊길 수 있다(ERR_ABORTED). 그때는 다시 연다.
+  await expect(async () => {
+    await page.goto('/');
+  }).toPass();
   await page.getByRole('button', { name: /여행·모임 정산 방/ }).click();
   await page.getByLabel('방 이름').fill('제주 여행');
   for (const name of names) {
@@ -112,6 +126,7 @@ export async function joinRoom(page: Page, room: Room, name: string): Promise<vo
   await page.goto(inviteLink(room));
   await page.getByRole('dialog', { name: '내 이름을 골라 주세요' }).getByText(name).click();
   await expect(page.getByRole('tablist')).toBeVisible();
+  await sheetsSettled(page);
 }
 
 export async function addExpense(page: Page, amount: string, title: string): Promise<void> {

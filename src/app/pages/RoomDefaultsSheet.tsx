@@ -83,6 +83,12 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
         checked={value.requireApproval}
         onChange={(requireApproval) => change({ requireApproval })}
       />
+      <Switch
+        label="전달 메시지에 계좌·카카오페이 넣기"
+        description="켜 두면 단체·개인 전달 메시지를 열 때 계좌번호와 카카오페이 링크를 기본으로 포함해요. 각 화면에서 언제든 끄고 켤 수 있어요."
+        checked={value.includePayInfo}
+        onChange={(includePayInfo) => change({ includePayInfo })}
+      />
     </Sheet>
   );
 }

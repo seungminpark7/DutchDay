@@ -24,21 +24,18 @@ test.use({ viewport: { width: 390, height: 844 } });
 
 /** 화면의 QR 을 그림으로 옮겨 실제 판독기로 읽는다. */
 async function scan(code: Locator): Promise<string | undefined> {
+  // 강제 다크모드가 색을 바꾸지 못하게 SVG 가 아닌 PNG 여야 한다.
+  await expect(code).toHaveAttribute('src', /^data:image\/png;base64,/);
   const image = await code.evaluate(async (element) => {
-    const size = 512;
-    const source = new XMLSerializer().serializeToString(element);
-    const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-      source.replace('<svg', `<svg width="${size}" height="${size}"`),
-    )}`;
-    const picture = new Image();
-    picture.src = url;
+    const picture = element as HTMLImageElement;
     await picture.decode();
+    const size = picture.naturalWidth;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('canvas');
-    context.drawImage(picture, 0, 0, size, size);
+    context.drawImage(picture, 0, 0);
     return { size, data: Array.from(context.getImageData(0, 0, size, size).data) };
   });
   return jsQR(new Uint8ClampedArray(image.data), image.size, image.size)?.data;

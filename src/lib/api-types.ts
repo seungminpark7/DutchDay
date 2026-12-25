@@ -318,6 +318,8 @@ export interface SyncedDefaults {
   readonly require_approval: boolean;
   /** 적지 않았으면 빈 값. */
   readonly my_name: string;
+  /** 없으면 false 다. 이 항목이 생기기 전에 저장한 값과 옛 화면에는 없다. */
+  readonly include_pay_info?: boolean;
 }
 
 /** PUT /api/account/settings. 보낸 항목만 바뀐다. */

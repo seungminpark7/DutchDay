@@ -72,5 +72,5 @@ test('홈 머리에는 원본 로고 그림을 그대로 보여 준다', async (
   expect(box?.height).toBe(36);
   // 그림에는 색 필터를 걸지 않고, 어두운 바탕은 바깥에서 막는다.
   await expect(logo).toHaveCSS('filter', 'none');
-  await expect(heading).toHaveCSS('background-image', /linear-gradient/);
+  await expect(heading).toHaveCSS('background-image', /data:image\/png/);
 });

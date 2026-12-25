@@ -18,6 +18,8 @@ export interface RoomDefaults {
   readonly requireApproval: boolean;
   /** 새 방의 총무와 빠른 정산의 '나'에 먼저 넣는 이름. 빈 값이면 쓰지 않는다. */
   readonly myName: string;
+  /** 전달 메시지 화면의 '계좌번호 · 카카오페이 링크 넣기'를 켠 채로 연다. 방 설정은 아니다. */
+  readonly includePayInfo: boolean;
 }
 
 export const PLAIN_DEFAULTS: RoomDefaults = {
@@ -26,6 +28,7 @@ export const PLAIN_DEFAULTS: RoomDefaults = {
   mergeTransfers: false,
   requireApproval: false,
   myName: '',
+  includePayInfo: false,
 };
 
 const UNITS: readonly RoundingUnit[] = [1, 10, 100, 1000];
@@ -43,6 +46,7 @@ function parseRoomDefaults(value: unknown): RoomDefaults {
     mergeTransfers: value.mergeTransfers === true,
     requireApproval: value.requireApproval === true,
     myName: usableName(value.myName),
+    includePayInfo: value.includePayInfo === true,
   };
 }
 
@@ -63,6 +67,7 @@ export const toSyncedDefaults = (defaults: RoomDefaults): SyncedDefaults => ({
   merge_transfers: defaults.mergeTransfers,
   require_approval: defaults.requireApproval,
   my_name: defaults.myName,
+  include_pay_info: defaults.includePayInfo,
 });
 
 export const fromSyncedDefaults = (synced: SyncedDefaults): RoomDefaults =>
@@ -72,6 +77,7 @@ export const fromSyncedDefaults = (synced: SyncedDefaults): RoomDefaults =>
     mergeTransfers: synced.merge_transfers,
     requireApproval: synced.require_approval,
     myName: synced.my_name,
+    includePayInfo: synced.include_pay_info,
   });
 
 export const saveRoomDefaults = (storage: JsonStorage, defaults: RoomDefaults): void =>
