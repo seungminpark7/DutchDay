@@ -96,7 +96,8 @@
   margin: -0.25rem -0.5rem;
   border-radius: 0.75rem;
   padding: 0.25rem 0.5rem;
-  background-image: linear-gradient(var(--color-page), var(--color-page));
+  /* --color-page(#f4f6f8) 1x1 PNG. CSS 그라디언트는 삼성 인터넷의 강제 다크모드가 어둡게 뒤집는다. */
+  background-image: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP48u0HAAXEAuP6hYR9AAAAAElFTkSuQmCC');
   color-scheme: only light;
 }
 

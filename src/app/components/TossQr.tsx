@@ -1,21 +1,20 @@
 /** 마주 앉아 보낼 때 상대가 카메라로 찍는 토스 송금 QR. */
 import type { ReactNode } from 'react';
-import { qrPath } from '../../lib/qr';
+import { qrImage } from '../../lib/qr';
 import { Won } from './ui';
 
 export function QrCode({ text, label }: { text: string; label: string }) {
-  const { size, path } = qrPath(text);
+  const { url, size } = qrImage(text);
   return (
-    <svg
-      role="img"
-      aria-label={label}
-      viewBox={`0 0 ${size} ${size}`}
-      shapeRendering="crispEdges"
-      className="mx-auto aspect-square w-full max-w-64"
-    >
-      <rect width={size} height={size} fill="#ffffff" />
-      <path d={path} fill="#000000" />
-    </svg>
+    <img
+      src={url}
+      alt={label}
+      width={size}
+      height={size}
+      // 흐리게 늘리지 않고, 강제 다크모드가 색을 바꾸지 않게 한다.
+      style={{ imageRendering: 'pixelated', colorScheme: 'only light' }}
+      className="mx-auto aspect-square h-auto w-full max-w-64"
+    />
   );
 }
 

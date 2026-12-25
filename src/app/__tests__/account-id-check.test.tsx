@@ -25,7 +25,11 @@ beforeEach(() => {
   requests = [];
   respond = () => Promise.resolve(Response.json({ available: true }));
 });
-afterEach(cleanup);
+afterEach(async () => {
+  cleanup();
+  // 닫힌 시트가 걸어 둔 history 정리를 window 가 있는 동안 끝낸다.
+  await new Promise((done) => setTimeout(done, 0));
+});
 
 function open() {
   render(<AccountSheet account={account.getSnapshot()} onClose={() => {}} />);

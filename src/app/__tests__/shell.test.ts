@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { pwaOptions } from '../../../pwa.config.ts';
 import { readFileSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
 import { createReloadGate } from '../reload-gate';
 
 describe('PWA 설정', () => {
@@ -68,5 +69,19 @@ describe('컬러 토큰 대비', () => {
 
   it('primary 버튼의 흰 글자는 일반 글자 기준 4.5:1 이상', () => {
     expect(contrast('#ffffff', color('primary'))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('로고 바탕', () => {
+  it('페이지 색과 같은 1x1 래스터 그림이다', () => {
+    const css = readFileSync('src/app/styles.css', 'utf8');
+    const block = css.slice(css.indexOf('@utility logo-plate'), css.indexOf('@media (prefers'));
+    expect(block).not.toContain('gradient(');
+    const png = Buffer.from(/data:image\/png;base64,([^']+)/.exec(block)![1]!, 'base64');
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1, 1]);
+    const at = png.indexOf('IDAT');
+    const raw = inflateSync(png.subarray(at + 4, at + 4 + png.readUInt32BE(at - 4)));
+    const page = /--color-page: #([0-9a-f]{6})/.exec(css)![1];
+    expect(raw.subarray(1, 4).toString('hex')).toBe(page);
   });
 });

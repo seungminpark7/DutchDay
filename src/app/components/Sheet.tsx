@@ -132,7 +132,8 @@ export function Sheet({
             <X aria-hidden />
           </button>
         </header>
-        <div className="sheet-gutter flex min-h-0 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-4">
+        {/* 넘치면 항목을 누르지 않고 스크롤한다. min-h-11 인 토글은 눌리면 글자가 다음 항목에 겹친다. */}
+        <div className="sheet-gutter flex min-h-0 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-4 *:shrink-0">
           {children}
         </div>
         {footer && (

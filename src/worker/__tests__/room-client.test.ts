@@ -1,4 +1,4 @@
-/** Phase 1-B 의 방 진입·키 재발급·송금·복제 흐름을 실제 Worker + D1 에 붙여 확인한다. */
+/** Phase 1-B 의 방 진입·키 재발급·송금·복사 흐름을 실제 Worker + D1 에 붙여 확인한다. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ApiError, createApiClient } from '../../lib/api';
 import type { FetchLike } from '../../lib/api';
@@ -177,7 +177,7 @@ describe('키 재발급', () => {
   });
 });
 
-describe('지출·송금·복제', () => {
+describe('지출·송금·복사', () => {
   async function setup() {
     const room = await RoomClient.create(harness.env, 3);
     const phone = device();
@@ -310,7 +310,7 @@ describe('지출·송금·복제', () => {
     expect(transferGap(await view())).toBe(1000);
   });
 
-  it('복제한 방은 계좌와 송금 없이 같은 정산을 낸다', async () => {
+  it('복사한 방은 계좌와 송금 없이 같은 정산을 낸다', async () => {
     const { room, phone, keys, view, host, amy, send } = await setup();
     await phone.api.patchMember(
       room.roomId,
@@ -321,7 +321,7 @@ describe('지출·송금·복제', () => {
     );
     await send(amy, 3000);
     const source = await view();
-    const plan = buildClonePlan(source, { title: '복제', includeExpenses: true });
+    const plan = buildClonePlan(source, { title: '복사', includeExpenses: true });
     await publishRoom(phone.api, phone.rooms, plan);
     const copy = await phone.api.getRoom(plan.roomId, { hostKey: plan.hostKey });
     expect(copy.members.map((member) => [member.name, member.is_host, member.bank])).toEqual(
@@ -332,12 +332,12 @@ describe('지출·송금·복제', () => {
       source.settlement.balances.map((row) => row.net_krw),
     );
 
-    const empty = buildClonePlan(source, { title: '빈 복제', includeExpenses: false });
+    const empty = buildClonePlan(source, { title: '빈 복사', includeExpenses: false });
     expect(empty.expenses).toEqual([]);
     expect(empty.room.body.members).toHaveLength(3);
   });
 
-  it('화면에서 만든 분할 결제가 저장·복제·수정을 거쳐도 그대로다', async () => {
+  it('화면에서 만든 분할 결제가 저장·복사·수정을 거쳐도 그대로다', async () => {
     const { room, phone, keys, view, host, amy, bob, expenseId } = await setup();
     const { members } = await view();
     const send = async (patch: Partial<SheetForm>, version: number) => {
@@ -362,7 +362,7 @@ describe('지출·송금·복제', () => {
     });
     expect(netsOf(source)).toEqual([-3_000, 3_000, 0]);
 
-    const plan = buildClonePlan(source, { title: '복제', includeExpenses: true });
+    const plan = buildClonePlan(source, { title: '복사', includeExpenses: true });
     await publishRoom(phone.api, phone.rooms, plan);
     const copy = await phone.api.getRoom(plan.roomId, { hostKey: plan.hostKey });
     expect(copy.expenses[0]?.payers?.map((payer) => payer.amount_krw)).toEqual([6_000, 3_000]);

@@ -249,7 +249,7 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
     [...`${view.room.title} 복사`].slice(0, TITLE_MAX).join('').trim(),
   );
   const [includeExpenses, setIncludeExpenses] = useState(false);
-  /** 중간에 끊긴 복제. 서버에서 받은 내용이 담겨 있어 메모리에만 둔다. */
+  /** 중간에 끊긴 복사. 서버에서 받은 내용이 담겨 있어 메모리에만 둔다. */
   const [plan, setPlan] = useState<PublishPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -297,12 +297,12 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
         </>
       ) : (
         <p role="status">
-          복제 {plan.done}/{publishSteps(plan)}
+          복사 {plan.done}/{publishSteps(plan)}
         </p>
       )}
       <ErrorText>{error}</ErrorText>
       <Button disabled={busy} onClick={() => void clone()}>
-        {busy ? '복제 중…' : plan ? '이어서 복제' : '새 방으로 복제'}
+        {busy ? '복사 중…' : plan ? '이어서 복사' : '새 방으로 복사'}
       </Button>
     </>
   );
@@ -335,10 +335,12 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
   };
 
   return (
-    <>
+    // 안내 문구를 읽다가 누르지 않게 선과 여백으로 떼어 놓는다.
+    <div className="mt-3 flex flex-col gap-3 border-t border-line pt-5">
       <ErrorText>{error}</ErrorText>
       <ConfirmButton
         variant="danger"
+        className="border border-send/40 bg-send/5"
         disabled={busy}
         question="방을 지금 삭제할까요? 모든 참여자가 더는 볼 수 없어요."
         confirmLabel="삭제하기"
@@ -346,7 +348,7 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
       >
         방 즉시 삭제
       </ConfirmButton>
-    </>
+    </div>
   );
 }
 
@@ -401,26 +403,28 @@ export function SettingsSheet({
         <LinkSection session={session} />
       </Section>
       {isHost && (
-        <Section title="새 방으로 복제">
+        <Section title="새 방으로 복사">
           <CloneSection session={session} />
         </Section>
       )}
       <Section title="개인정보 안내">
         <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-sub">
-          <li>
-            방 이름, 닉네임, 지출, 계좌 정보, 카카오페이 링크는 서버 데이터베이스(Cloudflare D1)에
-            저장돼요.
-          </li>
+          <li>방 이름, 닉네임, 지출, 계좌 정보, 카카오페이 링크는 서버에 저장돼요.</li>
           <li>
             초대 링크를 가진 사람은 송금 화면에서 받는 사람의 전체 계좌번호와 카카오페이 링크를 볼
             수 있어요.
           </li>
           {signedIn ? (
-            <li>
-              로그인한 동안 저장한 계좌(최대 5개)와 자주 쓰는 참여자는 이 브라우저에 남기지 않고 내
-              계정에만 암호화해 저장해요. 최근 방 목록은 계정에도 암호화해 저장해요. 계정을 삭제하면
-              계정에 저장한 것은 바로 지워져요.
-            </li>
+            <>
+              <li>
+                저장한 계좌(최대 5개), 자주 쓰는 참여자, 새 방 기본 설정, 내 Gemini API 키, 최근 방
+                목록은 내 계정에 암호화해 저장해요.
+              </li>
+              <li>
+                로그인한 동안 계좌와 참여자는 이 브라우저에 남기지 않아요. 계정을 삭제하면 계정에
+                저장한 것은 바로 지워져요.
+              </li>
+            </>
           ) : (
             <>
               <li>
@@ -428,9 +432,12 @@ export function SettingsSheet({
                 참여자는 이 기기의 브라우저에 저장해요. 언제든 지울 수 있어요.
               </li>
               <li>
-                로그인(선택)하면 최근 방 목록을 계정에도 암호화해 저장하고, 계좌와 자주 쓰는
-                참여자는 브라우저 대신 계정에만 저장해요. 계정을 삭제하면 계정에 저장한 것은 바로
-                지워져요.
+                로그인(선택)하면 계좌, 자주 쓰는 참여자, 새 방 기본 설정, 내 Gemini API 키, 최근 방
+                목록을 계정에 암호화해 저장해요.
+              </li>
+              <li>
+                이때 계좌와 참여자는 브라우저 대신 계정에만 저장해요. 계정을 삭제하면 계정에 저장한
+                것은 바로 지워져요.
               </li>
             </>
           )}
@@ -440,10 +447,7 @@ export function SettingsSheet({
           <li>
             열린 방은 마지막 기록 후 90일, 확정한 방은 확정 후 30일이 지나면 삭제 대상이 돼요.
           </li>
-          <li>
-            삭제한 방의 데이터도 데이터베이스 복구 기능(D1 Time Travel)으로 7일 안에는 복구할 수
-            있어요.
-          </li>
+          <li>삭제한 방의 데이터는 서버 백업에 최대 7일간 남아 있다가 완전히 지워져요.</li>
         </ul>
         {isHost && <DeleteSection session={session} />}
       </Section>

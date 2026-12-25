@@ -106,8 +106,22 @@ export async function readAll(db: D1Database, session: Session): Promise<Respons
       unreadable,
     },
     // 설정이 생기기 전에 저장한 값에는 settings 가 없다.
-    settings: { ...NO_SETTINGS, ...profile?.settings, unreadable },
+    settings: { ...readSettings(profile?.settings), unreadable },
   });
+}
+
+/** 저장한 적이 없거나 나중에 생긴 항목은 처음 값으로 채운다. */
+function readSettings(stored: Settings | undefined): Settings {
+  const settings = { ...NO_SETTINGS, ...stored };
+  const defaults = settings.room_defaults;
+  return {
+    ...settings,
+    room_defaults: defaults && {
+      ...defaults,
+      include_pay_info: defaults.include_pay_info === true,
+      include_items: defaults.include_items !== false,
+    },
+  };
 }
 
 function parseRoom(value: unknown, now: number) {
@@ -425,6 +439,8 @@ function parseDefaults(value: unknown): SyncedDefaults {
     'merge_transfers',
     'require_approval',
     'my_name',
+    'include_pay_info',
+    'include_items',
   ]);
   return {
     rounding_unit: asOneOf(fields.rounding_unit, 'rounding_unit', [1, 10, 100, 1000]),
@@ -432,6 +448,12 @@ function parseDefaults(value: unknown): SyncedDefaults {
     merge_transfers: asBoolean(fields.merge_transfers, 'merge_transfers'),
     require_approval: asBoolean(fields.require_approval, 'require_approval'),
     my_name: fields.my_name === '' ? '' : asText(fields.my_name, 'my_name', NAME_MAX),
+    include_pay_info:
+      fields.include_pay_info === undefined
+        ? false
+        : asBoolean(fields.include_pay_info, 'include_pay_info'),
+    include_items:
+      fields.include_items === undefined ? true : asBoolean(fields.include_items, 'include_items'),
   };
 }
 

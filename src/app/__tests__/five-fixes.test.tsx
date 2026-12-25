@@ -507,3 +507,45 @@ describe('내 기본 이름', () => {
     );
   });
 });
+
+describe('전달 메시지의 계좌 넣기 기본값', () => {
+  const toggle = () => screen.getByRole('switch', { name: /^계좌번호 · 카카오페이 링크 넣기/ });
+  const tab = () => (
+    <SettlementTab session={session()} onSend={vi.fn()} onPickName={vi.fn()} onRecord={vi.fn()} />
+  );
+
+  it('처음에는 꺼져 있고 계좌를 부르지 않는다', () => {
+    const load = vi.spyOn(api, 'getTransferSheet');
+    render(tab());
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('켜 두면 켠 채로 열고 바로 계좌를 부른다. 화면에서 끌 수 있다', () => {
+    saveRoomDefaults(storage, { ...PLAIN_DEFAULTS, includePayInfo: true });
+    const load = vi.spyOn(api, 'getTransferSheet').mockReturnValue(new Promise(() => {}));
+    render(tab());
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+    expect(load).toHaveBeenCalledTimes(1);
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+  });
+});
+
+describe('전달 메시지의 지출 항목 넣기 기본값', () => {
+  const toggle = () => screen.getByRole('switch', { name: /^지출 항목 넣기/ });
+  const tab = () => (
+    <SettlementTab session={session()} onSend={vi.fn()} onPickName={vi.fn()} onRecord={vi.fn()} />
+  );
+
+  it('처음에는 켜져 있고, 꺼 두면 끈 채로 연다. 화면에서 켤 수 있다', () => {
+    const { unmount } = render(tab());
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+    unmount();
+    saveRoomDefaults(storage, { ...PLAIN_DEFAULTS, includeItems: false });
+    render(tab());
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+  });
+});

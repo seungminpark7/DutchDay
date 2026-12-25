@@ -33,13 +33,15 @@ import { HeroAmount } from '../../components/Hero';
 import { PayersLine } from '../../components/PayerPicker';
 import { ShareImageButton } from '../../components/ShareImage';
 import { Button, Card, ErrorText, Switch, Won } from '../../components/ui';
-import { api } from '../../services';
+import { useAccount } from '../../hooks';
+import { api, storage } from '../../services';
 import { showToast } from '../../toasts';
 import { ExportCard } from './ExportCard';
 import { LockCard } from './LockCard';
 import { canSend, useWrite } from './session';
 import type { RoomSession } from './session';
 import { usePayInfo } from './usePayInfo';
+import { loadRoomDefaults } from '../../../lib/room-defaults';
 
 const STATUS_LABEL: Record<TransferStatus, string> = {
   pending: '확인 대기',
@@ -372,8 +374,13 @@ function TransferRecords({ session }: { session: RoomSession }) {
 function ShareMessages({ session }: { session: RoomSession }) {
   const { view, isHost, me } = session;
   const { members, settlement } = view;
-  const [withAccounts, setWithAccounts] = useState(false);
-  const [withItems, setWithItems] = useState(true);
+  // 손대기 전에는 새 방 기본 설정을 따른다. 계정의 설정이 늦게 와도 반영되게 useAccount 로 다시 그린다.
+  useAccount();
+  const [chosen, setWithAccounts] = useState<boolean | null>(null);
+  const [chosenItems, setWithItems] = useState<boolean | null>(null);
+  const defaults = loadRoomDefaults(storage);
+  const withAccounts = chosen ?? defaults.includePayInfo;
+  const withItems = chosenItems ?? defaults.includeItems;
   const { payInfo, pending, error, retry } = usePayInfo(session, withAccounts);
   const balances = members.flatMap((member) =>
     settlement.balances.filter((row) => row.member_id === member.member_id),
