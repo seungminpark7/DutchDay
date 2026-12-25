@@ -24,7 +24,7 @@ const FALLBACK_TITLE_MAX = 30;
 
 const PROMPT = `You read an image of payments. It is one of two kinds:
 (A) a photo of one or more paper or mobile receipts, or
-(B) a screenshot of a payment history list (이용내역, 결제내역) from a card, bank or easy-payment app, such as 카카오뱅크, 토스, 삼성카드, 현대카드, 신한카드, 국민카드, 카카오페이 or 네이버페이.
+(B) a screenshot of a payment history list (이용내역, 결제내역, 거래내역) from a card, bank or easy-payment app, such as 카카오뱅크, 토스, 삼성카드, 현대카드, 신한카드, 국민카드, 카카오페이 or 네이버페이.
 Answer with JSON only: an object whose "receipts" is an array with one entry per receipt (A) or per payment row (B).
 Rules for (A) receipts:
 - If the photo shows several receipts (side by side, stacked or tilted), return each one as its own entry, left to right, then top to bottom. NEVER add up amounts of different receipts and never mix their lines.
@@ -32,7 +32,10 @@ Rules for (A) receipts:
 Rules for (B) payment history lists:
 - Return every payment row (merchant name and amount) as its own entry, from top to bottom. NEVER add up rows. Two rows with the same merchant and amount are two payments; keep both.
 - NEVER return summary numbers at the top or bottom as entries: 총 이용금액, 이번 달 합계, 청구 예정 금액, 계좌 잔액, 포인트, 적립 or 할인 totals. A balance printed next to a row is not its amount.
-- Skip rows marked 승인취소, 결제취소, 취소, 환불, 입금 or 충전, and rows whose amount has a minus sign (-).
+- Decide which kind of screen it is before reading amounts, because a minus sign (-) means opposite things:
+  (B1) Bank account transactions (통장 거래내역): deposits and withdrawals are told apart by + and -, and each row shows the balance (잔액) after it. Here - is money spent, such as a debit card payment (체크카드) or an outgoing transfer (이체 출금). Return each - row as a payment with the minus sign removed: "-12,000원" gives total "12000". Skip + rows and rows for 입금, 충전, 이자, 환불 or 취소.
+  (B2) Card or easy-payment approvals and usage (카드 승인내역, 이용내역): normal payments are shown as positive amounts. Here - is a cancellation. Skip every row whose amount has a minus sign, and rows marked 승인취소, 결제취소, 취소 or 환불 or struck through (취소선). Also skip 입금 and 충전 rows.
+  If rows have no running balance and most amounts are positive, it is B2. total is never negative in either kind.
 - Date separators, advertisements and banners are not entries.
 - merchant: only the core business name. Remove labels attached to it such as 일시불, 할부, 승인, 정상. If the row shows only a payment service name, use that name.
 - date: the date on the row or on the date separator above it. If the year is not shown, use null.

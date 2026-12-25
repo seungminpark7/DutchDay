@@ -406,13 +406,42 @@ describe('카드·은행 결제내역 캡처', () => {
     for (const word of [
       ...['이용내역', '결제내역', '카카오뱅크', '토스', '네이버페이', 'from top to bottom'],
       ...['총 이용금액', '이번 달 합계', '청구 예정 금액', '계좌 잔액', '포인트'],
-      ...['승인취소', '결제취소', '환불', '입금', '충전', 'minus sign', 'Date separators'],
+      ...['승인취소', '결제취소', '환불', '입금', '충전', 'Date separators', 'advertisements'],
       ...['일시불', '할부', '정상'],
     ]) {
       expect(prompt).toContain(word);
     }
     // 정하지 않으면 모델의 최대치까지 쓴다. 작게 정하면 긴 목록의 JSON 이 중간에 잘린다.
     expect(generationConfig).not.toHaveProperty('maxOutputTokens');
+  });
+
+  it('마이너스를 통장에서는 출금으로, 카드 이용내역에서는 취소로 읽으라고 알린다', async () => {
+    await scan(await newRoom());
+    const prompt: string = sentBody(calls[0]).contents[0].parts[1].text;
+    const line = (mark: string): string =>
+      prompt.split('\n').find((text) => text.trim().startsWith(mark)) ?? '';
+    const bank = line('(B1)');
+    for (const word of ['통장 거래내역', '잔액', '체크카드', '이체 출금', 'minus sign removed']) {
+      expect(bank).toContain(word);
+    }
+    expect(bank).toMatch(/Skip \+ rows and rows for 입금, 충전, 이자, 환불 or 취소/);
+    const card = line('(B2)');
+    expect(card).toContain('Skip every row whose amount has a minus sign');
+    for (const word of ['승인취소', '결제취소', '취소', '환불', '취소선']) {
+      expect(card).toContain(word);
+    }
+  });
+
+  it('통장 출금은 모델이 양수로 바꿔 보낸 것만 받는다', async () => {
+    const { body } = await read([
+      row('편의점', '12000'),
+      row('부호가 남은 출금', '-12,000원'),
+      row('김민수', 30_000),
+    ]);
+    expect(body.drafts).toMatchObject([
+      { merchant: '편의점', total: '12000' },
+      { merchant: '김민수', total: '30000' },
+    ]);
   });
 
   it.each([6, 10, 20])('%i건을 화면의 순서대로 돌려준다', async (size) => {
