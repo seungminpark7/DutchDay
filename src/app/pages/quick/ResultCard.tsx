@@ -1,4 +1,4 @@
-import { QrCode } from 'lucide-react';
+import { QrCode, SquarePen } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { tossUrl } from '../../../lib/banks';
 import { formatWon, localDate } from '../../../lib/format';
@@ -12,8 +12,8 @@ import { dateLabel } from '../../../lib/room-view';
 import type { SavedAccount } from '../../../lib/saved-account';
 import type { ShareCardData } from '../../../lib/share-card';
 import { buildSummaryText, payerLabel } from '../../../lib/summary';
-import { CopyButton } from '../../components/CopyButton';
 import { HeroAmount } from '../../components/Hero';
+import { MessageSheet } from '../../components/MessageSheet';
 import { PayersLine } from '../../components/PayerPicker';
 import { SettlementSummary } from '../../components/SettlementSummary';
 import { ShareImageButton } from '../../components/ShareImage';
@@ -179,6 +179,7 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   // 처음 상태는 새 방 기본 설정의 '계좌·카카오페이 넣기'를 따른다.
   const [withAccount, setWithAccount] = useState(() => loadRoomDefaults(storage).includePayInfo);
   const [showQr, setShowQr] = useState(false);
+  const [composing, setComposing] = useState(false);
   const usable = account !== null && receiving;
   /** 요약 글과 표에 넣을 계좌. */
   const shared = usable && withAccount ? account : null;
@@ -265,12 +266,22 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
       {usable && (
         <Switch
           label="내 계좌번호 넣기"
-          description="요약 복사와 표(이미지)에 함께 넣어요."
+          description="단톡방 메시지와 표(이미지)에 함께 넣어요."
           checked={withAccount}
           onChange={setWithAccount}
         />
       )}
-      <CopyButton label="카톡 정산 요약 복사" text={text(shared)} />
+      <Button className="flex items-center justify-center gap-2" onClick={() => setComposing(true)}>
+        <SquarePen aria-hidden size={16} />
+        단톡방 메시지 만들기
+      </Button>
+      {composing && (
+        <MessageSheet
+          title="단톡방 메시지"
+          text={text(shared)}
+          onClose={() => setComposing(false)}
+        />
+      )}
       <ShareImageButton
         defaultIncludeItems={loadRoomDefaults(storage).includeItems}
         accounts={usable && withAccount}

@@ -1,4 +1,4 @@
-/** 금액 맞춤 설명, 요약 복사의 계좌, 대표 계좌 연동, 확정 위치, 거절 확인. */
+/** 금액 맞춤 설명, 단톡방 메시지의 계좌, 대표 계좌 연동, 확정 위치, 거절 확인. */
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import {

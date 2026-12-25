@@ -5,6 +5,7 @@ import {
   addExpense,
   allowClipboard,
   copied,
+  copyMessage,
   createRoom,
   expenseRow,
   openTab,
@@ -80,8 +81,8 @@ test('확정 → 나눠 보내기 → 받음 확인 → 새로고침: 전체 잔
   await expect(mine).toContainText('받은 송금10,000원');
   // 송금 뒤 내용이 바뀌었다는 잘못된 경고가 없다.
   await expect(page.getByText('송금한 뒤 내용이 바뀌었어요', { exact: false })).toHaveCount(0);
-  await page.getByRole('button', { name: '민수 개인 메시지 복사' }).click();
-  await expect.poll(() => copied(page)).toContain('이미 보낸 돈 10,000원');
+  const personal = page.getByRole('button', { name: '민수 개인 메시지 만들기' });
+  expect(await copyMessage(page, personal)).toContain('이미 보낸 돈 10,000원');
   expect(await copied(page)).toContain('■ 정산 결과\n- 주고받을 돈이 없어요');
 
   // 확인한 기록의 취소는 확인 대기로 돌아가는 것이 아니라 무효다.

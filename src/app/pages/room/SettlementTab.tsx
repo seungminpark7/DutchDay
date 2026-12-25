@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { SquarePen } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   PlanLineView,
   RoomTransfer,
@@ -28,11 +29,11 @@ import {
 } from '../../../lib/room-view';
 import { roomShareCard } from '../../../lib/share-card-data';
 import { ConfirmButton } from '../../components/Confirm';
-import { CopyButton } from '../../components/CopyButton';
 import { HeroAmount } from '../../components/Hero';
+import { MessageSheet } from '../../components/MessageSheet';
 import { PayersLine } from '../../components/PayerPicker';
 import { ShareImageButton } from '../../components/ShareImage';
-import { Button, Card, ErrorText, Switch, Won } from '../../components/ui';
+import { Button, Card, Chip, ErrorText, Switch, Won } from '../../components/ui';
 import { useAccount } from '../../hooks';
 import { api, storage } from '../../services';
 import { showToast } from '../../toasts';
@@ -370,6 +371,9 @@ function TransferRecords({ session }: { session: RoomSession }) {
   );
 }
 
+/** 열어 둔 글. memberId 가 있으면 그 사람에게 보내는 글이다. */
+type Composing = { kind: 'group' } | { kind: 'personal'; memberId: string };
+
 /** 단톡방 전체용 글과, 잔액 목록의 한 사람용 글. 계좌를 넣는 설정은 여기서 함께 정한다. */
 function ShareMessages({ session }: { session: RoomSession }) {
   const { view, isHost, me } = session;
@@ -385,6 +389,15 @@ function ShareMessages({ session }: { session: RoomSession }) {
   const balances = members.flatMap((member) =>
     settlement.balances.filter((row) => row.member_id === member.member_id),
   );
+  // 다른 사람에게 보내는 글은 총무만 만든다.
+  const recipients = balances
+    .map((row) => row.member_id)
+    .filter((memberId) => isHost || memberId === me);
+  const [composing, setComposing] = useState<Composing | null>(null);
+  const recipient =
+    composing?.kind === 'personal' && recipients.includes(composing.memberId)
+      ? composing.memberId
+      : null;
 
   return (
     <>
@@ -392,7 +405,7 @@ function ShareMessages({ session }: { session: RoomSession }) {
         <p className="text-sm text-sub">링크 없이도 글이나 표로 보낼 수 있어요.</p>
         <Switch
           label="계좌번호 · 카카오페이 링크 넣기"
-          description="복사하는 글과 표에만 넣고 저장하지 않아요."
+          description="보내는 글과 표에만 넣고 저장하지 않아요."
           checked={withAccounts}
           onChange={setWithAccounts}
         />
@@ -402,18 +415,20 @@ function ShareMessages({ session }: { session: RoomSession }) {
           checked={withItems}
           onChange={setWithItems}
         />
-        {/* 문단을 넣었다 빼면 아래 버튼이 출렁인다. 기다리는 동안은 복사 버튼이 흐려지고, 말로만 알린다. */}
+        {/* 문단을 넣었다 빼면 아래 버튼이 출렁인다. 기다리는 동안은 표 버튼이 흐려지고, 말로만 알린다. */}
         <p role="status" className="sr-only">
           {pending && !error && '계좌 정보를 불러오는 중…'}
         </p>
         <ErrorText>{error}</ErrorText>
         {error && <Button onClick={retry}>다시 불러오기</Button>}
-        <CopyButton
-          label="단톡방 전체 메시지 복사"
+        <Button
           variant="primary"
-          disabled={pending}
-          text={buildGroupMessage(view, { includeItems: withItems, payInfo })}
-        />
+          className="flex items-center justify-center gap-2"
+          onClick={() => setComposing({ kind: 'group' })}
+        >
+          <SquarePen aria-hidden size={16} />
+          단톡방 메시지 만들기
+        </Button>
         <ShareImageButton
           defaultIncludeItems={withItems}
           accounts={withAccounts}
@@ -441,21 +456,84 @@ function ShareMessages({ session }: { session: RoomSession }) {
                     <PendingNote amount={pendingOf(settlement.transfers, row.member_id)} />
                   </span>
                 </p>
-                {/* 다른 사람에게 보내는 글은 총무만 복사한다. */}
-                {(isHost || row.member_id === me) && (
-                  <CopyButton
-                    label="개인 메시지 복사"
-                    ariaLabel={`${name} 개인 메시지 복사`}
-                    disabled={pending}
-                    text={buildPersonalMessage(view, row.member_id, { payInfo })}
-                  />
+                {recipients.includes(row.member_id) && (
+                  <Button
+                    className="flex items-center justify-center gap-2"
+                    aria-label={`${name} 개인 메시지 만들기`}
+                    onClick={() => setComposing({ kind: 'personal', memberId: row.member_id })}
+                  >
+                    <SquarePen aria-hidden size={16} />
+                    개인 메시지 만들기
+                  </Button>
                 )}
               </li>
             );
           })}
         </ul>
       </Card>
+      {composing?.kind === 'group' && (
+        <MessageSheet
+          title="단톡방 메시지"
+          text={buildGroupMessage(view, { includeItems: withItems, payInfo })}
+          pending={pending}
+          error={error}
+          onRetry={retry}
+          onClose={() => setComposing(null)}
+        />
+      )}
+      {recipient !== null && (
+        <MessageSheet
+          title={`${memberName(members, recipient)}에게 보낼 메시지`}
+          text={buildPersonalMessage(view, recipient, { payInfo })}
+          draftKey={recipient}
+          pending={pending}
+          error={error}
+          onRetry={retry}
+          onClose={() => setComposing(null)}
+        >
+          {recipients.length > 1 && (
+            <RecipientChips
+              members={recipients.map((id) => ({ id, name: memberName(members, id) }))}
+              selected={recipient}
+              onSelect={(memberId) => setComposing({ kind: 'personal', memberId })}
+            />
+          )}
+        </MessageSheet>
+      )}
     </>
+  );
+}
+
+/** 사람이 많아도 글칸이 밀려 내려가지 않게 한 줄에서 옆으로 넘긴다. */
+function RecipientChips({
+  members,
+  selected,
+  onSelect,
+}: {
+  members: readonly { id: string; name: string }[];
+  selected: string;
+  onSelect: (memberId: string) => void;
+}) {
+  const row = useRef<HTMLDivElement>(null);
+  // 목록의 뒤쪽 사람으로 열었어도 고른 칩이 보이게 한다.
+  useEffect(() => {
+    row.current
+      ?.querySelector('[aria-pressed="true"]')
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [selected]);
+  return (
+    <div
+      ref={row}
+      role="group"
+      aria-label="받는 사람"
+      className="flex gap-2 overflow-x-auto *:shrink-0 *:whitespace-nowrap"
+    >
+      {members.map((member) => (
+        <Chip key={member.id} selected={member.id === selected} onClick={() => onSelect(member.id)}>
+          {member.name}
+        </Chip>
+      ))}
+    </div>
   );
 }
 

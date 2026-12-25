@@ -51,6 +51,19 @@ export async function allowClipboard(context: BrowserContext, browserName: strin
 export const copied = (page: Page): Promise<string> =>
   page.evaluate(() => navigator.clipboard.readText());
 
+/** 메시지 만들기 버튼으로 시트를 열어 그대로 복사하고 닫는다. 복사한 글을 돌려준다. */
+export async function copyMessage(page: Page, opener: Locator): Promise<string> {
+  await opener.click();
+  const sheet = page.getByRole('dialog');
+  await sheet.getByRole('button', { name: '복사', exact: true }).click();
+  await expect(sheet.getByText('복사했어요.')).toBeVisible();
+  const text = await copied(page);
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await sheetsSettled(page);
+  return text;
+}
+
 export interface Room {
   readonly roomId: string;
   readonly inviteKey: string;
