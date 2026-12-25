@@ -90,6 +90,8 @@ describe('내 계좌번호 넣기', () => {
     await saveAccount();
     openQuick();
     const toggle = screen.getByRole('switch', { name: /내 계좌번호 넣기/ });
+    // 새 방 기본 설정을 바꾸지 않았으면 끈 채로 시작한다.
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(toggle.textContent).toContain('요약 복사와 표(이미지)에 함께 넣어요.');
     const button = screen.getByRole('button', { name: '카톡 정산 요약 복사' });
     // 토글이 복사·표 버튼보다 위에 있다.
@@ -107,6 +109,30 @@ describe('내 계좌번호 넣기', () => {
 
     fireEvent.click(toggle);
     expect(await copy()).not.toContain(FAKE_ACCOUNT);
+  });
+
+  it('새 방 기본 설정이 켜져 있으면 켠 채로 시작하고, 끄면 다시 뺀다', async () => {
+    saveRoomDefaults(storage, { ...PLAIN_DEFAULTS, includePayInfo: true });
+    await saveAccount();
+    openQuick();
+    const toggle = screen.getByRole('switch', { name: /내 계좌번호 넣기/ });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    const on = await copy();
+    expect(on).toContain(FAKE_ACCOUNT);
+    expect(on).toContain(`카카오페이 ${KAKAO}`);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    const off = await copy();
+    expect(off).not.toContain(FAKE_ACCOUNT);
+    expect(off).not.toContain(KAKAO);
+  });
+
+  it('기본 설정이 켜져 있어도 저장한 계좌가 없으면 토글과 계좌를 넣지 않는다', async () => {
+    saveRoomDefaults(storage, { ...PLAIN_DEFAULTS, includePayInfo: true });
+    openQuick();
+    expect(screen.queryByRole('switch', { name: /내 계좌번호 넣기/ })).toBeNull();
+    expect(await copy()).not.toContain('입금 안내');
   });
 
   it('금액 맞춤 단위를 고르면 설명이 따라 바뀐다', () => {
