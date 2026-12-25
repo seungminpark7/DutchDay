@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { createReloadGate } from '../reload-gate';
+import { applyUpdate, watchForUpdate } from '../update-check';
 import { Button } from './ui';
 
 export function UpdateBannerView({ onUpdate }: { onUpdate: () => void }) {
@@ -21,20 +22,39 @@ export function UpdateBannerView({ onUpdate }: { onUpdate: () => void }) {
 export function UpdateBanner() {
   const [gate] = useState(() => createReloadGate(() => window.location.reload()));
   const [appliedElsewhere, setAppliedElsewhere] = useState(false);
+  const [registered, setRegistered] = useState<{
+    registration: ServiceWorkerRegistration;
+    at: number;
+  }>();
   const {
     needRefresh: [needRefresh],
     updateServiceWorker,
   } = useRegisterSW({
+    onRegisteredSW(_url, registration) {
+      if (registration) setRegistered({ registration, at: Date.now() });
+    },
     // 기본 동작은 다른 탭에서 업데이트해도 새로고침한다. 그러면 입력하던 내용을 방해한다.
     onNeedReload() {
       if (!gate.controllerChanged()) setAppliedElsewhere(true);
     },
   });
-  if (!needRefresh && !appliedElsewhere) return null;
+  const available = needRefresh || appliedElsewhere;
+  // 앱을 띄워 둔 채로는 브라우저가 새 버전을 늦게 알아챈다. 안내가 이미 떠 있으면 더 확인하지 않는다.
+  useEffect(() => {
+    if (!registered || available) return;
+    return watchForUpdate(registered.registration, registered.at);
+  }, [registered, available]);
+  if (!available) return null;
   return (
     <UpdateBannerView
       onUpdate={() => {
-        if (gate.accept()) void updateServiceWorker(true);
+        if (!gate.accept()) return;
+        applyUpdate(
+          registered?.registration,
+          Boolean(navigator.serviceWorker.controller),
+          () => void updateServiceWorker(true),
+          () => window.location.reload(),
+        );
       }}
     />
   );
