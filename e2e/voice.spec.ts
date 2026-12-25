@@ -15,116 +15,12 @@ import {
   VERSION_HEADER,
   watchErrors,
 } from './helpers';
+import { fakeLive, fakeMicrophone, fakeToken, micStopped, speak } from './voice-fakes';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
 const VOICE_NOTICE = '말한 내용으로 채웠어요. 금액과 사람을 확인해 주세요.';
 const PRIVACY = '사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요.';
-
-/** 엔진마다 다른 가짜 마이크 대신, 0.1초마다 소리를 내는 AudioContext 로 바꾼다. */
-async function fakeMicrophone(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const mic = { stopped: 0 };
-    Object.assign(window, { mic });
-    const node = { connect: () => {} };
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: () =>
-          Promise.resolve({
-            getTracks: () => [{ stop: () => (mic.stopped += 1), addEventListener: () => {} }],
-          }),
-      },
-    });
-    class FakeAudioContext {
-      state = 'running';
-      sampleRate = 48_000;
-      destination = node;
-      timer = 0;
-      createMediaStreamSource = () => node;
-      createScriptProcessor = () => {
-        const processor: { onaudioprocess: (event: object) => void } = {
-          ...node,
-          onaudioprocess: () => {},
-        };
-        this.timer = window.setInterval(
-          () =>
-            processor.onaudioprocess({
-              inputBuffer: { getChannelData: () => new Float32Array(4800).fill(0.2) },
-            }),
-          100,
-        );
-        return processor;
-      };
-      close = () => {
-        window.clearInterval(this.timer);
-        this.state = 'closed';
-        return Promise.resolve();
-      };
-    }
-    Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
-  });
-}
-const micStopped = (page: Page): Promise<number> =>
-  page.evaluate(() => (window as unknown as { mic: { stopped: number } }).mic.stopped);
-
-interface Live {
-  /** 다음 녹음에서 돌려줄 함수 인자. null 이면 함수를 부르지 않는다. */
-  answer: object | null;
-  /** 화면이 보낸 메시지의 종류. */
-  readonly sent: string[];
-  readonly urls: string[];
-}
-
-async function fakeLive(page: Page): Promise<Live> {
-  const live: Live = { answer: null, sent: [], urls: [] };
-  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, (socket) => {
-    live.urls.push(socket.url());
-    socket.onMessage((data) => {
-      const message = JSON.parse(String(data)) as Record<string, object>;
-      const kind = message.setup ? 'setup' : (Object.keys(message.realtimeInput ?? {})[0] ?? '');
-      live.sent.push(kind);
-      if (kind === 'setup') socket.send(JSON.stringify({ setupComplete: {} }));
-      if (kind !== 'activityEnd') return;
-      socket.send(
-        JSON.stringify(
-          live.answer
-            ? { toolCall: { functionCalls: [{ name: 'fill_expense', args: live.answer }] } }
-            : { serverContent: { turnComplete: true } },
-        ),
-      );
-    });
-  });
-  return live;
-}
-
-/** 토큰 발급을 모킹하고 화면이 보낸 코드와 이름을 모은다. */
-async function fakeToken(page: Page, rightCode: string | null) {
-  const asked: { code: string | undefined; members: string[] }[] = [];
-  await page.route('**/api/voice/token', async (route) => {
-    const request = route.request();
-    const code = request.headers()['x-ocr-passcode'];
-    asked.push({ code, members: (request.postDataJSON() as { members: string[] }).members });
-    if (rightCode !== null && code !== rightCode) {
-      const message = '코드가 맞지 않아요. 다시 확인해 주세요.';
-      return route.fulfill({ status: 403, json: { error: { code: 'OCR_CODE_INVALID', message } } });
-    }
-    return route.fulfill({
-      json: { token: 'auth_tokens/e2e', model: 'models/gemini-4-live', expiresAt: '' },
-    });
-  });
-  return asked;
-}
-
-const speak = async (scope: Page | Locator, page: Page): Promise<void> => {
-  await scope.getByRole('button', { name: '말로 적기' }).click();
-  const panel = scope.getByRole('group', { name: '말로 적기' });
-  await expect(panel.getByText('듣고 있어요')).toBeVisible();
-  // 소리가 한 번은 들어오게 한다.
-  await page.waitForTimeout(300);
-  await panel.getByRole('button', { name: '끝내기' }).click();
-  await expect(panel).toBeHidden();
-};
 
 const pressed = (scope: Page | Locator, group: string, name: string): Locator =>
   scope
@@ -162,7 +58,7 @@ test('정산 방: 말한 내용으로 분할 결제와 빠진 사람을 채우�
 
   await sheet.getByRole('button', { name: '말로 적기' }).click();
   const panel = sheet.getByRole('group', { name: '말로 적기' });
-  await expect(panel.getByRole('timer')).toHaveText(/^0:0\d \/ 0:20$/);
+  await expect(panel.getByRole('timer')).toHaveText(/^0:0\d \/ 1:00$/);
   await expect(
     panel.getByText('예: 1차 삼겹살 8만 4천 원, 내가 냈고 민수 빼고 균등'),
   ).toBeVisible();

@@ -9,7 +9,7 @@ import type { Env } from '../env';
 import { logFailure, ownKeyInvalid, ownKeyQuota, rejectsKey, secretOf } from '../gemini';
 import type { GeminiSecret } from '../gemini';
 import { HttpError, json, parseJson, readBody } from '../http';
-import { MAX_ACTIVE_MEMBERS } from '../limits';
+import { MAX_ACTIVE_MEMBERS, MAX_VOICE_EXPENSES } from '../limits';
 import { asArray, asFields, assertUnique, asText } from '../validate';
 import { requireAccessCode, reserveCall } from './receipt';
 
@@ -18,7 +18,7 @@ const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/auth_tokens';
 export const DEFAULT_LIVE_MODEL = 'models/gemini-4-live';
 /** 연결을 시작할 수 있는 시간. 화면은 토큰을 받자마자 연결한다. */
 export const CONNECT_TTL_MS = 60_000;
-/** 토큰의 수명. 최대 20초 녹음과 답을 기다리는 시간보다 넉넉하다. */
+/** 토큰의 수명. 최대 60초 녹음과 답을 기다리는 시간보다 넉넉하다. */
 export const TOKEN_TTL_MS = 3 * 60_000;
 const TIMEOUT_MS = 10_000;
 
@@ -39,8 +39,11 @@ const voiceFailed = (): HttpError =>
     '음성 입력을 시작하지 못했어요. 다시 시도하거나 직접 적어 주세요.',
   );
 
-const INSTRUCTION = `You turn one short Korean voice note about a shared expense into data.
+const INSTRUCTION = `You turn one short Korean voice note about shared expenses into data.
 Always call the function fill_expense exactly once, and never reply in any other way.
+- One expense: fill the top-level fields and omit expenses.
+- Two or more expenses, such as "1차 고기 12만 원 철수, 2차 카페 2만 4천 원 영희": put each one in expenses in the order spoken, at most ${MAX_VOICE_EXPENSES}, and omit every top-level field. Each different round or purchase is its own expense, but one payment shared by several payers is still one expense. Never add a grand total as an expense.
+- When a payer or a person left out applies to every expense, repeat it in each one. When it was said about one expense, put it only there.
 - Fill only what the speaker actually said. Omit every field you did not hear. Never guess or calculate a missing total.
 - Amounts are Korean won as plain integers. "8만 4천 원" is 84000, "만이천" is 12000.
 - If the amount is in a foreign currency, do not convert it. Omit amountKrw and put the words in foreignAmount, such as "50 USD".
@@ -61,25 +64,33 @@ const SHARES = {
   items: { type: 'OBJECT', properties: { name: TEXT, amountKrw: WON }, required: ['name'] },
 };
 
+/** 지출 한 건. */
+const EXPENSE_FIELDS = {
+  title: TEXT,
+  roundLabel: TEXT,
+  amountKrw: WON,
+  foreignAmount: TEXT,
+  payerName: TEXT,
+  payers: SHARES,
+  excludedNames: NAMES,
+  participantNames: NAMES,
+  splitType: { type: 'STRING', enum: ['equal', 'exact'] },
+  exactShares: SHARES,
+  memo: TEXT,
+};
+
 const FILL_EXPENSE = {
   name: 'fill_expense',
-  description: 'Fills the expense form with what the speaker said.',
+  description:
+    'Fills the expense form with what the speaker said. Use expenses only for two or more expenses.',
   // 답을 기다리는 동안 모델이 말을 이어 가지 않는다. 화면은 이 호출을 받으면 바로 끊는다.
   behavior: 'BLOCKING',
   parameters: {
     type: 'OBJECT',
+    // 한 건은 예전처럼 바깥 칸에 받는다. 새 버전으로 바꾸기 전의 화면도 한 건은 그대로 채운다.
     properties: {
-      title: TEXT,
-      roundLabel: TEXT,
-      amountKrw: WON,
-      foreignAmount: TEXT,
-      payerName: TEXT,
-      payers: SHARES,
-      excludedNames: NAMES,
-      participantNames: NAMES,
-      splitType: { type: 'STRING', enum: ['equal', 'exact'] },
-      exactShares: SHARES,
-      memo: TEXT,
+      ...EXPENSE_FIELDS,
+      expenses: { type: 'ARRAY', items: { type: 'OBJECT', properties: EXPENSE_FIELDS } },
     },
   },
 };

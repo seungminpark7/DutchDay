@@ -47,6 +47,7 @@ export function ExpenseOptions({
   expenses,
   change,
   onEnter,
+  round = true,
 }: {
   form: SheetForm;
   members: readonly RoomMember[];
@@ -54,6 +55,8 @@ export function ExpenseOptions({
   expenses: readonly RoomExpense[];
   change: (patch: Partial<SheetForm>) => void;
   onEnter: () => void;
+  /** 차수 칸을 다른 곳에 둔 화면에서는 끈다. */
+  round?: boolean;
 }) {
   const participants = participantsOf(form, members);
   const remainder = remainderOf(form, members);
@@ -81,21 +84,23 @@ export function ExpenseOptions({
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-2">
+      <div className={round ? 'grid grid-cols-2 gap-2' : 'flex'}>
         <TextInput
           label="날짜"
           type="date"
           value={form.date}
           onChange={(event) => change({ date: event.target.value })}
         />
-        <TextInput
-          label="차수"
-          placeholder="1차"
-          maxLength={ROUND_LABEL_MAX}
-          value={form.roundLabel}
-          onChange={(event) => change({ roundLabel: event.target.value })}
-          onKeyDown={enter}
-        />
+        {round && (
+          <TextInput
+            label="차수"
+            placeholder="1차"
+            maxLength={ROUND_LABEL_MAX}
+            value={form.roundLabel}
+            onChange={(event) => change({ roundLabel: event.target.value })}
+            onKeyDown={enter}
+          />
+        )}
       </div>
 
       <SelectInput

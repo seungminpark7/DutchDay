@@ -15,7 +15,9 @@ export const RECEIPT_INPUT = {
   capture: 'environment',
 } as const;
 /** 갤러리·파일에서 고르는 입력. capture 가 있으면 휴대전화가 카메라만 연다. */
-export const PHOTO_INPUT = { type: 'file', accept: 'image/*' } as const;
+export const PHOTO_INPUT = { type: 'file', accept: 'image/*', multiple: true } as const;
+/** 한 번에 읽는 사진 수. 서버의 분당 호출 상한(OCR_LIMITS)과 같다. */
+export const MAX_RECEIPTS = 5;
 
 /** 긴 변의 픽셀. 영수증 글자를 읽을 수 있으면서 작은 크기다. */
 export const RECEIPT_MAX_EDGE = 1600;

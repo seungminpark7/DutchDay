@@ -1,0 +1,321 @@
+/**
+ * 여러 건 자동 입력: 갤러리의 영수증 여러 장, 한 번에 말한 여러 차수, 한 번에 확인해 등록하는 시트.
+ * 인식 API 와 Gemini Live 의 WebSocket 은 모킹하며 외부로 나가지 않는다.
+ */
+import { expect, test } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
+import {
+  confirmIn,
+  createRoom,
+  expectCleanLayout,
+  expenseRow,
+  openQuick,
+  quickStatus,
+  roomStatus,
+  storageDump,
+  watchErrors,
+} from './helpers';
+import { fakeLive, fakeMicrophone, fakeToken, micStopped, speak } from './voice-fakes';
+
+test.use({ viewport: { width: 390, height: 844 } });
+
+const SHEET = '지출 여러 건 확인';
+/** 인식 API 가 차례로 돌려줄 답. */
+type Answer =
+  { merchant: string; total: string | null; currency?: string } | [number, string, string];
+
+/** 밖으로 나가려는 HTTP 요청을 막고 모은다. */
+async function blockOutside(page: Page): Promise<string[]> {
+  const outside: string[] = [];
+  await page.route(
+    (url) => /googleapis\.com$/.test(url.hostname),
+    (route) => {
+      outside.push(route.request().url());
+      return route.abort();
+    },
+  );
+  return outside;
+}
+
+/** 몇 번 불렀는지 돌려준다. hold 번째 답은 보내지 않고 붙잡아 둔다. */
+async function fakeScan(page: Page, path: string, answers: readonly Answer[], hold?: number) {
+  const seen = { calls: 0 };
+  await page.route(path, async (route: Route) => {
+    const answer = answers[seen.calls];
+    seen.calls += 1;
+    if (seen.calls === hold) return;
+    if (!answer) return route.abort();
+    if (Array.isArray(answer)) {
+      const [status, code, message] = answer;
+      return route.fulfill({ status, json: { error: { code, message } } });
+    }
+    return route.fulfill({
+      json: { draft: { currency: 'KRW', date: null, items: [], ...answer } },
+    });
+  });
+  return seen;
+}
+
+async function pickPhotos(page: Page, scope: Page | Locator, count: number): Promise<void> {
+  const buffer = await page.screenshot();
+  const chooser = page.waitForEvent('filechooser');
+  await scope.getByRole('button', { name: '사진 선택' }).click();
+  const opened = await chooser;
+  expect(opened.isMultiple()).toBe(true);
+  await opened.setFiles(
+    Array.from({ length: count }, (_, i) => ({
+      name: `r${i}.png`,
+      mimeType: 'image/png',
+      buffer,
+    })),
+  );
+}
+
+const card = (sheet: Locator, at: number): Locator =>
+  sheet.getByRole('listitem', { name: `지출 ${at}`, exact: true });
+
+async function openAdd(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: '지출 추가' }).click();
+  return page.getByRole('dialog', { name: '지출 추가' });
+}
+
+test('방: 영수증 여러 장을 차례로 읽어 고치고, 고른 것만 한 번에 등록한다', async ({ page }) => {
+  const errors = watchErrors(page);
+  const outside = await blockOutside(page);
+  await roomStatus(page);
+  const seen = await fakeScan(page, '**/receipt-ocr', [
+    { merchant: '흑돼지 식당', total: '45000' },
+    [422, 'OCR_NO_RECEIPT', '영수증을 읽지 못했어요.'],
+    { merchant: '카페', total: null },
+    { merchant: '라멘집', total: '3000', currency: 'JPY' },
+    { merchant: '편의점', total: '7000' },
+  ]);
+  await createRoom(page);
+  await page.reload();
+  const add = await openAdd(page);
+  await pickPhotos(page, add, 6);
+
+  const sheet = page.getByRole('dialog', { name: SHEET });
+  await expect(sheet.getByText('영수증 4장을 읽었어요. 금액을 꼭 확인해 주세요.')).toBeVisible();
+  await expect(add).toBeHidden();
+  expect(seen.calls).toBe(5);
+  await expect(sheet.getByText('사진은 한 번에 5장까지예요. 앞의 5장만 읽었어요.')).toBeVisible();
+  await expect(sheet.getByText('2번째 사진: 영수증을 읽지 못했어요.')).toBeVisible();
+  await expect(card(sheet, 2).getByText('금액 누락')).toBeVisible();
+  await expect(card(sheet, 3).getByText('외화 환산 확인 필요')).toBeVisible();
+  // 금액이나 환율을 적어야 하는 카드는 펼쳐져 있다.
+  await expectCleanLayout(page, '방 · 여러 건 확인');
+
+  await sheet.getByRole('button', { name: '4건 한 번에 등록' }).click();
+  await expect(card(sheet, 2).getByRole('alert')).toHaveText('금액을 입력해 주세요.');
+  await expect(card(sheet, 3).getByRole('alert')).toHaveText('환율을 확인해 주세요.');
+
+  await card(sheet, 2).getByRole('textbox', { name: '금액', exact: true }).fill('12000');
+  await card(sheet, 2).getByRole('textbox', { name: '내용' }).fill('디저트 카페');
+  await card(sheet, 2)
+    .getByRole('group', { name: '결제한 사람' })
+    .getByRole('button', { name: '민수', exact: true })
+    .click();
+  await card(sheet, 2)
+    .getByRole('group', { name: '함께한 사람' })
+    .getByRole('button', { name: '수진', exact: true })
+    .click();
+  await expect(card(sheet, 2)).toContainText('민수 결제 · 2명 (수진 빼고)');
+  await card(sheet, 3).getByRole('textbox', { name: /^환율/ }).fill('900');
+  await expect(card(sheet, 3).getByText('27,000원').first()).toBeVisible();
+  await sheet.getByRole('checkbox', { name: '편의점 등록' }).uncheck();
+  await expect(sheet.getByRole('status', { name: '선택한 지출' })).toHaveText(
+    '선택한 3건 합계 84,000원',
+  );
+  await expectCleanLayout(page, '방 · 여러 건 고치기');
+  // 읽은 초안은 저장하지 않는다.
+  expect(await storageDump(page)).not.toContain('라멘집');
+
+  await sheet.getByRole('button', { name: '3건 한 번에 등록' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText('지출 3건을 등록했어요.')).toBeVisible();
+  await expect(expenseRow(page, '흑돼지 식당')).toContainText('45,000원');
+  await expect(expenseRow(page, '디저트 카페')).toContainText('민수 결제 · 2명');
+  await expect(expenseRow(page, '라멘집')).toContainText('27,000원');
+  await expect(expenseRow(page, '편의점')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('방: 사진 한 장은 시트 없이 폼에 바로 채운다', async ({ page }) => {
+  await roomStatus(page);
+  await fakeScan(page, '**/receipt-ocr', [{ merchant: '흑돼지 식당', total: '45000' }]);
+  await createRoom(page);
+  await page.reload();
+  const add = await openAdd(page);
+  await pickPhotos(page, add, 1);
+  await expect(add.getByRole('textbox', { name: '금액', exact: true })).toHaveValue('45,000');
+  await expect(page.getByRole('dialog', { name: SHEET })).toHaveCount(0);
+});
+
+test('방: 여러 차수를 말해 등록하다 끊기면, 남은 건만 다시 등록한다', async ({ page }) => {
+  const errors = watchErrors(page);
+  const outside = await blockOutside(page);
+  await fakeMicrophone(page);
+  const live = await fakeLive(page);
+  await fakeToken(page, null);
+  await roomStatus(page);
+  await createRoom(page);
+  await page.reload();
+  const add = await openAdd(page);
+  live.answer = {
+    expenses: [
+      { title: '고기집', roundLabel: '1차', amountKrw: 120_000, payerName: '민수' },
+      {
+        title: '카페',
+        roundLabel: '2차',
+        amountKrw: 24_000,
+        payerName: '철수',
+        excludedNames: ['민수'],
+      },
+      { title: '노래방', roundLabel: '3차', amountKrw: 30_000, payerName: '수진' },
+    ],
+  };
+  await add.getByRole('button', { name: '말로 적기' }).click();
+  const panel = add.getByRole('group', { name: '말로 적기' });
+  await expect(panel.getByRole('timer')).toHaveText(/^0:0\d \/ 1:00$/);
+  await expect(panel.getByText(/여러 건을 이어서 말해도 돼요/)).toBeVisible();
+  await expectCleanLayout(page, '방 · 녹음 중');
+  await page.waitForTimeout(300);
+  await panel.getByRole('button', { name: '끝내기' }).click();
+
+  const sheet = page.getByRole('dialog', { name: SHEET });
+  await expect(sheet.getByText(/^말한 내용에서 지출 3건을 찾았어요/)).toBeVisible();
+  expect(await micStopped(page)).toBeGreaterThan(0);
+  await expect(card(sheet, 1)).toContainText('민수 결제 · 3명');
+  await expect(card(sheet, 2).getByText('미등록 이름')).toBeVisible();
+  await expect(card(sheet, 2)).toContainText('지영 결제 · 2명 (민수 빼고)');
+  await expectCleanLayout(page, '방 · 말한 여러 건');
+
+  // 두 번째 건에서 끊긴다.
+  const ops: string[] = [];
+  let broken = true;
+  await page.route('**/expenses', (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    ops.push(route.request().headers()['x-op-id'] ?? '');
+    return broken && ops.length > 1 ? route.abort() : route.continue();
+  });
+  await sheet.getByRole('button', { name: '3건 한 번에 등록' }).click();
+  await expect(sheet.getByText(/^3건 중 1건은 등록했어요\. 남은 2건은/)).toBeVisible();
+  await expect(sheet.getByRole('checkbox')).toHaveCount(2);
+  await expect(sheet.getByRole('checkbox', { name: '1차 · 고기집 등록' })).toHaveCount(0);
+  await expectCleanLayout(page, '방 · 일부만 등록');
+
+  broken = false;
+  await sheet.getByRole('button', { name: '2건 한 번에 등록' }).click();
+  await expect(sheet).toBeHidden();
+  for (const title of ['고기집', '카페', '노래방']) {
+    await expect(expenseRow(page, title)).toHaveCount(1);
+  }
+  // 끊긴 건은 같은 op_id 로 다시 보냈다.
+  expect(new Set(ops).size).toBe(3);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('빠른 정산: 한도를 넘으면 멈추고, 읽은 영수증만 한 번에 넣는다', async ({ page }) => {
+  const errors = watchErrors(page);
+  const outside = await blockOutside(page);
+  await quickStatus(page, false);
+  const seen = await fakeScan(page, '**/api/ocr/scan', [
+    { merchant: '고깃집', total: '45000' },
+    { merchant: '호텔 바', total: '30', currency: 'USD' },
+    [429, 'RATE_LIMITED', '영수증 인식을 너무 자주 했어요.'],
+  ]);
+  await openQuick(page);
+  // 적던 한 건은 여러 건을 넣은 뒤에도 남는다.
+  await page.getByRole('textbox', { name: '내용' }).fill('적던 것');
+  await pickPhotos(page, page, 4);
+
+  const sheet = page.getByRole('dialog', { name: SHEET });
+  await expect(
+    sheet.getByText('영수증 인식을 너무 자주 했어요. (2장을 읽지 못했어요)'),
+  ).toBeVisible();
+  expect(seen.calls).toBe(3);
+  await expect(card(sheet, 2).getByText('외화 환산 확인 필요')).toBeVisible();
+  await card(sheet, 2).getByRole('textbox', { name: '금액' }).fill('42000');
+  await expectCleanLayout(page, '빠른 정산 · 여러 건 확인');
+  await sheet.getByRole('button', { name: '2건 한 번에 등록' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole('heading', { name: '지출 2건' })).toBeVisible();
+  await expect(page.getByText('1차 · 고깃집')).toBeVisible();
+  await expect(page.getByText('2차 · 호텔 바')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '내용' })).toHaveValue('적던 것');
+  await expectCleanLayout(page, '빠른 정산 · 등록한 뒤');
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('빠른 정산: 읽는 중에 취소하면 읽은 것만 남고, 닫을 때 앱 안에서 묻는다', async ({ page }) => {
+  await quickStatus(page, false);
+  const seen = await fakeScan(
+    page,
+    '**/api/ocr/scan',
+    [
+      { merchant: '고깃집', total: '45000' },
+      { merchant: '카페', total: '9000' },
+    ],
+    2,
+  );
+  await openQuick(page);
+  await pickPhotos(page, page, 3);
+  await expect(page.getByText('2/3장 인식 중…')).toBeVisible();
+  await expect(page.getByRole('button', { name: '지출 추가' })).toBeDisabled();
+  await expectCleanLayout(page, '빠른 정산 · 읽는 중');
+  await page.getByRole('button', { name: '인식 취소' }).click();
+
+  const sheet = page.getByRole('dialog', { name: SHEET });
+  await expect(sheet.getByText('취소해서 2장은 읽지 않았어요.')).toBeVisible();
+  await expect(sheet.getByRole('checkbox')).toHaveCount(1);
+  expect(seen.calls).toBe(2);
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
+  await expectCleanLayout(page, '여러 건 확인 · 닫기 물음');
+  await confirmIn(sheet, '계속 확인하기');
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
+  await confirmIn(sheet, '닫기');
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole('heading', { name: /^지출 \d+건$/ })).toHaveCount(0);
+});
+
+test('빠른 정산: 여러 건을 말해 하나를 빼고 넣는다. 한 건만 말하면 폼에 채운다', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await fakeMicrophone(page);
+  const live = await fakeLive(page);
+  await fakeToken(page, null);
+  await quickStatus(page, false);
+  await page.goto('/#/quick');
+  await page.getByRole('button', { name: '바로 시작' }).click();
+  live.answer = {
+    expenses: [
+      { title: '고기집', roundLabel: '1차', amountKrw: 120_000, payerName: '친구 1' },
+      { title: '카페', roundLabel: '2차', amountKrw: 24_000, excludedNames: ['친구 2'] },
+      { title: '택시', amountKrw: 9000 },
+    ],
+  };
+  await speak(page, page);
+  const sheet = page.getByRole('dialog', { name: SHEET });
+  await expect(card(sheet, 1)).toContainText('친구 1 결제');
+  await expect(card(sheet, 2)).toContainText('(친구 2 빼고)');
+  await sheet.getByRole('checkbox', { name: '택시 등록' }).uncheck();
+  await card(sheet, 2).getByRole('button', { name: '2차 · 카페 수정' }).click();
+  await card(sheet, 2).getByRole('textbox', { name: '차수' }).fill('후식');
+  await expectCleanLayout(page, '빠른 정산 · 말한 여러 건');
+  await sheet.getByRole('button', { name: '2건 한 번에 등록' }).click();
+  await expect(page.getByRole('heading', { name: '지출 2건' })).toBeVisible();
+  await expect(page.getByText('1차 · 고기집')).toBeVisible();
+  await expect(page.getByText('후식 · 카페')).toBeVisible();
+
+  live.answer = { expenses: [{ title: '아이스크림', amountKrw: 5000 }] };
+  await speak(page, page);
+  await expect(page.getByRole('textbox', { name: '금액' })).toHaveValue('5,000');
+  await expect(sheet).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

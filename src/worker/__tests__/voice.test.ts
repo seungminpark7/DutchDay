@@ -2,9 +2,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import { CLIENT_VERSION } from '../../lib/api';
+import { MAX_RECEIPTS } from '../../lib/receipt-image';
+import { VOICE_MAX_DRAFTS, VOICE_MAX_MS } from '../../lib/voice-draft';
 import type { Env } from '../env';
 import worker from '../index';
-import { MAX_ACTIVE_MEMBERS, OCR_LIMITS } from '../limits';
+import { MAX_ACTIVE_MEMBERS, MAX_VOICE_EXPENSES, OCR_LIMITS } from '../limits';
 import { CONNECT_TTL_MS, DEFAULT_LIVE_MODEL, liveModel, TOKEN_TTL_MS } from '../routes/voice';
 import { createHarness } from './harness';
 import type { Harness, Reply } from './harness';
@@ -120,7 +122,10 @@ describe('토큰 발급', () => {
     expect(setup.realtimeInputConfig).toEqual({ automaticActivityDetection: { disabled: true } });
     const [tool] = setup.tools[0].functionDeclarations;
     expect(tool.name).toBe('fill_expense');
-    expect(Object.keys(tool.parameters.properties).sort()).toEqual(
+    // 한 건은 바깥 칸, 두 건부터는 같은 칸을 가진 expenses 로 받는다.
+    const { expenses, ...single } = tool.parameters.properties;
+    expect(expenses).toEqual({ type: 'ARRAY', items: { type: 'OBJECT', properties: single } });
+    expect(Object.keys(single).sort()).toEqual(
       [
         'amountKrw',
         'exactShares',
@@ -139,6 +144,15 @@ describe('토큰 발급', () => {
     const instruction = setup.systemInstruction.parts[0].text as string;
     expect(instruction).toContain('["지영","민수"]');
     expect(instruction).toContain('call fill_expense with no fields');
+    expect(instruction).toContain('Two or more expenses');
+    expect(instruction).toContain(`at most ${MAX_VOICE_EXPENSES}`);
+  });
+
+  it('화면의 상한과 맞고, 가장 길게 말해도 토큰이 만료되지 않는다', () => {
+    expect(VOICE_MAX_DRAFTS).toBe(MAX_VOICE_EXPENSES);
+    expect(VOICE_MAX_MS).toBe(60_000);
+    expect(TOKEN_TTL_MS).toBeGreaterThan(VOICE_MAX_MS + 60_000);
+    expect(MAX_RECEIPTS).toBeLessThanOrEqual(OCR_LIMITS.client.minute);
   });
 
   it('GEMINI_LIVE_MODEL 로 모델을 바꾼다. models/ 는 없어도 된다', async () => {

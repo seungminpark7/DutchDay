@@ -1,6 +1,7 @@
 /** 지출 폼을 대신 채워 주는 버튼들: 영수증 인식과 말로 적기. 둘은 같은 키(내 키 또는 사용 코드)를 쓴다. */
 import { useState } from 'react';
 import type { ReceiptDraft } from '../../../lib/api-types';
+import type { AutoBatch } from '../../../lib/expense-batch';
 import type { VoiceDraft } from '../../../lib/voice-draft';
 import { usePresets } from '../../hooks';
 import { geminiKey } from '../../services';
@@ -34,6 +35,8 @@ export function AutoFill({
   onStart,
   onReceipt,
   onVoice,
+  onScanning,
+  onBatch,
 }: {
   scan: (image: Blob, code: string | null) => Promise<{ draft: ReceiptDraft }>;
   requiresCode: boolean;
@@ -43,11 +46,17 @@ export function AutoFill({
   names: readonly string[];
   /** 카메라나 사진 목록을 열기 직전. */
   onStart: () => void;
+  /** 사진 한 장이나 말한 한 건. 폼에 바로 채운다. */
   onReceipt: (draft: ReceiptDraft) => void;
   onVoice: (draft: VoiceDraft) => void;
+  /** 사진 여러 장을 읽는 동안 true. */
+  onScanning: (scanning: boolean) => void;
+  /** 여러 건을 인식했다. 한 번에 확인하는 시트를 연다. */
+  onBatch: (batch: AutoBatch) => void;
 }) {
   const [disabled, setDisabled] = useState(false);
   const [listening, setListening] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const ownKey = usePresets(geminiKey).value !== '';
   if (disabled && !ownKey) return null;
   return (
@@ -66,14 +75,21 @@ export function AutoFill({
           onStart={onStart}
           onDisabled={() => setDisabled(true)}
           onDraft={onReceipt}
+          onScanning={(active) => {
+            setScanning(active);
+            onScanning(active);
+          }}
+          onDrafts={(drafts, notes) => onBatch({ source: 'receipt', drafts, notes })}
         />
         {voice && (
           <VoiceInput
             names={names}
             requiresCode={requiresCode}
+            paused={scanning}
             onActive={setListening}
             onDisabled={() => setDisabled(true)}
             onDraft={onVoice}
+            onDrafts={(drafts, notes) => onBatch({ source: 'voice', drafts, notes })}
           />
         )}
       </div>

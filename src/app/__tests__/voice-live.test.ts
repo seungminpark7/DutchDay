@@ -154,6 +154,19 @@ it('setup → activityStart → 소리 → activityEnd 를 보내고, 함수 호
   expect(live.closed).toBe(true);
 });
 
+it('지출마다 함수를 따로 불러도 한 목록으로 모은다', async () => {
+  const { session } = start();
+  const live = await socket();
+  live.open();
+  live.reply({ setupComplete: {} });
+  const call = (args?: object) => ({ name: 'fill_expense', args });
+  const [meat, cafe, taxi] = [{ title: '고기' }, { title: '카페' }, { title: '택시' }];
+  live.reply({
+    toolCall: { functionCalls: [call(meat), { name: 'other' }, call({ expenses: [cafe, taxi] })] },
+  });
+  await expect(session.result).resolves.toEqual({ expenses: [meat, cafe, taxi] });
+});
+
 it('연결되기 전에 끝내도 들은 것을 모두 보낸다. 함수 없이 차례가 끝나면 null', async () => {
   const { session } = start();
   const live = await socket();
@@ -226,7 +239,7 @@ it('소리가 없으면 NO_SOUND, 연결이 끊기면 NETWORK', async () => {
   expectReleased();
 });
 
-it('20초가 지나면 저절로 끝내고, 답이 없으면 기다리기를 멈춘다', async () => {
+it('1분이 지나면 저절로 끝내고, 답이 없으면 기다리기를 멈춘다', async () => {
   vi.useFakeTimers();
   const { session, onFinish } = start();
   await vi.advanceTimersByTimeAsync(0);
@@ -240,7 +253,7 @@ it('20초가 지나면 저절로 끝내고, 답이 없으면 기다리기를 멈
   expect(onFinish).toHaveBeenCalledOnce();
   expect(live?.kinds().at(-1)).toBe('activityEnd');
   const rejected = expect(session.result).rejects.toMatchObject({ code: 'NETWORK' });
-  await vi.advanceTimersByTimeAsync(15_000);
+  await vi.advanceTimersByTimeAsync(30_000);
   await rejected;
   expect(live?.closed).toBe(true);
 });

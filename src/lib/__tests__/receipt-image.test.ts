@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   compressReceipt,
   fitSize,
+  PHOTO_INPUT,
   RECEIPT_INPUT,
   RECEIPT_MAX_BYTES,
   RECEIPT_MAX_SOURCE_BYTES,
@@ -29,6 +30,8 @@ function fakeTools({
 describe('영수증 사진 줄이기', () => {
   it('입력은 갤러리 대신 뒤 카메라를 연다', () => {
     expect(RECEIPT_INPUT).toEqual({ type: 'file', accept: 'image/*', capture: 'environment' });
+    // 갤러리에서만 여러 장을 고른다.
+    expect(PHOTO_INPUT).toEqual({ type: 'file', accept: 'image/*', multiple: true });
   });
 
   it('비율을 지켜 줄이고 작은 사진은 키우지 않는다', () => {

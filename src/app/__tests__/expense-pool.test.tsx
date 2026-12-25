@@ -41,6 +41,7 @@ const open = (view: RoomView, target: string = NEW_EXPENSE) =>
       }}
       target={target}
       onClose={vi.fn()}
+      onBatch={vi.fn()}
       onNotice={vi.fn()}
     />,
   );

@@ -15,6 +15,8 @@ const open = (voice: boolean) =>
       onStart={() => {}}
       onReceipt={() => {}}
       onVoice={() => {}}
+      onScanning={() => {}}
+      onBatch={() => {}}
     />,
   );
 

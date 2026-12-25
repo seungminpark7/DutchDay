@@ -62,6 +62,8 @@ const open = () =>
       onStart={vi.fn()}
       onReceipt={() => {}}
       onVoice={() => {}}
+      onScanning={() => {}}
+      onBatch={() => {}}
     />,
   );
 const click = (scope: HTMLElement, name: string | RegExp) =>

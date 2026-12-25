@@ -209,6 +209,8 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - **방 없는 인식**(빠른 정산): `POST /api/ocr/scan`은 방 확인·키·확정 여부만 빼고 `receipt-ocr`과 같은 함수(`routes/receipt.ts`의 `recognize`)를 거친다. 본문과 응답 형식도 같다. 화면은 내용과 원화 금액만 채우며 외화 영수증은 금액을 비워 두고 알린다.
 - `GET /api/ocr/status`는 `{ ocr_enabled, voice_enabled, ocr_requires_code }`만 돌려준다. `voice_enabled`는 `ocr_enabled`처럼 키 설정 여부이며 방 조회에도 있다. 빠른 정산이 버튼을 보일지 정하며 D1과 Gemini를 쓰지 않는다.
 
+- **여러 장**: 화면은 갤러리에서 한 번에 5장까지 고르게 하고, 한 요청에 묶지 않고 장마다 압축해 같은 API를 차례로 부른다(`src/lib/receipt-queue.ts`). 요청당 CPU 상한(10ms)과 §10.2의 호출 상한이 한 장일 때와 같다. 한 장의 실패(422·502 등)는 건너뛰고, 다음 장도 실패할 오류(401·403·404·409·426·429, `OCR_DISABLED`, `GEMINI_KEY_INVALID`)나 사용자의 취소면 남은 장을 보내지 않는다. 이미 읽은 초안은 버리지 않고 §10.6의 시트로 넘긴다.
+
 ### 10.2 호출 상한
 
 | 기준 | 1분 | 하루 |
@@ -233,8 +235,9 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 1. 화면이 마이크를 켠 뒤 `POST /api/voice/token`에 `{ members: [이름, …] }`(1~50개, 이름마다 20자)을 보낸다. 방 키는 받지 않는다.
 2. Worker는 키 설정(503 `OCR_DISABLED`) → 사용 코드(403 `OCR_CODE_INVALID`) → 본문(400) → 호출 상한(§10.2, 429 `RATE_LIMITED`) 순서로 확인하고 `v1beta/auth_tokens`로 토큰을 만들어 `{ token, model, expiresAt }`을 돌려준다. Google의 한도는 429 `OCR_QUOTA`, 나머지 실패는 502 `OCR_FAILED`다. 로그는 `VOICE_`로 시작하는 코드뿐이다.
-3. 화면은 토큰으로 `BidiGenerateContentConstrained`에 직접 붙어 16kHz PCM을 보낸다(`src/app/voice-live.ts`). 음성은 Worker를 거치지 않는다. 최대 20초이며, 끝나면(성공·실패·취소) 마이크·AudioContext·WebSocket을 모두 닫는다.
+3. 화면은 토큰으로 `BidiGenerateContentConstrained`에 직접 붙어 16kHz PCM을 보낸다(`src/app/voice-live.ts`). 음성은 Worker를 거치지 않는다. 최대 60초이며, 끝나면(성공·실패·취소) 마이크·AudioContext·WebSocket을 모두 닫는다.
 4. 함수 호출 `fill_expense`의 인자를 `src/lib/voice-draft.ts`가 다시 검사해 폼에 채운다. 참여자와 맞지 않는 이름, 외화, 맞지 않는 합계는 채우지 않거나 안내로 알린다.
+5. 한 건은 예전처럼 함수의 바깥 칸에, 두 건부터는 같은 칸을 가진 `expenses` 배열에 받는다(최대 20건). 그래서 새 버전으로 바꾸기 전의 화면도 한 건은 그대로 채우며 `CLIENT_VERSION`을 올리지 않았다. 그런 화면에서 여러 건을 말하면 알아듣지 못했다고 나온다. 한 건이면 폼에 바로 채우고 두 건부터는 §10.6의 시트를 연다.
 
 - 토큰은 한 번만 쓸 수 있고 1분 안에 연결해야 하며 3분 뒤 만료된다. 모델·지시문·함수를 `bidiGenerateContentSetup`으로 묶고 `fieldMask`를 비워, 화면이 보낸 설정은 쓰이지 않는다. 키는 응답에 없다.
 - **응답 형식은 `TEXT`가 아니라 `AUDIO`다.** 공식 문서는 native audio 모델(`gemini-4-live` 포함)이 `AUDIO`만 지원한다고 적는다([capabilities](https://aistudio.google.com/docs/live-api/capabilities)의 Limitations, 2026-12-24 확인). 결과는 함수 호출의 JSON으로 받고 소리 데이터는 재생하지 않고 버리므로 현장에서 소리가 나지 않는다. Live API는 `responseSchema`도 지원하지 않는다.
@@ -251,6 +254,15 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - 키는 로그, 오류 응답, URL에 넣지 않는다. Google에는 `x-goog-api-key` 헤더로만 보낸다.
 - 화면에서 키의 등록·저장·사용은 로그인 전용이다. 서버는 헤더의 키로 부를 때 세션을 확인하지 않는다(부른 사람 자신의 키와 한도다).
 - `/api/ocr/status`와 방 조회는 운영자의 설정만 알린다. 화면이 자기 키를 함께 보고 버튼과 사용 코드를 정한다(`src/lib/gemini-key.ts`의 `autoFillAccess`). 상태를 물으려고 키를 보내지 않는다.
+
+### 10.6 여러 건 한 번에 확인
+
+`src/app/components/BatchExpenseSheet.tsx`를 방(`RoomBatchSheet`)과 빠른 정산(`QuickBatchSheet`)이 함께 쓴다. 규칙은 `src/lib/expense-batch.ts`다. 서버 API와 D1 스키마는 바꾸지 않았다.
+
+- 초안은 메모리에만 있다. 새로고침하면 사라지며, 닫을 때 한 번 더 묻는다.
+- 고른 건을 모두 지출 폼과 같은 함수(`buildExpenseBody`, `submitExpense`)로 확인하고, 하나라도 받을 수 없으면 아무것도 보내지 않는다.
+- 방은 기존 `POST /expenses`를 건마다 다른 `X-Op-Id`로 차례로 부르고 실패한 곳에서 멈춘다. 등록한 건은 시트에서 빠진다. 다시 누르면 본문이 그대로인 건은 같은 `X-Op-Id`로, 고친 건은 같은 `expense_id`로 보내므로 응답만 잃은 건도 두 번 등록되지 않는다.
+- 빠른 정산은 모두 한 번에 넣거나 아무것도 넣지 않는다.
 
 ## 11. 참여자 지출 총무 승인
 

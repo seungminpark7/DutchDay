@@ -5,6 +5,13 @@ import type { NamedPayer, PayerFields } from '../../lib/payers';
 import { AmountInput } from './AmountInput';
 import { Button, Chip, PRESS, Won } from './ui';
 
+/** 모아둔 회비가 있는 방의 '회비' 칩. */
+export interface PoolChoice {
+  readonly selected: boolean;
+  readonly note: string;
+  readonly onSelect: () => void;
+}
+
 /** 결제한 사람 한 명을 고르거나, '분할 결제'로 여러 명과 각자 낸 금액을 적는다. */
 export function PayerPicker({
   form,
@@ -25,7 +32,7 @@ export function PayerPicker({
   /** 분할 결제할 수 없는 이유. 있으면 전환 버튼을 끄고 한 줄로 알린다. */
   blocked?: string | null;
   /** 모아둔 회비가 있는 방에서만 넘긴다. 고르면 사람 대신 '회비' 칩 하나만 선택 표시한다. */
-  pool?: { readonly selected: boolean; readonly note: string; readonly onSelect: () => void };
+  pool?: PoolChoice | undefined;
   onSingle: (payerId: string) => void;
   onChange: (patch: Partial<PayerFields>) => void;
   onEnter: () => void;
