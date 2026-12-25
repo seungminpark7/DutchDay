@@ -45,7 +45,7 @@ function Preview({
         setRendered({ source, file, url });
       },
       () => {
-        if (!cancelled) setError('이미지를 만들지 못했어요. 메시지 복사를 써 주세요.');
+        if (!cancelled) setError('이미지를 만들지 못했어요. 메시지 만들기를 써 주세요.');
       },
     );
     return () => {

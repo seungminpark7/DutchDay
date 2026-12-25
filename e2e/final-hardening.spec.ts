@@ -9,7 +9,7 @@ import {
   allowClipboard,
   comeBack,
   confirmIn,
-  copied,
+  copyMessage,
   createRoom,
   expenseRow,
   joinRoom,
@@ -139,9 +139,9 @@ test('참여자 시점: 승인 전에는 정산에 없고 확정도 막히며, �
   await expect(line).toContainText('4,000원');
 
   await expect(guest.getByRole('button', { name: /송금하기$/ })).toHaveCount(1);
-  await expect(guest.getByRole('button', { name: /개인 메시지 복사$/ })).toHaveCount(1);
-  await guest.getByRole('button', { name: '민수 개인 메시지 복사' }).click();
-  await expect.poll(() => copied(guest)).toContain('민수 님 정산 내역');
+  await expect(guest.getByRole('button', { name: /개인 메시지 만들기$/ })).toHaveCount(1);
+  const own = guest.getByRole('button', { name: '민수 개인 메시지 만들기' });
+  expect(await copyMessage(guest, own)).toContain('민수 님 정산 내역');
   const guestSettings = await openSettings(guest);
   await expect(guestSettings.getByRole('button', { name: /계좌 (등록|수정)/ })).toHaveCount(0);
   await expect(guestSettings.getByLabel('참여자 추가')).toHaveCount(0);
@@ -165,15 +165,17 @@ test('복사 문구: 1인칭이 없고 새 섹션 제목과 환불 표기를 쓴
   await sheet.getByRole('button', { name: '추가하기' }).click();
   await expect(sheet).toBeHidden();
   await openTab(page, '정산 현황');
-  await page.getByRole('button', { name: '민수 개인 메시지 복사' }).click();
-  await expect.poll(() => copied(page)).toContain('민수 님 정산 내역');
-  const personal = await copied(page);
+  const personal = await copyMessage(
+    page,
+    page.getByRole('button', { name: '민수 개인 메시지 만들기' }),
+  );
+  expect(personal).toContain('민수 님 정산 내역');
   // 이름이 직함인 '총무'는 붙여 쓴다.
   expect(personal).toContain('■ 보낼 돈 13,000원\n- 총무님: 13,000원');
   expect(personal).toContain('환불');
-  await page.getByRole('button', { name: '단톡방 전체 메시지 복사' }).click();
-  await expect.poll(() => copied(page)).not.toContain('민수 님 정산 내역');
-  for (const text of [personal, await copied(page)]) {
+  const group = await copyMessage(page, page.getByRole('button', { name: '단톡방 메시지 만들기' }));
+  expect(group).not.toContain('민수 님 정산 내역');
+  for (const text of [personal, group]) {
     expect(text).not.toMatch(/(^|\s)(내가|나는|제가|저는|내 몫|저에게|나에게)/m);
     expect(text).toMatch(/■ /);
     expect(text).not.toContain('총무 님');

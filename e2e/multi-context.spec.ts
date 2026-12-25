@@ -13,6 +13,7 @@ import {
   allowClipboard,
   comeBack,
   copied,
+  copyMessage,
   createRoom,
   expenseRow,
   FAKE_ACCOUNT,
@@ -403,10 +404,8 @@ test('5) 계좌와 카카오페이 링크는 가려서 보내고 저장소에 �
   await joinRoom(guestB, room, '수진');
   await openTab(guestB, '정산 현황');
   await guestB.getByRole('switch', { name: /^계좌번호 · 카카오페이 링크 넣기/ }).click();
-  const group = guestB.getByRole('button', { name: '단톡방 전체 메시지 복사' });
-  await expect(group).toBeEnabled();
-  await group.click();
-  await expect.poll(() => copied(guestB)).toContain(FAKE_ACCOUNT);
+  const group = guestB.getByRole('button', { name: '단톡방 메시지 만들기' });
+  expect(await copyMessage(guestB, group)).toContain(FAKE_ACCOUNT);
 
   for (const page of [host, guestA, guestB]) {
     const stored = await storageDump(page);
@@ -513,25 +512,21 @@ test('6) 회비·외화·선차감·영수증 → 확정 스냅샷 → 전달 �
   await joinRoom(guestA, room, '민수');
   await openTab(guestA, '정산 현황');
   await expect(guestA.getByText('정산 확정됨', { exact: false })).toBeVisible();
-  const group = guestA.getByRole('button', { name: '단톡방 전체 메시지 복사' });
-  const personal = guestA.getByRole('button', { name: '민수 개인 메시지 복사' });
+  const group = guestA.getByRole('button', { name: '단톡방 메시지 만들기' });
+  const personal = guestA.getByRole('button', { name: '민수 개인 메시지 만들기' });
   const accounts = guestA.getByRole('switch', { name: /^계좌번호 · 카카오페이 링크 넣기/ });
 
-  await group.click();
-  await expect.poll(() => copied(guestA)).toContain(lines[0]);
-  for (const line of lines) expect(await copied(guestA)).toContain(line);
-  expect(await copied(guestA)).not.toContain(FAKE_ACCOUNT);
-  await personal.click();
-  await expect.poll(() => copied(guestA)).toContain('민수 님 정산 내역');
-  expect(await copied(guestA)).not.toContain(FAKE_ACCOUNT);
+  const plain = await copyMessage(guestA, group);
+  for (const line of lines) expect(plain).toContain(line);
+  expect(plain).not.toContain(FAKE_ACCOUNT);
+  const mine = await copyMessage(guestA, personal);
+  expect(mine).toContain('민수 님 정산 내역');
+  expect(mine).not.toContain(FAKE_ACCOUNT);
 
   await accounts.click();
-  await expect(group).toBeEnabled();
-  await group.click();
-  await expect.poll(() => copied(guestA)).toContain(`국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
+  expect(await copyMessage(guestA, group)).toContain(`국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
   expect(await copied(guestA)).toContain(PAY_LINK);
-  await personal.click();
-  await expect.poll(() => copied(guestA)).toContain('민수 님 정산 내역');
+  expect(await copyMessage(guestA, personal)).toContain('민수 님 정산 내역');
   expect(await copied(guestA)).toContain(FAKE_ACCOUNT);
 
   const waiting = guestA.waitForEvent('download');

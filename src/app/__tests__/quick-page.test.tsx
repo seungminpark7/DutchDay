@@ -46,7 +46,7 @@ describe('빠른 정산 화면', () => {
     expect(line('받을 돈 5,000원')).toBeTruthy();
     expect(screen.getByText('지영 → 나')).toBeTruthy();
     expect(stored()).toContain('저녁');
-    expect(screen.getByRole('button', { name: '카톡 정산 요약 복사' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '단톡방 메시지 만들기' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '공유 방으로 저장' })).toBeTruthy();
   });
 

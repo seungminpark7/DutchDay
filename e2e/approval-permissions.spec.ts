@@ -101,7 +101,7 @@ test('참여자 가드: 총무 이름은 고를 수 없고, 송금과 개인 메
 
   await openTab(guest, '정산 현황');
   const send = guest.getByRole('button', { name: /송금하기$/ });
-  const personal = guest.getByRole('button', { name: /개인 메시지 복사$/ });
+  const personal = guest.getByRole('button', { name: /개인 메시지 만들기$/ });
   await expect(guest.getByText('송금하려면 먼저 위에서 내 이름을 골라 주세요.')).toBeVisible();
   await expect(send).toHaveCount(0);
   await expect(personal).toHaveCount(0);
@@ -117,13 +117,13 @@ test('참여자 가드: 총무 이름은 고를 수 없고, 송금과 개인 메
   await expect(send).toHaveCount(1);
   await expect(send).toHaveAccessibleName('민수 → 지영 송금하기');
   await expect(personal).toHaveCount(1);
-  await expect(personal).toHaveAccessibleName('민수 개인 메시지 복사');
+  await expect(personal).toHaveAccessibleName('민수 개인 메시지 만들기');
   await context.close();
 
   // 총무는 모두 할 수 있다.
   await openTab(page, '정산 현황');
   await expect(page.getByRole('button', { name: /받기 · QR$/ })).toHaveCount(2);
-  await expect(page.getByRole('button', { name: /개인 메시지 복사$/ })).toHaveCount(3);
+  await expect(page.getByRole('button', { name: /개인 메시지 만들기$/ })).toHaveCount(3);
 });
 
 test('이 기기에 계좌 저장하기: 켜고 저장할 때만 남고, 불러오면 폼만 채우고, 지울 수 있다', async ({
@@ -237,15 +237,25 @@ test('정렬: 계좌 넣기 토글은 화면을 밀지 않고, 회비 시트의 
     await route.continue();
   });
   const toggle = page.getByRole('switch', { name: /^계좌번호 · 카카오페이 링크 넣기/ });
-  const copy = page.getByRole('button', { name: '단톡방 전체 메시지 복사' });
-  await copy.scrollIntoViewIfNeeded();
-  const before = [await box(toggle), await box(copy)];
+  const compose = page.getByRole('button', { name: '단톡방 메시지 만들기' });
+  const table = page.getByRole('button', { name: '표(이미지) 공유' });
+  await compose.scrollIntoViewIfNeeded();
+  const before = [await box(toggle), await box(compose)];
   await toggle.click();
+  await expect(table).toBeDisabled();
+  expect([await box(toggle), await box(compose)]).toEqual(before);
+  // 계좌를 받기 전에는 시트의 글을 복사할 수 없다.
+  await compose.click();
+  const message = page.getByRole('dialog', { name: '단톡방 메시지' });
+  const copy = message.getByRole('button', { name: '복사', exact: true });
+  await expect(message).toContainText('계좌 정보를 불러오는 중…');
   await expect(copy).toBeDisabled();
-  expect([await box(toggle), await box(copy)]).toEqual(before);
   release();
   await expect(copy).toBeEnabled();
-  expect([await box(toggle), await box(copy)]).toEqual(before);
+  await message.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(message).toBeHidden();
+  await expect(table).toBeEnabled();
+  expect([await box(toggle), await box(compose)]).toEqual(before);
 
   // 시트를 열어 스크롤바가 사라져도 뒤 화면의 폭이 그대로다.
   const main = page.getByRole('main', { includeHidden: true });
