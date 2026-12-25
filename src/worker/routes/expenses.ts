@@ -451,7 +451,7 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
  * 지출 수정. 금액이 바뀌면 분담도 바뀌므로 amount_krw 와 split 은 함께 보내야 한다.
  * fx 와 payers 도 같은 묶음이다. amount_krw 를 보내면서 fx 를 빼면 원화 지출이, payers 를 빼면 한 명이 낸
  * 지출이 된다. payer_id 만 바꿔도 그 사람이 전액을 낸 지출이 된다.
- * approval_status: 'approved' 는 승인 대기 지출의 승인이며 방장키가 필요하다. 반려는 삭제다.
+ * approval_status: 'approved' 는 승인 대기 지출의 승인이며 방장키가 필요하다. 거절은 삭제다.
  */
 export async function patchExpense(
   context: WriteContext,

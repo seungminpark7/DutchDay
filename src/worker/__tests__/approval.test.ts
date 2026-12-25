@@ -144,7 +144,7 @@ describe('승인 대기 지출', () => {
     expect(sneaky.status).toBe(400);
   });
 
-  it('반려는 삭제다', async () => {
+  it('거절은 삭제다', async () => {
     const client = await approvalRoom();
     const expenseId = await add(client, 9000, 'invite');
     const reply = await client.call('DELETE', `/expenses/${expenseId}`, {

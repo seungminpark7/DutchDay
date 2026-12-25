@@ -37,7 +37,7 @@ async function turnOnApproval(page: Page): Promise<void> {
   await settings.getByRole('button', { name: '닫기', exact: true }).click();
 }
 
-test('총무 승인: 참여자 지출은 대기 → 확정 막힘 → 승인하면 정산, 반려하면 삭제', async ({
+test('총무 승인: 참여자 지출은 대기 → 확정 막힘 → 승인하면 정산, 거절하면 삭제', async ({
   page,
   browser,
 }) => {
@@ -57,8 +57,8 @@ test('총무 승인: 참여자 지출은 대기 → 확정 막힘 → 승인하�
   await expect(guest.getByText('저장했어요. 총무가 승인하면 정산에 들어가요.')).toBeVisible();
   await addExpense(guest, '6000', '간식');
   await expect(expenseRow(guest, '택시')).toContainText('승인 대기');
-  // 참여자에게는 승인·반려 버튼이 없다.
-  await expect(guest.getByRole('button', { name: /^(승인|반려):/ })).toHaveCount(0);
+  // 참여자에게는 승인·거절 버튼이 없다.
+  await expect(guest.getByRole('button', { name: /^(승인|거절):/ })).toHaveCount(0);
 
   await comeBack(page);
   await expect(page.getByText('승인 대기 2건은 넣지 않았어요.')).toBeVisible();
@@ -76,8 +76,8 @@ test('총무 승인: 참여자 지출은 대기 → 확정 막힘 → 승인하�
   await openTab(page, '지출 내역');
   await page.getByRole('button', { name: '승인: 택시' }).click();
   await expect(total).toContainText('39,000원');
-  await page.getByRole('button', { name: '반려: 간식' }).click();
-  await confirmIn(page, '반려하기');
+  await page.getByRole('button', { name: '거절: 간식' }).click();
+  await confirmIn(page, '거절하기');
   await expect(expenseRow(page, '간식')).toHaveCount(0);
   await expect(page.getByText('승인 대기')).toHaveCount(0);
   await lockRoom(page);

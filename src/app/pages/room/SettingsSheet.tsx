@@ -126,7 +126,7 @@ function RoomForm({
         />
         {!approval && waiting && (
           <p className="text-sm text-sub">
-            이미 승인을 기다리는 지출은 그대로 남아요. 지출 내역에서 승인하거나 반려해 주세요.
+            이미 승인을 기다리는 지출은 그대로 남아요. 지출 내역에서 승인하거나 거절해 주세요.
           </p>
         )}
       </fieldset>

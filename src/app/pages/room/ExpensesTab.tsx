@@ -28,7 +28,7 @@ function PaidBy({ expense, members }: { expense: RoomExpense; members: readonly 
   return `${memberName(members, expense.payer_id)} ${refund ? '환불받음' : '결제'}`;
 }
 
-/** 승인 대기 지출 아래의 총무 전용 버튼. 반려하면 지출을 지운다. */
+/** 승인 대기 지출 아래의 총무 전용 버튼. 거절하면 지출을 지운다. */
 function ApprovalButtons({ session, expense }: { session: RoomSession; expense: RoomExpense }) {
   const { roomId, keys } = session;
   const { busy, error, run } = useWrite(session);
@@ -52,19 +52,19 @@ function ApprovalButtons({ session, expense }: { session: RoomSession; expense: 
           }
           variant="danger"
           className="flex-1 border border-line whitespace-nowrap"
-          aria-label={`반려: ${title}`}
+          aria-label={`거절: ${title}`}
           disabled={busy}
-          question="이 지출을 반려할까요? 목록에서 지워져요."
-          confirmLabel="반려하기"
+          question="이 지출을 거절할까요? 목록에서 지워져요."
+          confirmLabel="거절하기"
           onConfirm={() =>
             void run(() => api.deleteExpense(roomId, expense.expense_id, keys, options())).then(
               (ok) => {
-                if (ok) showToast('지출을 반려했어요.');
+                if (ok) showToast('지출을 거절했어요.');
               },
             )
           }
         >
-          반려
+          거절
         </ConfirmButton>
       </div>
       <ErrorText>{error}</ErrorText>
@@ -98,7 +98,7 @@ export function ExpensesTab({
         {waiting > 0 && (
           <p role="status" className="text-sm font-semibold text-accent">
             승인 대기 {waiting}건은 넣지 않았어요.
-            {isHost ? ' 아래에서 승인하거나 반려해 주세요.' : ' 총무가 승인하면 더해져요.'}
+            {isHost ? ' 아래에서 승인하거나 거절해 주세요.' : ' 총무가 승인하면 더해져요.'}
           </p>
         )}
       </Card>
