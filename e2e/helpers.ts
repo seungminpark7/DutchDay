@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
+import jsQR from 'jsqr';
 
 import { CLIENT_VERSION } from '../src/lib/api';
 import { createToken } from '../src/lib/ids';
@@ -158,7 +159,11 @@ export const openTab = (page: Page, name: '지출 내역' | '정산 현황') =>
   page.getByRole('tab', { name }).click();
 
 /** 첫 멤버(총무)의 계좌와 카카오페이 링크를 화면을 거치지 않고 등록한다. */
-export async function registerHostAccount(page: Page, room: Room): Promise<void> {
+export async function registerHostAccount(
+  page: Page,
+  room: Room,
+  { withBank = true } = {},
+): Promise<void> {
   const headers = { ...VERSION_HEADER, 'X-Host-Key': room.hostKey };
   const view = (await (
     await page.request.get(`/api/rooms/${room.roomId}`, { headers })
@@ -168,7 +173,9 @@ export async function registerHostAccount(page: Page, room: Room): Promise<void>
   const reply = await page.request.patch(`/api/rooms/${room.roomId}/members/${host.member_id}`, {
     headers: { ...headers, 'X-Op-Id': createToken(), 'X-Base-Version': String(host.version) },
     data: {
-      bank: { bank_name: '국민', account_no: FAKE_ACCOUNT, account_holder: '김지영' },
+      ...(withBank && {
+        bank: { bank_name: '국민', account_no: FAKE_ACCOUNT, account_holder: '김지영' },
+      }),
       kakaopay_link: PAY_LINK,
     },
   });
@@ -315,4 +322,23 @@ export async function expectSwitchesApart(dialog: Locator): Promise<void> {
     });
   });
   expect(problems).toEqual([]);
+}
+
+/** 화면의 QR 을 그림으로 옮겨 실제 판독기로 읽는다. */
+export async function scanQr(code: Locator): Promise<string | undefined> {
+  // 강제 다크모드가 색을 바꾸지 못하게 SVG 가 아닌 PNG 여야 한다.
+  await expect(code).toHaveAttribute('src', /^data:image\/png;base64,/);
+  const image = await code.evaluate(async (element) => {
+    const picture = element as HTMLImageElement;
+    await picture.decode();
+    const size = picture.naturalWidth;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('canvas');
+    context.drawImage(picture, 0, 0);
+    return { size, data: Array.from(context.getImageData(0, 0, size, size).data) };
+  });
+  return jsQR(new Uint8ClampedArray(image.data), image.size, image.size)?.data;
 }

@@ -50,7 +50,7 @@ export interface QrImage {
   readonly size: number;
 }
 
-/** text 는 ASCII 여야 한다(토스 주소는 퍼센트 인코딩돼 있다). */
+/** text 는 ASCII 여야 한다(토스 주소는 퍼센트 인코딩돼 있고, 카카오페이 링크는 ASCII 만 받는다). */
 export function qrImage(text: string): QrImage {
   const qr = qrcode(0, 'M');
   qr.addData(text);

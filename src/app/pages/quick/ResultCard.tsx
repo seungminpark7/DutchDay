@@ -18,7 +18,8 @@ import { PayersLine } from '../../components/PayerPicker';
 import { SettlementSummary } from '../../components/SettlementSummary';
 import { ShareImageButton } from '../../components/ShareImage';
 import { Sheet } from '../../components/Sheet';
-import { TossQr } from '../../components/TossQr';
+import { PayQr, qrMethod } from '../../components/PayQr';
+import type { QrMethod } from '../../components/PayQr';
 import { Button, Card, Chip, Switch, Won } from '../../components/ui';
 import { useAccount, usePresets } from '../../hooks';
 import { savedAccounts, storage } from '../../services';
@@ -131,6 +132,7 @@ function ReceiveQr({
   const line = incoming.find((item) => item.fromId === chosen) ?? incoming[0];
   const sender = balances.find((row) => row.id === line?.fromId);
   const url = line ? tossUrl(account.bank, account.accountNo, line.amountKrw) : null;
+  const [picked, setPicked] = useState<QrMethod | null>(null);
   return (
     <Sheet title="QR 보여주기" onClose={onClose}>
       {incoming.length > 1 && (
@@ -146,20 +148,33 @@ function ReceiveQr({
           ))}
         </div>
       )}
-      {line && url ? (
-        <TossQr url={url} amountKrw={line.amountKrw}>
-          <p className="font-semibold">
-            {line.fromName} → {line.toName}
-          </p>
-          <p className="text-sm">
-            {account.bank} · 예금주 {account.holder}
-          </p>
-          {sender && (
-            <p className="text-sm text-sub">
-              {sender.name}: 낸 돈 <Won amount={sender.paid} /> · 분담 <Won amount={sender.share} />
-            </p>
+      {line && qrMethod(url, account.kakaopayLink, picked) !== null ? (
+        <PayQr
+          tossLink={url}
+          kakaoLink={account.kakaopayLink}
+          picked={picked}
+          onPick={setPicked}
+          amountKrw={line.amountKrw}
+        >
+          {(shown) => (
+            <>
+              <p className="font-semibold">
+                {line.fromName} → {line.toName}
+              </p>
+              {shown === 'toss' && (
+                <p className="text-sm">
+                  {account.bank} · 예금주 {account.holder}
+                </p>
+              )}
+              {sender && (
+                <p className="text-sm text-sub">
+                  {sender.name}: 낸 돈 <Won amount={sender.paid} /> · 분담{' '}
+                  <Won amount={sender.share} />
+                </p>
+              )}
+            </>
           )}
-        </TossQr>
+        </PayQr>
       ) : (
         <p role="status">받을 돈이 없어요.</p>
       )}
@@ -183,7 +198,9 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   const usable = account !== null && receiving;
   /** 요약 글과 표에 넣을 계좌. */
   const shared = usable && withAccount ? account : null;
-  const canQr = usable && tossUrl(account.bank, account.accountNo, 1) !== null;
+  const canQr =
+    usable &&
+    qrMethod(tossUrl(account.bank, account.accountNo, 1), account.kakaopayLink, null) !== null;
   const hero = heroOf(
     transfers.map((line) => ({
       fromId: line.fromId,

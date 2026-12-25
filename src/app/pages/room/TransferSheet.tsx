@@ -16,7 +16,8 @@ import { copyNow } from '../../clipboard';
 import { AmountInput } from '../../components/AmountInput';
 import { CopyButton } from '../../components/CopyButton';
 import { Sheet } from '../../components/Sheet';
-import { TossQr } from '../../components/TossQr';
+import { PayQr, qrMethod } from '../../components/PayQr';
+import type { QrMethod } from '../../components/PayQr';
 import { BUTTON_STYLES, Button, Chip, ErrorText, PRESS, Won } from '../../components/ui';
 import { api } from '../../services';
 import type { RoomSession } from './session';
@@ -58,6 +59,7 @@ export function TransferSheet({
   const [busy, setBusy] = useState(false);
   /** 마주 앉아 있으면 상대에게 QR 을 보여 준다. */
   const [showQr, setShowQr] = useState(false);
+  const [pickedQr, setPickedQr] = useState<QrMethod | null>(null);
   const running = useRef(false);
   /** 토스·카카오페이를 열며 복사한 금액. 돌아오면 이 금액을 보냈는지 묻는다. */
   const opened = useRef<number | null>(null);
@@ -117,12 +119,17 @@ export function TransferSheet({
           ? `남은 금액 ${formatWon(question.offered)}까지만 적을 수 있어요.`
           : null;
   const url = account && amount > 0 ? tossUrl(account.bank_name, account.account_no, amount) : null;
-  const qr = showQr && url !== null;
+  const qrKakaoLink = amount > 0 ? kakaoLink : null;
+  /** 보여 줄 수 있는 QR 이 있으면 그중 지금 것. */
+  const method = qrMethod(url, qrKakaoLink, pickedQr);
+  const qr = showQr && method !== null;
   const showKakao = !qr && kakaoLink !== null && amount > 0;
+  const kakaoQr = qr && method === 'kakaopay';
+  // 지금 보이는 수단이 바뀐 때를 알린다.
   const changed = loaded
     ? recentChangeNotice(
-        account?.account_updated_at ?? null,
-        showKakao ? (kakao?.updated_at ?? null) : null,
+        kakaoQr ? null : (account?.account_updated_at ?? null),
+        showKakao || kakaoQr ? (kakao?.updated_at ?? null) : null,
         loaded.at,
       )
     : null;
@@ -188,7 +195,7 @@ export function TransferSheet({
               이미 <Won amount={line.pending_krw} />이 확인 대기 중이에요.
             </p>
           )}
-          {url !== null && (
+          {method !== null && (
             <div role="group" aria-label="보기" className="grid grid-cols-2 gap-2">
               <Chip selected={!qr} onClick={() => setShowQr(false)}>
                 송금 · 복사
@@ -221,27 +228,39 @@ export function TransferSheet({
               {changed}
             </p>
           )}
-          {qr && account && url && (
-            <TossQr url={url} amountKrw={amount}>
-              <p className="font-semibold">
-                {fromName} → {toName}
-              </p>
-              <p className="text-sm">
-                {account.bank_name} · 예금주 {account.account_holder}
-              </p>
-              {sender && (
-                <p className="text-sm text-sub">
-                  {fromName}: 낸 돈 <Won amount={sender.paid_krw} /> · 분담{' '}
-                  <Won amount={sender.share_krw} />
-                  {sender.sent_krw > 0 && (
-                    <>
-                      {' '}
-                      · 보낸 돈 <Won amount={sender.sent_krw} />
-                    </>
+          {qr && (
+            <PayQr
+              tossLink={url}
+              kakaoLink={qrKakaoLink}
+              picked={pickedQr}
+              onPick={setPickedQr}
+              amountKrw={amount}
+            >
+              {(shown) => (
+                <>
+                  <p className="font-semibold">
+                    {fromName} → {toName}
+                  </p>
+                  {shown === 'toss' && account && (
+                    <p className="text-sm">
+                      {account.bank_name} · 예금주 {account.account_holder}
+                    </p>
                   )}
-                </p>
+                  {sender && (
+                    <p className="text-sm text-sub">
+                      {fromName}: 낸 돈 <Won amount={sender.paid_krw} /> · 분담{' '}
+                      <Won amount={sender.share_krw} />
+                      {sender.sent_krw > 0 && (
+                        <>
+                          {' '}
+                          · 보낸 돈 <Won amount={sender.sent_krw} />
+                        </>
+                      )}
+                    </p>
+                  )}
+                </>
               )}
-            </TossQr>
+            </PayQr>
           )}
           {!qr && account && url && (
             <a
