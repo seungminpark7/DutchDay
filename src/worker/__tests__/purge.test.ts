@@ -24,6 +24,7 @@ const CHILD_TABLES = [
   'expense_payers',
   'transfers',
   'member_account_requests',
+  'push_subscriptions',
   'settlement_snapshots',
   'audit_logs',
   'write_ops',
@@ -84,6 +85,14 @@ async function fill(client: RoomClient, expenses: number, ops: number): Promise<
       .bind('a'.repeat(64), roomId),
     h.db
       .prepare(
+        `INSERT INTO push_subscriptions (subscription_id, room_id, endpoint, p256dh, auth,
+           created_at, updated_at)
+         SELECT member_id || '-p', room_id, 'https://push.example.com/' || member_id, 'k', 'a', 1, 1
+         FROM members WHERE room_id = ? LIMIT 5`,
+      )
+      .bind(roomId),
+    h.db
+      .prepare(
         `${series(ops)} INSERT INTO write_ops (op_id, room_id, entity_id, base_version,
            request_hash, guard, created_at)
          SELECT ?1 || '-o' || i, ?1, ?1 || '-x' || i, 0, 'h', 1, 1 FROM s`,
@@ -105,6 +114,15 @@ it('만료된 방만 하위 데이터까지 지우고 살아 있는 방은 그�
   const before = await alive.view();
   await expire(expired, now - PURGE_GRACE_MS);
 
+  for (const { roomId } of [expired, alive]) {
+    await h.db
+      .prepare(
+        "INSERT INTO push_subscriptions VALUES (?, ?, 'https://push.example.com/a', 'k', 'a', 1, 1)",
+      )
+      .bind(newId('p'), roomId)
+      .run();
+  }
+
   const expected = await totalRows();
   const result = await purgeExpired(h.db, now);
   expect(result).toMatchObject({ acquired: true, deletedRooms: 1 });
@@ -112,6 +130,7 @@ it('만료된 방만 하위 데이터까지 지우고 살아 있는 방은 그�
   expect(await alive.view()).toEqual(before);
   expect(before.account_requests).toHaveLength(0); // 보낸 기기가 아니면 보이지 않는다
   expect(await count('member_account_requests')).toBe(1);
+  expect(await count('push_subscriptions')).toBe(1);
   expect(await count('rooms')).toBe(1);
 });
 

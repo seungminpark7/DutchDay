@@ -25,4 +25,11 @@ export interface Env {
   readonly GEMINI_MODEL?: string;
   /** '말로 적기'의 Live API 모델. 비우면 src/worker/routes/voice.ts 의 기본값. */
   readonly GEMINI_LIVE_MODEL?: string;
+  /**
+   * 총무의 승인 요청 알림(Web Push). 셋 중 하나라도 없으면 알림만 꺼지고 나머지는 그대로 동작한다.
+   * 공개키는 총무의 화면에 보내고, 개인키는 Worker 시크릿이다. SUBJECT 는 'mailto:' 나 'https://' 주소.
+   */
+  readonly VAPID_PUBLIC_KEY?: string;
+  readonly VAPID_PRIVATE_KEY?: string;
+  readonly VAPID_SUBJECT?: string;
 }

@@ -1,10 +1,11 @@
 import type { MemberAmount } from '../../lib/api-types';
-import { HOST_KEY_HEADER, INVITE_KEY_HEADER } from '../auth';
+import { HOST_KEY_HEADER, INVITE_KEY_HEADER, isHostCredential } from '../auth';
 import type { ReadInput } from '../auth';
 import { constantTimeEqual, sha256Hex } from '../crypto';
 import type { Env } from '../env';
 import { badRequest, HttpError, json, parseJson, readBody } from '../http';
 import { ACTIVE_TTL_MS, DEFAULT_WEIGHT, MAX_ACTIVE_MEMBERS } from '../limits';
+import { vapidOf } from '../push';
 import type { ExpenseRow, MemberRow, RoomRow, WriteOpRow } from '../rows';
 import { buildSettlement } from '../settlement';
 import {
@@ -190,6 +191,7 @@ function toMemberView(member: MemberRow): Record<string, unknown> {
 /** 방 전체 조회. 계좌는 끝 4자리만, 키 해시는 아예 내보내지 않는다. */
 export function getRoom({ state, env, author, credential }: ReadInput): Response {
   const { room, members, expenses, shares, payers, transfers } = state;
+  const vapid = isHostCredential(credential) ? vapidOf(env) : null;
   const sharesByExpense = Map.groupBy(shares, (share) => share.expense_id);
   const payersByExpense = Map.groupBy(payers, (payer) => payer.expense_id);
   const order = new Map(members.map((member, index) => [member.member_id, index]));
@@ -245,6 +247,8 @@ export function getRoom({ state, env, author, credential }: ReadInput): Response
     ocr_enabled: Boolean(env.GEMINI_API_KEY),
     voice_enabled: Boolean(env.GEMINI_API_KEY),
     ocr_requires_code: ocrRequiresCode(env),
+    // 총무에게만, 알림을 보낼 수 있는 서버에서만 있는 필드다. 공개키는 브라우저가 구독할 때 쓴다.
+    ...(vapid && { push: { enabled: true, public_key: vapid.publicKey } }),
   });
 }
 
@@ -411,10 +415,15 @@ export async function reissueKeys(context: WriteContext, body: unknown): Promise
       set: 'version = version + 1, invite_key_hash = ?, host_key_hash = ?',
       params: [inviteHash, hostHash],
     },
-    // 샌 초대 링크로 들어온 계좌 요청이 새 링크의 방에 남지 않게 한다. 총무 링크만 바꾸면 그대로다.
-    statements:
-      inviteHash === room.invite_key_hash
+    statements: [
+      // 샌 초대 링크로 들어온 계좌 요청이 새 링크의 방에 남지 않게 한다. 총무 링크만 바꾸면 그대로다.
+      ...(inviteHash === room.invite_key_hash
         ? []
-        : [db.prepare('DELETE FROM member_account_requests WHERE room_id = ?').bind(room.room_id)],
+        : [db.prepare('DELETE FROM member_account_requests WHERE room_id = ?').bind(room.room_id)]),
+      // 샌 총무 링크로 켠 알림이 남지 않게 한다. 새 총무 링크를 가진 기기에서 다시 켠다.
+      ...(hostHash === room.host_key_hash
+        ? []
+        : [db.prepare('DELETE FROM push_subscriptions WHERE room_id = ?').bind(room.room_id)]),
+    ],
   });
 }

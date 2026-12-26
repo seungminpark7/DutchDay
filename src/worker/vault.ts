@@ -11,7 +11,7 @@
  * 데이터 키는 계정마다 무작위다. DB 에는 감싼 값만 있으므로, DB 만으로는 방 키와 계좌번호를 읽을 수 없다.
  */
 import { formatRecoveryCode, RECOVERY_ALPHABET, RECOVERY_LENGTH } from '../lib/account';
-import { sha256Hex } from './crypto';
+import { fromBase64Url, sha256Hex, toBase64Url } from './crypto';
 
 /**
  * 무료 플랜은 요청마다 CPU 10ms 까지다. 여유를 두려고 OWASP 권장치보다 훨씬 낮은 15,000회를 쓰고,
@@ -22,16 +22,6 @@ export const PASSWORD_ITERATIONS = 15_000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-const toBase64Url = (bytes: Uint8Array): string =>
-  btoa(String.fromCharCode(...bytes))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replaceAll('=', '');
-const fromBase64Url = (text: string): Uint8Array =>
-  Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (char) =>
-    char.charCodeAt(0),
-  );
 
 export const randomToken = (bytes: number): string =>
   toBase64Url(crypto.getRandomValues(new Uint8Array(bytes)));

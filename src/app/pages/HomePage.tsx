@@ -33,7 +33,7 @@ import { Button, Card, ErrorText, INPUT_CLASS, TextInput } from '../components/u
 import { useAccount, useMainAccount } from '../hooks';
 import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../messages';
 import { leaveSheetHistory } from '../sheet-history';
-import { account, api, pendingLinks, rooms, storage, tabStorage } from '../services';
+import { account, api, pendingLinks, push, rooms, storage, tabStorage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 import { showToast } from '../toasts';
 import { AccountSheet } from './AccountSheet';
@@ -251,6 +251,7 @@ function RecentRoomList({ list, onRemove }: { list: readonly RecentRoom[]; onRem
                 onCancel={() => setAsking(null)}
                 onConfirm={() => {
                   setAsking(null);
+                  void push.leave(room.roomId, room.hostKey);
                   rooms.remove(room.roomId);
                   showToast('목록에서 지웠어요.');
                   onRemove();

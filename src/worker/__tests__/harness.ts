@@ -71,6 +71,12 @@ export interface CallOptions {
   readonly revision?: number;
 }
 
+/** 응답 뒤에 이어지는 일(ctx.waitUntil). settle 로 모두 끝날 때까지 기다린다. */
+const background: Promise<unknown>[] = [];
+export const settle = async (): Promise<void> => {
+  await Promise.all(background.splice(0));
+};
+
 export async function send(
   env: Env,
   method: string,
@@ -84,6 +90,7 @@ export async function send(
       body: body ?? null,
     }),
     env,
+    { waitUntil: (work) => void background.push(work) },
   );
   return {
     status: response.status,

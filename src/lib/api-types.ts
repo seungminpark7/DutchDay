@@ -258,6 +258,14 @@ export interface CreateAccountRequestBody {
   kakaopay_link?: string;
 }
 
+/** 승인 요청 알림을 받을 이 브라우저의 구독. 두 키는 패딩 없는 base64url 이다. */
+export interface PushSubscriptionBody {
+  /** 푸시 서비스의 https 주소. */
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
 /** GET /api/rooms/:roomId 중 화면이 쓰는 필드. */
 export interface RoomView {
   room: {
@@ -287,6 +295,8 @@ export interface RoomView {
   voice_enabled?: boolean;
   /** 영수증 인식에 사용 코드가 필요한지. */
   ocr_requires_code?: boolean;
+  /** 총무에게만, 알림을 보낼 수 있는 서버에서만 온다. 없으면 승인 요청 알림을 숨긴다. */
+  push?: { enabled: boolean; public_key: string };
 }
 
 export interface ReceiptItem {

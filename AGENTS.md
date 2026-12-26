@@ -23,9 +23,11 @@
 - 규칙 변경 순서: `docs/RULES.md` 수정 → 골든 테스트 갱신 → 구현 수정.
 - fast-check 5의 `fc.assert`는 비동기입니다. 반드시 `await`를 붙입니다. 빠뜨리면 속성이 깨져도 해당 테스트는 통과로 표시됩니다(ESLint `no-floating-promises`가 차단).
 - DB 쓰기는 `src/worker/write.ts`의 `commitWrite`만 거칩니다(방 생성·삭제 제외). `write_ops` guard 없이 테이블을 바꾸지 않습니다.
-- 위 규칙의 예외는 방 내용을 바꾸지 않는 두 가지뿐입니다.
+- 위 규칙의 예외는 방 내용을 바꾸지 않는 세 가지뿐입니다.
   - 영수증 인식과 말로 적기의 호출 횟수(분당·일일 상한): `write.ts`의 `reserveOcrCall`이 방의 `receipt-ocr`은 `write_ops`에, 방 없는 `/api/ocr/scan`과 `/api/voice/token`은 `ocr_calls`에 한 행을 적습니다. 사용자가 자기 Gemini API 키를 보낸 요청은 적지 않습니다(지난 `ocr_calls`의 정리는 `purge.ts`).
   - 로그인 계정 테이블(`users`, `user_sessions`, `user_rooms`, `user_saved_accounts`, `user_people`, `login_attempts`): `src/worker/routes/account.ts`와 `account-data.ts`만 씁니다(끝난 세션과 지난 시도 기록의 정리는 `purge.ts`).
+  - 만료된 푸시 구독의 정리: 푸시 서비스가 404·410으로 답한 행만 `src/worker/push.ts`가 지웁니다. 구독을 켜고 끄는 것은 `commitWrite`를 거칩니다.
+- 푸시 알림은 `commitWrite`가 처음 커밋에 성공했을 때만(재시도 제외) `ctx.waitUntil`로 보냅니다. DB batch 안에서 외부를 부르지 않고, 발송 실패가 API 응답을 바꾸지 않게 합니다.
 - 로그인은 선택 사항입니다. 로그인하지 않은 사용자의 기능을 줄이거나 계정 API를 부르게 만들지 않습니다.
 - 옛 화면과 섞이면 안 되는 API 변경은 `src/lib/api.ts`의 `CLIENT_VERSION`과 `src/worker/limits.ts`의 `MIN_CLIENT_VERSION`을 함께 올립니다.
 - 정산 엔진에는 `confirmed` 이체와 `approved` 지출만 넘깁니다. 확정(잠금)된 방은 재계산하지 않고 스냅샷을 씁니다.
@@ -34,7 +36,7 @@
 
 - 시크릿과 실계좌번호를 코드·문서·테스트에 넣지 않습니다. 테스트용 계좌번호는 숫자를 모두 0으로 씁니다.
 - `python3 scripts/scan_secrets.py`는 Git이 추적하는 파일만 검사합니다. 새 파일은 스테이징한 뒤 검사합니다.
-- 계좌번호와 서버 응답은 localStorage 에 저장하지 않습니다. 저장은 `src/lib/storage.ts` 를 거칩니다. PWA 는 `prompt` 방식이며 `/api/*` 를 캐시하지 않습니다.
+- 계좌번호와 서버 응답은 localStorage 에 저장하지 않습니다. 저장은 `src/lib/storage.ts` 를 거칩니다. PWA 는 `prompt` 방식이며 `/api/*` 를 캐시하지 않습니다. Service Worker 는 `generateSW`로 만들고, 푸시 처리만 `public/push-sw.js`를 `importScripts`로 더합니다. 그 파일에서 요청을 가로채거나 캐시하지 않습니다.
   - 예외는 로그인하지 않은 사용자가 직접 저장한 계좌와 자주 쓰는 참여자(`src/lib/preset-store.ts`의 전용 키), 로그인한 계정의 최근 방 목록과 새 방 기본 설정(‘같은 금액 묶어 보기’ 선택 포함)뿐입니다. 로그인한 동안 계좌와 참여자는 메모리와 계정에만 두고 localStorage 에 쓰지 않습니다.
 - 방 키는 헤더로만 받고 DB에는 SHA-256 해시만 저장합니다. 방의 전체 계좌번호와 카카오페이 링크는 `transfer-sheet` API만 반환합니다.
   - 예외는 총무 전용 계좌 요청 조회 `GET /api/rooms/:id/account-requests`입니다. 방장키로 부를 때만 승인 대기 요청의 원문과 그 참여자의 지금 계좌 원문을 반환합니다. 방 조회의 `account_requests`는 총무와 요청한 기기에만 끝 4자리로 보냅니다.
@@ -50,6 +52,9 @@
 - 사용자가 등록한 Gemini API 키는 인식 요청의 `X-Gemini-Api-Key` 헤더로만 받아 그 요청에만 씁니다. 위 계정 동기화의 암호문 말고는 DB에 저장하지 않으며, 로그와 오류 응답에 남기지 않습니다. 계정 암호화는 서버가 하므로 화면에 '서버에서도 볼 수 없다'고 쓰지 않습니다.
 - 카카오페이 링크는 `src/lib/kakaopay.ts`의 검사를 거친 `https://qr.kakaopay.com/` 주소만 저장하고 엽니다.
 - 가져온 표의 글자는 `src/lib/import-rows.ts`의 `neutralizeFormula`를 거칩니다. 파일은 서버로 보내지 않습니다.
+- 푸시 알림의 제목·본문·주소에는 `src/worker/push.ts`의 정해진 문구와 방 ID만 넣습니다. 이름, 금액, 계좌, 방 이름, 방 키를 넣지 않습니다. 구독의 주소와 키는 총무 링크로만 넣고 지우며 API 응답·로그·`audit_logs`에 내보내지 않습니다. 총무 링크를 재발급하면 같은 batch에서 방의 구독을 모두 지웁니다.
+- `VAPID_PRIVATE_KEY`는 브라우저로 보내지 않습니다. VAPID 시크릿 셋 중 하나라도 없으면 알림만 꺼지고 나머지 기능은 그대로여야 합니다.
+- 구독 주소는 `src/worker/validate.ts`의 `asPushEndpoint`를 거친 공개 https 호스트만 저장하고, 발송할 때 리디렉션을 따라가지 않습니다(SSRF 방지).
 - `audit_logs`에는 정해진 코드와 무작위 ID만 남기고 이름·금액·계좌·메모를 남기지 않습니다.
 - 메인 앱(`src/`, 루트 `wrangler.toml`)에 관리자 화면, `/api/admin/*`, 관리자용 시크릿을 만들지 않습니다. 운영 조회는 `admin/` Worker와 `scripts/admin-stats.sql`로만 합니다. 메인 앱과 `admin/`은 서로의 코드를 import 하지 않습니다(테스트 도구 제외).
 - `admin/`은 GET·HEAD와 `SELECT`만 씁니다. 계좌, 카카오페이 링크, 암호문, 키·해시 컬럼을 조회하지 않습니다(`check_infra.py`가 차단). Cloudflare Access 뒤에서도 `ctx.access`나 서명을 확인한 JWT의 이메일이 `ADMIN_ALLOWED_EMAIL`에 있어야 하며, 설정이 없으면 403입니다. `Cf-Access-Authenticated-User-Email` 헤더는 믿지 않습니다. 출력은 `admin/src/html.ts`의 `html` 태그로만 만듭니다.

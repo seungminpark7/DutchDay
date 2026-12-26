@@ -8,6 +8,7 @@ import type {
   PatchExpenseBody,
   PatchMemberBody,
   PatchRoomBody,
+  PushSubscriptionBody,
   ReceiptAnswer,
   ReissueKeysBody,
   RoomView,
@@ -300,6 +301,19 @@ export function createApiClient(
     /** 총무면 거절, 요청한 기기면 취소다. */
     removeAccountRequest(roomId: string, requestId: string, keys: RoomKeys, opId: string) {
       return write('DELETE', `${roomPath(roomId)}/account-requests/${requestId}`, keys, { opId });
+    },
+    /** 총무 전용. 이 브라우저로 승인 요청 알림을 받는다. 이미 켰으면 키만 바꾼다. */
+    putPushSubscription(roomId: string, keys: RoomKeys, opId: string, body: PushSubscriptionBody) {
+      return write('POST', `${roomPath(roomId)}/push-subscriptions`, keys, { opId }, body);
+    },
+    deletePushSubscription(roomId: string, keys: RoomKeys, opId: string, endpoint: string) {
+      return write(
+        'DELETE',
+        `${roomPath(roomId)}/push-subscriptions`,
+        keys,
+        { opId },
+        { endpoint },
+      );
     },
     createExpense(roomId: string, keys: RoomKeys, opId: string, body: CreateExpenseBody) {
       return write('POST', `${roomPath(roomId)}/expenses`, keys, { opId }, body);

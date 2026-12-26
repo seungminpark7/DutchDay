@@ -50,6 +50,11 @@ export const MAX_TRANSFERS = 1000;
  * 하루에 만드는 수를 함께 막는다. day 는 최근 24시간이며 초대키로 만든 것만 센다.
  */
 export const ACCOUNT_REQUEST_LIMITS = { member: 3, room: 50, day: 30 } as const;
+/**
+ * 한 방에서 승인 요청 알림을 켤 수 있는 기기 수. 알림 하나에 구독 수만큼 암호화하고 연결하므로 무료 플랜의
+ * CPU 10ms 와 동시 연결 6개 안에 들게 한다.
+ */
+export const MAX_PUSH_SUBSCRIPTIONS = 5;
 /** 분담 행과 복수 결제자 행을 더한 상한. */
 export const MAX_SHARE_ROWS = 5000;
 /** migrations 의 amount_krw CHECK 와 같다. 환불은 절댓값으로 본다. */

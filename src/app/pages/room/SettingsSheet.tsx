@@ -24,10 +24,11 @@ import { Button, ErrorText, Segmented, Switch, TextInput } from '../../component
 import { useAccount, useRoomSave } from '../../hooks';
 import { useGoHome } from '../../go-home';
 import { leaveSheetHistory, replaceSheetUrl } from '../../sheet-history';
-import { api, appUrl, reissues, rooms, storage } from '../../services';
+import { api, appUrl, push, reissues, rooms, storage } from '../../services';
 import { showToast } from '../../toasts';
 import { AccountRequestSheet } from './AccountRequestSheet';
 import { MemberSettings } from './MemberSettings';
+import { PushSettings } from './PushSettings';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
@@ -243,7 +244,7 @@ function LinkSection({ session }: { session: RoomSession }) {
               inAccount
                 ? '새 총무 링크가 내 계정에 자동 저장돼요.'
                 : '만든 뒤 꼭 다시 보관해 주세요.'
-            }`}
+            }${view.push ? ' 켜 둔 승인 요청 알림은 모든 기기에서 꺼져요.' : ''}`}
             confirmLabel="새로 만들기"
             onConfirm={() => void reissue('host')}
           >
@@ -342,6 +343,7 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
         return;
       }
     }
+    void push.roomDeleted(roomId);
     rooms.remove(roomId);
     reissues.remove(roomId);
     createExpenseDrafts(storage, roomId).clearAll();
@@ -420,6 +422,11 @@ export function SettingsSheet({
             />
           </Section>
         )}
+        {isHost && view.push?.enabled && (
+          <Section title="승인 요청 알림">
+            <PushSettings session={session} publicKey={view.push.public_key} />
+          </Section>
+        )}
         <Section title="참여자와 계좌" ref={membersSection}>
           <MemberSettings session={session} onPickName={onPickName} onRequest={setRequesting} />
         </Section>
@@ -450,6 +457,12 @@ export function SettingsSheet({
               <li>
                 참여자가 보낸 계좌 요청의 전체 계좌번호와 카카오페이 링크는 총무만 볼 수 있어요.
                 승인, 거절, 취소하면 요청은 바로 지워져요.
+              </li>
+            )}
+            {isHost && view.push?.enabled && (
+              <li>
+                승인 요청 알림을 켜면 이 브라우저의 알림 주소를 서버에 저장해요. 알림에는 방 이름,
+                이름, 금액, 계좌를 넣지 않아요. 끄거나 총무 링크를 새로 만들면 바로 지워져요.
               </li>
             )}
             {signedIn ? (

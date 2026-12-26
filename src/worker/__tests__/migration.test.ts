@@ -259,3 +259,19 @@ describe('0008_member_account_requests 마이그레이션', () => {
     expect(await rows('SELECT * FROM member_account_requests')).toEqual([]);
   });
 });
+
+describe('0009_push_subscriptions 마이그레이션', () => {
+  it('기존 행은 그대로 두고 빈 표만 만든다', async () => {
+    await seedPhase1();
+    await migrate(h.db, 2, 8);
+    const read = async (): Promise<Record<string, unknown>[][]> => [
+      await rows('SELECT * FROM rooms'),
+      await rows('SELECT * FROM members ORDER BY member_id'),
+      await rows('SELECT * FROM expenses ORDER BY expense_id'),
+    ];
+    const before = await read();
+    await migrate(h.db, 9, 9);
+    expect(await read()).toEqual(before);
+    expect(await rows('SELECT * FROM push_subscriptions')).toEqual([]);
+  });
+});

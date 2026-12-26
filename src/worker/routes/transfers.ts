@@ -103,6 +103,7 @@ export async function createTransfer(
       revisionIs(baseRevision),
       deletedStaySettled(transferAdded(fromId, toId, amountKrw)),
     ],
+    notify: status === 'pending' && !isHostCredential(context.credential) ? 'transfer' : undefined,
     statements: [
       db
         .prepare(

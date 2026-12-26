@@ -48,6 +48,7 @@ export async function purgeExpired(db: D1Database, now: number): Promise<PurgeRe
          + (SELECT COUNT(*) FROM expense_payers t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM transfers t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM member_account_requests t WHERE t.room_id = r.room_id)
+         + (SELECT COUNT(*) FROM push_subscriptions t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM settlement_snapshots t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM audit_logs t WHERE t.room_id = r.room_id)
          + (SELECT COUNT(*) FROM write_ops t WHERE t.room_id = r.room_id)
@@ -141,6 +142,7 @@ async function trimRoom(
     ['expenses', 'expense_id', 'expense_id', ''],
     ['transfers', 'transfer_id', 'transfer_id', ''],
     ['member_account_requests', 'request_id', 'request_id', ''],
+    ['push_subscriptions', 'subscription_id', 'subscription_id', ''],
     ['audit_logs', 'revision', 'revision', ''],
     ['write_ops', 'op_id', 'op_id', ''],
     ['settlement_snapshots', 'snapshot_id', 'snapshot_id', 'AND invalidated_at IS NOT NULL'],

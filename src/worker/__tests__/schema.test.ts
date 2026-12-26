@@ -207,6 +207,39 @@ describe('계좌 요청의 제약', () => {
   });
 });
 
+describe('푸시 구독의 제약', () => {
+  it('https 가 아닌 주소, 한 방의 같은 주소, 없는 방을 거부한다', async () => {
+    const client = await RoomClient.create(h.env);
+    const other = await RoomClient.create(h.env);
+    const insert = (endpoint: string, roomId = client.roomId): Promise<unknown> =>
+      h.db
+        .prepare("INSERT INTO push_subscriptions VALUES (?, ?, ?, 'k', 'a', 1, 1)")
+        .bind(newId('p'), roomId, endpoint)
+        .run();
+    for (const endpoint of [
+      'http://push.example.com/a',
+      'https://',
+      'HTTPS://push.example.com/a',
+    ]) {
+      await expect(insert(endpoint), endpoint).rejects.toThrow(/CHECK/);
+    }
+    await expect(insert('https://push.example.com/a', newId('room'))).rejects.toThrow(
+      /FOREIGN KEY/,
+    );
+    await insert('https://push.example.com/a');
+    await expect(insert('https://push.example.com/a')).rejects.toThrow(/UNIQUE/);
+    // 한 기기가 여러 방의 총무일 수 있다.
+    await insert('https://push.example.com/a', other.roomId);
+  });
+
+  it('(room_id) 인덱스가 있다', async () => {
+    const { results } = await h.db
+      .prepare("SELECT name FROM pragma_index_info('idx_push_subscriptions_room')")
+      .all();
+    expect(results).toEqual([{ name: 'room_id' }]);
+  });
+});
+
 describe('방 경계와 삭제', () => {
   it('다른 방의 멤버를 결제자로 쓸 수 없다', async () => {
     const a = await RoomClient.create(h.env);
@@ -245,6 +278,12 @@ describe('방 경계와 삭제', () => {
     expect(await countRows('expense_payers', client.roomId)).toBe(2);
     await client.requestAccount(1);
     expect(await countRows('member_account_requests', client.roomId)).toBe(1);
+    await h.db
+      .prepare(
+        "INSERT INTO push_subscriptions VALUES (?, ?, 'https://push.example.com/a', 'k', 'a', 1, 1)",
+      )
+      .bind(newId('p'), client.roomId)
+      .run();
     await client.lock();
     await client.addTransfer(client.members[1] as string, client.members[0] as string, 10_000);
     const reply = await client.call('DELETE', '', { key: 'host' });
@@ -257,6 +296,7 @@ describe('방 경계와 삭제', () => {
       'expense_payers',
       'transfers',
       'member_account_requests',
+      'push_subscriptions',
       'settlement_snapshots',
       'write_ops',
       'audit_logs',

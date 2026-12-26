@@ -148,6 +148,7 @@ export async function createAccountRequest(
     entityId: requestId,
     baseVersion: 0,
     conditions,
+    notify: isHostCredential(context.credential) ? undefined : 'account_request',
     statements: [
       db
         .prepare(
