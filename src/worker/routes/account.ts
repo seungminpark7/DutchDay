@@ -200,6 +200,9 @@ const countAttempt = (db: D1Database, subject: string, now: number): D1PreparedS
     )
     .bind(subject, now + LOGIN_LIMITS.windowMs, now);
 
+/** 로그인 요청 하나가 함께 지우는 지난 시도 기록의 상한. */
+export const EXPIRED_ATTEMPTS_PER_LOGIN = 100;
+
 /** 비밀번호와 복구 코드는 따로 센다. 비밀번호를 여러 번 틀린 사람이 복구 코드를 바로 쓸 수 있다. */
 type Proof = 'login' | 'recover';
 
@@ -221,7 +224,13 @@ async function attempt(
     attemptSubject(proof, 'c', client),
   ]);
   const [, pairCount, nameCount, clientCount, found] = await db.batch<unknown>([
-    db.prepare('DELETE FROM login_attempts WHERE reset_at <= ?').bind(now),
+    // 지난 기록이 쌓였어도 로그인 한 번이 지우는 양을 묶는다. 나머지는 만료 정리가 지운다.
+    db
+      .prepare(
+        `DELETE FROM login_attempts WHERE subject IN
+           (SELECT subject FROM login_attempts WHERE reset_at <= ? ORDER BY reset_at LIMIT ?)`,
+      )
+      .bind(now, EXPIRED_ATTEMPTS_PER_LOGIN),
     countAttempt(db, byPair, now),
     countAttempt(db, byName, now),
     countAttempt(db, byClient, now),

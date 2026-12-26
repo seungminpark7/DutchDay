@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 기준 | v1.5 설계서 + Phase 0-C 착수 지시. 둘이 다르면 착수 지시를 따른다(§8) |
-| 구현 | `src/worker/`, `migrations/0001_init.sql`, `migrations/0002_phase2.sql`, `migrations/0003_expense_approval.sql`, `migrations/0004_accounts.sql`, `migrations/0005_recovery_people.sql`, `migrations/0006_ocr_calls.sql`, `migrations/0007_expense_payers.sql`, `migrations/0008_member_account_requests.sql`, `migrations/0009_push_subscriptions.sql`, `wrangler.toml` |
+| 구현 | `src/worker/`, `migrations/0001_init.sql`, `migrations/0002_phase2.sql`, `migrations/0003_expense_approval.sql`, `migrations/0004_accounts.sql`, `migrations/0005_recovery_people.sql`, `migrations/0006_ocr_calls.sql`, `migrations/0007_expense_payers.sql`, `migrations/0008_member_account_requests.sql`, `migrations/0009_push_subscriptions.sql`, `migrations/0010_write_ops_room_scope.sql`, `wrangler.toml` |
 | 검증 | `src/worker/__tests__/` (메모리 D1 = 실제 workerd SQLite) |
 
 ## 1. 요청 규약
@@ -71,6 +71,12 @@
 3. `audit_logs`에 변경 이력 한 줄(§9.5).
 4. 실제 변경.
 
+`UNIQUE (room_id, entity_id, base_version)`이 같은 항목의 같은 버전을 두 번 고치지 못하게 한다(마이그레이션 0010).
+
+- ID는 클라이언트가 만들므로 고유 범위를 방으로 좁혔다. 0010 전에는 DB 전체에서 고유해, 피해 방의 `room_id`를 아는 사람이 자기 방에서 그 값을 지출이나 계좌 요청의 ID로 쓰고 고쳐 (ID, 버전)을 먼저 차지하면 피해 방의 설정 변경·키 재발급·확정이 409로 막혔다.
+- `entity_id`에는 종류를 붙인다: `room:`, `member:`, `expense:`, `transfer:`, `account_request:`, `push:`. 같은 방에서 멤버나 지출의 ID로 `room_id`를 써도 겹치지 않는다. 종류는 `commitWrite`가 `action`에서 정하므로 호출하는 쪽이 빠뜨릴 수 없다. 응답과 `audit_logs`의 `entity_id`에는 붙이지 않는다.
+- 0010 이전의 행은 계좌 요청에만 종류를 붙여 옮겼다(쓴 `request_id`를 다시 못 쓰게 하는 규칙, §13.1). 나머지는 종류 없이 남으며, 멱등 재시도는 둘 다 읽는다.
+
 실패하면 같은 `op_id`가 이미 처리됐는지 먼저 본다. 요청 해시까지 같으면 성공(`replayed: true`), 다르면 `OP_ID_REUSED`다. 처리된 적이 없으면 어긋난 조건을 찾아 코드로 알린다.
 
 | 코드 (409) | 뜻 |
@@ -87,7 +93,7 @@
 | `MEMBER_NOT_SETTLED`, `HOST_NOT_REMOVABLE` | 순잔액 ≠ 0 / 방장 삭제 |
 | `ACCOUNT_REQUEST_EXISTS` | 이 기기가 그 멤버에게 보낸 요청이 아직 기다리는 중 |
 | `ACCOUNT_REQUEST_LIMIT` | 기다리는 계좌 요청이 멤버당 3건 또는 방당 50건을 넘음 |
-| `ACCOUNT_REQUEST_HOST_MEMBER` | 총무의 계좌는 요청으로 바꿀 수 없음 |
+| `ACCOUNT_REQUEST_HOST_MEMBER` | 총무의 계좌는 요청으로 바꿀 수 없음(요청과 승인 모두) |
 | `ACCOUNT_REQUEST_CHANGED` | 그 요청이 이미 승인·거절·취소됨 |
 | `PUSH_SUBSCRIPTION_LIMIT` | 알림을 켠 기기가 방당 5대를 넘음 |
 | `DELETED_MEMBER_BALANCE_NONZERO` | 송금 기록·확인·취소, 지출 수정·승인·삭제로 삭제한 멤버의 순잔액이 0에서 멀어짐 |
@@ -124,7 +130,8 @@
 - 열린 방: 마지막 쓰기 + 90일. 조회는 연장하지 않는다. 확정한 방: 잠근 시각 + 30일. 확정 중 송금 기록으로는 늘어나지 않는다.
 - 만료된 방은 정리 전에도 404다.
 - `purgeExpired()`: 하루 한 번(04:10 KST). `system_meta` 60초 임대 잠금을 얻은 실행만 진행하며, 끝나도 풀지 않는다.
-- 만료 후 5분이 지난 방을 오래된 순서로, 하위 행까지 합쳐 회당 5,000행 이내로 지운다. 예산보다 큰 방은 하위 행부터 나눠 지운다.
+- 만료 후 5분이 지난 방을 오래된 순서로, 하위 행까지 합쳐 회당 5,000행 이내로 지운다. 예산보다 큰 방은 하위 행부터 나눠 지운다(`trimRoom`). 방에 딸린 테이블을 더하면 후보의 `row_count`와 `trimRoom`에 함께 넣는다. 한쪽에만 있으면 그 방에서 정리가 멈춰 뒤의 만료 방이 남는다. 테스트가 `room_id` 컬럼이 있는 모든 테이블을 확인한다.
+- 끝난 세션, 지난 로그인 시도, 하루 지난 `ocr_calls`는 방을 지우고 **남은 예산**으로 오래된 것부터 지운다. 만료된 방이 밀려 예산을 다 써도 표마다 200행(`PURGE_MIN_BATCH`)은 지운다.
 - 로컬 D1 실측: 분담 행 위주 4,912행 삭제 → `rows_written` 4,912, op 기록 위주 4,921행 삭제 → 4,921. 로컬 값은 인덱스 쓰기를 세지 않는다.
 - 인덱스를 모두 세도 행당 쓰기는 `write_ops`·스냅샷·계좌 요청·푸시 구독(방당 5행 이하) 3, 분담·결제자·이체 2, `audit_logs` 1, 지출·방 3, 멤버(방당 100행 이하) 최대 5다. 5,000행이면 약 15,000으로 하루 예산 30,000의 절반이다. 실제 값은 Preview 배포 뒤 `system_meta.last_rows_written`으로 확인한다.
 
@@ -236,7 +243,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 - 접속 주소의 상한은 방의 `receipt-ocr`, 방 없는 `/api/ocr/scan`, `/api/voice/token`을 합쳐 센다. 사용 코드를 짐작하지 못하게 하는 `OCR_VERIFY_RATE_LIMITER`도 세 경로가 같은 키를 쓴다.
 - 방 없는 호출은 `write_ops`가 방 ID를 요구해서 `ocr_calls`(마이그레이션 `0006`)에 한 행을 적는다. 열은 무작위 ID, `entity_id`와 같은 값, 시각뿐이다. 만료 정리가 하루 지난 행을 지운다(Cron이 없는 Preview에는 남는다).
-- 방의 호출은 `write_ops`에 호출 한 번당 한 행을 적는다(`request_hash = 'receipt-ocr'`). `commitWrite`를 거치지 않는 예외이며 `write.ts`의 `reserveOcrCall`만 쓴다. 세기와 적기가 한 문장이라 동시 요청도 상한을 넘지 못한다. 방의 `revision`·만료 시각·`audit_logs`는 바뀌지 않는다.
+- 방의 호출은 `write_ops`에 호출 한 번당 한 행을 적는다(`request_hash = 'receipt-ocr'`). `commitWrite`를 거치지 않는 예외이며 `write.ts`의 `reserveOcrCall`만 쓴다. 접속 주소로 셀 때는 부분 색인 `idx_write_ops_ocr`을 쓴다. 세기와 적기가 한 문장이라 동시 요청도 상한을 넘지 못한다. 방의 `revision`·만료 시각·`audit_logs`는 바뀌지 않는다.
 - IP는 저장하지 않는다. `entity_id`는 `ocr:` + HMAC-SHA256(키 = `GEMINI_API_KEY`, `날짜|IP`)다. 날짜가 들어 있어 날이 바뀌면 같은 주소인지 알 수 없다.
 - 행은 방과 함께 지워지고 만료 정리의 5,000행 예산과 `admin-stats.sql`의 `write_ops` 수에 포함된다. 방을 지우면 그 방에서 센 IP 횟수도 사라진다. 전체 상한은 Google의 한도다.
 
@@ -320,7 +327,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - 새 아이디는 `^[a-z][a-z0-9]{2,19}$`다. 로그인은 예전 규칙(밑줄, 숫자로 시작)으로 만든 아이디도 받는다. 비밀번호는 8~128자이며, 새로 정할 때는 흔한 비밀번호와 아이디와 같은 비밀번호를 거절한다. 이메일·전화번호·실명을 받지 않는다.
 - PBKDF2-SHA256(무작위 16바이트 솔트, 15,000회)에서 나온 값으로 확인용 해시와 데이터 키를 감싸는 키를 따로 만든다. 횟수는 무료 플랜의 CPU 10ms에 여유를 둔 값이라 OWASP 권고보다 훨씬 낮다. 한계와 올리는 방법은 `DEPLOY_0C.md` §3.2에 있다. 계정마다 횟수를 저장하므로 예전 계정(25,000회)도 그대로 로그인한다.
 - 없는 아이디와 틀린 비밀번호는 같은 답(401 `LOGIN_FAILED`)이며 없는 아이디도 같은 양을 계산한다. 아이디가 있는지는 가입의 409 `USERNAME_TAKEN`과 `/check-id`로는 알 수 있다.
-- 실패 제한은 15분 동안 **아이디 + 접속 대역 10번**, 접속 대역 30번, 아이디 전체 100번이다(429 `LOGIN_BLOCKED`, `Retry-After`). 다른 사람이 일부러 틀려도 주인은 자기 대역에서 로그인할 수 있다. 계산하기 전에 먼저 세므로 동시에 보내도 넘지 못한다. 성공하면 조합의 기록은 지우고 나머지는 한 번만 뺀다. 복구 코드는 따로 센다. `login_attempts`에는 해시만 둔다.
+- 실패 제한은 15분 동안 **아이디 + 접속 대역 10번**, 접속 대역 30번, 아이디 전체 100번이다(429 `LOGIN_BLOCKED`, `Retry-After`). 다른 사람이 일부러 틀려도 주인은 자기 대역에서 로그인할 수 있다. 계산하기 전에 먼저 세므로 동시에 보내도 넘지 못한다. 성공하면 조합의 기록은 지우고 나머지는 한 번만 뺀다. 복구 코드는 따로 센다. `login_attempts`에는 해시만 둔다. 지난 기록은 로그인 요청마다 100행까지만 지우고 나머지는 만료 정리가 지운다.
 - 접속 대역은 IPv4 주소 하나, IPv6는 /64다(`src/worker/client.ts`). 모든 속도 제한이 같은 값을 쓴다. 가입은 `CREATE_RATE_LIMITER`(대역당 분당 10건)를 함께 쓴다. 아이디 중복 확인도 같은 제한기를 쓰되 키를 따로 두어(`check-id:`) 가입 횟수를 쓰지 않는다(429 `RATE_LIMITED`).
 - **복구 코드**: 무작위 130비트(26자, 헷갈리는 글자 제외). 가입, 재설정, 재발급 때 응답으로 한 번만 내보내고 DB에는 SHA-256 해시(`recovery_code_hash`)와 이 코드로 감싼 데이터 키(`recovery_data_key`)만 둔다. 둘은 다른 접두어로 만들어 해시로 데이터 키를 풀 수 없다. 재설정하면 모든 세션이 끝나고 쓴 코드는 못 쓰게 되며 새 코드를 준다. 데이터 키는 그대로라 동기화한 데이터가 남는다.
 - 계정 삭제와 복구 코드 재발급은 세션이 있어도 비밀번호를 다시 받는다(틀리면 403 `PASSWORD_WRONG`, 로그인과 같은 상한).
@@ -358,7 +365,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 - `member_account_requests(request_id, room_id, member_id, bank_name, account_no, account_holder, kakaopay_link, author_key_hash, created_at)`. 계좌 세 값은 함께 있거나 함께 없고, 계좌와 카카오페이 링크 중 하나는 있어야 한다(CHECK). `NULL`인 쪽은 "그대로 두기"다. 지우기 요청은 받지 않는다.
 - `UNIQUE (member_id, author_key_hash)`: 한 기기는 한 멤버에게 한 건만 기다리게 할 수 있다.
-- 요청 행은 바뀌지 않는다. 수정 API가 없고, 고치려면 취소하고 새 `request_id`로 보낸다. 쓴 `request_id`는 `write_ops`의 `UNIQUE (entity_id, base_version)` 때문에 지운 뒤에도 다시 쓸 수 없다. 그래서 총무가 본 요청의 내용이 같은 ID로 바뀌는 일이 없다.
+- 요청 행은 바뀌지 않는다. 수정 API가 없고, 고치려면 취소하고 새 `request_id`로 보낸다. 쓴 `request_id`는 `write_ops`의 `UNIQUE (room_id, entity_id, base_version)` 때문에 그 방에서는 지운 뒤에도 다시 쓸 수 없다. 그래서 총무가 본 요청의 내용이 같은 ID로 바뀌는 일이 없다.
 
 ### 13.2 조회
 
@@ -367,7 +374,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 ### 13.3 쓰기
 
-모두 `commitWrite`를 거치고 `entity_id`는 `request_id`다. 계좌는 정산 결과를 바꾸지 않으므로 확정된 방에서도 된다. 기다리는 요청은 확정과 멤버 삭제를 막지 않는다.
+모두 `commitWrite`를 거치고 응답의 `entity_id`는 `request_id`다. 계좌는 정산 결과를 바꾸지 않으므로 확정된 방에서도 된다. 기다리는 요청은 확정과 멤버 삭제를 막지 않는다.
 
 | 동작 | 키 | `base_version` | `audit_logs.action` |
 | --- | --- | --- | --- |
@@ -387,8 +394,8 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 | 방당 24시간 생성 | 30건 | 429 `ACCOUNT_REQUEST_DAILY_LIMIT` |
 
 - 24시간 상한은 `audit_logs`에서 초대키로 만든 `account_request.create`를 센다. 취소했다가 다시 보내도 줄지 않는다. 총무가 직접 넣은 계좌(`member.update`)는 세지 않는다.
-- **승인**: 본문은 총무가 원문을 볼 때 받은 `member_version`뿐이다. guard가 요청이 남아 있는지, 같은 방인지, 멤버가 삭제되지 않았는지(404 `MEMBER_NOT_FOUND`), 버전이 그대로인지(409 `VERSION_CONFLICT`)를 확인한다. 계좌는 본문이 아니라 요청 행에서 `members`로 복사한다. `account_updated_at`과 `kakaopay_updated_at`은 값이 실제로 바뀐 쪽만 승인 시각이 되어 송금 화면의 변경 경고로 이어진다. 같은 batch에서 그 멤버의 남은 요청을 모두 지운다.
-- **함께 지우기**: 멤버를 삭제하면 그 멤버의 요청을, 초대 링크를 재발급하면 방의 모든 요청을 같은 batch에서 지운다. 총무 링크만 재발급하면 남는다. 방 삭제와 만료 정리는 CASCADE와 `trimRoom`이 지운다.
+- **승인**: 본문은 총무가 원문을 볼 때 받은 `member_version`뿐이다. guard가 요청이 남아 있는지, 같은 방인지, 멤버가 삭제되지 않았는지(404 `MEMBER_NOT_FOUND`), 총무가 아닌지(409 `ACCOUNT_REQUEST_HOST_MEMBER`), 버전이 그대로인지(409 `VERSION_CONFLICT`)를 확인한다. 계좌는 본문이 아니라 요청 행에서 `members`로 복사한다. `account_updated_at`과 `kakaopay_updated_at`은 값이 실제로 바뀐 쪽만 승인 시각이 되어 송금 화면의 변경 경고로 이어진다. 같은 batch에서 그 멤버의 남은 요청을 모두 지운다.
+- **함께 지우기**: 멤버를 삭제하거나 총무를 넘기면 그 멤버(새 총무)의 요청을, 초대 링크를 재발급하면 방의 모든 요청을 같은 batch에서 지운다. 총무 링크만 재발급하면 남는다. 방 삭제와 만료 정리는 CASCADE와 `trimRoom`이 지운다.
 
 ### 13.4 한계
 
@@ -409,9 +416,9 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 
 - `GET /:roomId`의 `push: { enabled: true, public_key }`. 방장키이고 서버가 알림을 보낼 수 있을 때만 있다. 구독의 주소와 키는 어떤 API도 돌려주지 않는다.
 - 켜기와 끄기는 `commitWrite`를 거치며 확정된 방에서도 된다. `audit_logs`에는 `push_subscription.upsert`, `push_subscription.delete`와 무작위 ID만 남는다.
-- 켜기: 시크릿이 없으면 503 `PUSH_DISABLED`. 방당 5대(`MAX_PUSH_SUBSCRIPTIONS`)를 넘으면 409 `PUSH_SUBSCRIPTION_LIMIT`이다. 오래된 기기를 몰래 밀어내면 그 기기의 화면은 켜진 것으로 보이는데 알림이 오지 않으므로, 바꾸지 않고 거부한다. 못 쓰게 된 구독은 다음 발송 때 410으로 정리된다.
+- 켜기: 시크릿이 없거나, 모양은 맞아도 쓸 수 없는 키면(곡선 위의 점이 아니거나 공개키와 개인키가 한 쌍이 아님) 503 `PUSH_DISABLED`. 키는 직접 서명해 확인하고 결과를 기억한다. 방당 5대(`MAX_PUSH_SUBSCRIPTIONS`)를 넘으면 409 `PUSH_SUBSCRIPTION_LIMIT`이다. 오래된 기기를 몰래 밀어내면 그 기기의 화면은 켜진 것으로 보이는데 알림이 오지 않으므로, 바꾸지 않고 거부한다. 못 쓰게 된 구독은 다음 발송 때 410으로 정리된다.
 - 끄기: 이미 지워진 구독이어도 200이다. 시크릿을 지운 뒤에도 끌 수 있다.
-- **주소 검사**(400 `PUSH_ENDPOINT_INVALID`): 서버가 그 주소로 요청을 보내므로 내부 주소를 막는다(SSRF). `https`, 기본 포트, 이름 있는 공개 호스트만 받는다. IP 주소는 사설 대역이 아니어도(IPv6, 10진수·16진수 표기 포함) 받지 않고, `localhost`, 점 없는 이름, `.local`·`.internal` 같은 내부용 이름, 계정 정보·포트·`#`이 있는 주소, 정규화하면 달라지는 주소를 거부한다. 발송할 때는 리디렉션을 따라가지 않는다. `p256dh`는 P-256 곡선 위의 점인지, `auth`는 16바이트인지 확인한다.
+- **주소 검사**(400 `PUSH_ENDPOINT_INVALID`): 서버가 그 주소로 VAPID 서명을 붙인 요청을 보내므로 브라우저가 쓰는 푸시 서비스만 받는다(SSRF와 임의 서버로의 발송 방지). 허용 호스트는 `fcm.googleapis.com`, `jmt17.google.com`, `*.push.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`이다. `https`와 기본 포트여야 하고, 계정 정보·포트·`#`이 있는 주소와 정규화하면 달라지는 주소를 거부한다. 목록이 생기기 전에 저장된 다른 주소로는 발송하지 않고 `ENDPOINT_NOT_ALLOWED`만 로그에 남긴다. 발송할 때는 리디렉션을 따라가지 않는다. `p256dh`는 P-256 곡선 위의 점인지, `auth`는 16바이트인지 확인한다.
 
 ### 14.3 발송 (`src/worker/push.ts`)
 

@@ -70,6 +70,9 @@ export function getAccountRequests({ state }: ReadInput): Response {
 
 // ─── 요청 ───────────────────────────────────────────────────
 
+const hostAccountRefused = (): HttpError =>
+  new HttpError(409, 'ACCOUNT_REQUEST_HOST_MEMBER', '총무의 계좌는 총무만 바꿀 수 있어요.');
+
 /** 계좌 요청 보내기. 정산 결과를 바꾸지 않으므로 확정된 방에서도 받는다. */
 export async function createAccountRequest(
   context: WriteContext,
@@ -105,11 +108,7 @@ export async function createAccountRequest(
     {
       sql: 'r.host_member_id <> ?',
       params: [memberId],
-      error: new HttpError(
-        409,
-        'ACCOUNT_REQUEST_HOST_MEMBER',
-        '총무의 계좌는 총무만 바꿀 수 있어요.',
-      ),
+      error: hostAccountRefused(),
     },
     // 아래의 UNIQUE 와 같은 규칙이다. 먼저 검사해 '이미 사용한 ID'로 잘못 알리지 않게 한다.
     {
@@ -214,6 +213,12 @@ export async function approveAccountRequest(
         sql: `EXISTS (${REQUEST} AND m.deleted_at IS NULL)`,
         params: [requestId],
         error: new HttpError(404, 'MEMBER_NOT_FOUND', '방에 없는 참여자예요.'),
+      },
+      // 위임할 때 새 총무의 요청을 지우지만, 남아 있더라도 총무의 계좌로 복사하지 않는다.
+      {
+        sql: `EXISTS (${REQUEST} AND r.host_member_id <> m.member_id)`,
+        params: [requestId],
+        error: hostAccountRefused(),
       },
       {
         sql: `EXISTS (${REQUEST} AND m.version = ?)`,

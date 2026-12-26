@@ -30,15 +30,29 @@ PRIVATE_COLUMNS = (
     "host_member_id from_member_id to_member_id payer_id balances_json plan_json"
 ).split()
 # 관리자 Worker 의 소스에 나오면 안 되는 컬럼. 이름, 방 제목, 아이디는 볼 수 있다.
+# push_subscriptions.auth 는 './auth' 모듈과 이름이 같아 ADMIN_AUTH_COLUMN 으로 따로 본다.
 ADMIN_PRIVATE_COLUMNS = (
     "account_no account_holder bank_name kakaopay_link sealed data_key password_salt "
     "password_verifier token_hash invite_key_hash host_key_hash recovery_code_hash "
-    "recovery_data_key author_key_hash endpoint p256dh"
+    "recovery_data_key author_key_hash endpoint p256dh balances_json plan_json memo"
 ).split()
+# import 경로('./auth', '../auth')가 아닌 auth. p.auth 와 "auth" 도 잡는다.
+ADMIN_AUTH_COLUMN = re.compile(r"(?<!\./)\bauth\b", re.I)
+# SQL 에서 낱말 사이에 올 수 있는 것: 공백, /* 주석 */, -- 주석.
+GAP = r"(?:\s|/\*.*?\*/|--[^\n]*\n)"
+# UPDATE 와 SET 사이에는 OR IGNORE, "표", [표], `표`, main.표, ${표}, 별칭이 올 수 있다.
 WRITE_SQL = re.compile(
-    r"\b(INSERT\s+(OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM"
-    r"|(CREATE|DROP|ALTER)\s+(TABLE|INDEX|TRIGGER|VIEW))\b",
-    re.I,
+    rf"\b(INSERT{GAP}+(OR{GAP}+\w+{GAP}+)?INTO|REPLACE{GAP}+INTO|UPDATE\b[^;]{{1,120}}?\bSET"
+    rf"|DELETE{GAP}+FROM|PRAGMA"
+    rf"|(CREATE|DROP|ALTER){GAP}+((UNIQUE|TEMP|TEMPORARY|VIRTUAL){GAP}+)?"
+    rf"(TABLE|INDEX|TRIGGER|VIEW))\b",
+    re.I | re.S,
+)
+# SELECT *, SELECT DISTINCT *, SELECT r.*, SELECT a, "r".* FROM. COUNT(*) 와 곱셈은 지나간다.
+SELECT_STAR = re.compile(
+    rf"\bSELECT{GAP}+((ALL|DISTINCT){GAP}+)?([\w\"`\[\]\\]+{GAP}*\.{GAP}*)?\*"
+    rf"|,{GAP}*([\w\"`\[\]\\]+{GAP}*\.{GAP}*)?\*{GAP}*(,|FROM\b)",
+    re.I | re.S,
 )
 
 
@@ -149,6 +163,10 @@ def check_admin(config, production_id, sources):
         for column in ADMIN_PRIVATE_COLUMNS:
             if re.search(rf"\b{column}\b", text, re.I):
                 errors.append(f"{name}: 금지 컬럼 {column}")
+        if ADMIN_AUTH_COLUMN.search(text):
+            errors.append(f"{name}: 금지 컬럼 auth")
+        if SELECT_STAR.search(text):
+            errors.append(f"{name}: SELECT * 는 쓸 수 없습니다.")
         if WRITE_SQL.search(text):
             errors.append(f"{name}: SELECT 문만 쓸 수 있습니다.")
     return errors

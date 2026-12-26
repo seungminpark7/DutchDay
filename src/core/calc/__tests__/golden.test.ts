@@ -704,6 +704,11 @@ describe('7. 도메인 에러', () => {
   it('멤버 ID', () => {
     expectCode(run({ members: membersOf('A', 'A') }), 'MEMBER_DUPLICATED');
     expectCode(run({ members: membersOf('') }), 'MEMBER_ID_INVALID');
+    expectCode(withExpense({ payerId: '' }), 'MEMBER_ID_INVALID');
+    expectCode(
+      withExpense({ split: { method: 'equal', memberIds: ['A', ''] } }),
+      'MEMBER_ID_INVALID',
+    );
     expectCode(withExpense({ payerId: 'X' }), 'MEMBER_NOT_FOUND');
     expectCode(
       withExpense({ split: { method: 'equal', memberIds: ['A', 'X'] } }),
@@ -792,6 +797,7 @@ describe('7. 도메인 에러', () => {
       createTransferPlan(toBalances(record), 'A', 'min');
     expectCode(plan({ A: 1, B: 0 }), 'BALANCE_NOT_ZERO_SUM');
     expectCode(plan({ A: 0.5, B: -0.5 }), 'BALANCE_INVALID');
+    expectCode(plan({ A: 0, '': 0 }), 'MEMBER_ID_INVALID');
     expectCode(
       plan({ A: Number.MAX_SAFE_INTEGER, B: 1, C: -Number.MAX_SAFE_INTEGER, D: -1 }),
       'TOTAL_OVERFLOW',

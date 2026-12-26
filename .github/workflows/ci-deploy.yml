@@ -35,6 +35,9 @@ jobs:
       - name: Secret and account pattern scan
         run: python3 -I scripts/scan_secrets.py
 
+      - name: Scan and infra rule tests
+        run: python3 scripts/test_checks.py
+
       - name: AI docs SSOT check
         run: python3 scripts/sync_ai_docs.py --check
 

@@ -62,8 +62,31 @@ export type AuditAction =
   | 'push_subscription.upsert'
   | 'push_subscription.delete';
 
+type AuditKind = AuditAction extends `${infer Kind}.${string}` ? Kind : never;
+
+/** write_ops.entity_id 의 접두어. 같은 방에서 종류가 다른 두 항목의 ID 가 같아도 서로 막지 않는다. */
+const OP_KINDS = {
+  room: 'room',
+  member: 'member',
+  expense: 'expense',
+  transfer: 'transfer',
+  account_request: 'account_request',
+  push_subscription: 'push',
+} as const satisfies Record<AuditKind, string>;
+
+/** '종류:ID'. 토큰에는 ':' 이 없어 원래 ID 로 되돌릴 수 있다. */
+export type OpEntity = `${(typeof OP_KINDS)[AuditKind]}:${string}`;
+
+const opEntityOf = (action: AuditAction, entityId: string): OpEntity =>
+  `${OP_KINDS[action.slice(0, action.indexOf('.')) as AuditKind]}:${entityId}`;
+
+/** 응답에 담을 ID. 마이그레이션 0010 이전에 적은 행에는 종류가 없다. */
+const entityIdOf = (opEntity: string): string => opEntity.slice(opEntity.indexOf(':') + 1);
+
 export interface WritePlan {
+  /** '종류.동작'. write_ops 에 적을 항목의 종류도 여기서 나온다. */
   readonly action: AuditAction;
+  /** 종류를 붙이지 않은 ID. */
   readonly entityId: string;
   /** 새로 만드는 항목은 0. */
   readonly baseVersion: number;
@@ -148,7 +171,7 @@ export function replayOf(
   if (existing.room_id !== room.room_id || existing.request_hash !== op.requestHash) {
     throw new HttpError(409, 'OP_ID_REUSED', '같은 op_id 로 다른 요청을 보냈습니다.');
   }
-  return writeResponse(op, existing.entity_id, existing.base_version, room, true);
+  return writeResponse(op, entityIdOf(existing.entity_id), existing.base_version, room, true);
 }
 
 function writeResponse(
@@ -176,7 +199,7 @@ function writeResponse(
 export function insertOp(
   db: D1Database,
   op: WriteOp,
-  target: { roomId: string; entityId: string; baseVersion: number; now: number },
+  target: { roomId: string; entity: OpEntity; baseVersion: number; now: number },
   guardSql: string,
   guardParams: readonly unknown[],
 ): D1PreparedStatement {
@@ -188,7 +211,7 @@ export function insertOp(
     .bind(
       op.opId,
       target.roomId,
-      target.entityId,
+      target.entity,
       target.baseVersion,
       op.requestHash,
       target.now,
@@ -229,7 +252,12 @@ export async function commitWrite(context: WriteContext, plan: WritePlan): Promi
       insertOp(
         db,
         op,
-        { roomId: room.room_id, entityId: plan.entityId, baseVersion: plan.baseVersion, now },
+        {
+          roomId: room.room_id,
+          entity: opEntityOf(plan.action, plan.entityId),
+          baseVersion: plan.baseVersion,
+          now,
+        },
         `SELECT COUNT(*) FROM rooms r WHERE r.room_id = ?
          ${conditions.map(({ sql }) => `AND (${sql})`).join(' ')}`,
         [room.room_id, ...conditions.flatMap((condition) => condition.params)],
@@ -308,7 +336,10 @@ async function explainFailure(
 
 // ─── 영수증 OCR 호출 수 ──────────────────────────────────────
 
-/** write_ops.request_hash 의 표시. 쓰기의 해시는 16진수라 겹치지 않는다. */
+/**
+ * write_ops.request_hash 의 표시. 쓰기의 해시는 16진수라 겹치지 않는다.
+ * 부분 색인 idx_write_ops_ocr 의 조건이므로 접속 주소로 셀 때 이 값을 SQL 에 그대로 적는다.
+ */
 const OCR_MARK = 'receipt-ocr';
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -320,7 +351,7 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
  * 방의 내용·버전·보관 기간은 바꾸지 않는다.
  *
  * clientKey 는 접속 주소와 날짜를 시크릿으로 해시한 값이다. 주소 원문은 저장하지 않는다.
- * 토큰에 없는 ':' 을 붙여 다른 항목의 entity_id 와 겹치지 않게 한다.
+ * 'ocr:' 은 commitWrite 가 쓰는 종류에 없으므로 다른 항목의 entity_id 와 겹치지 않는다.
  */
 export async function reserveOcrCall(
   db: D1Database,
@@ -328,7 +359,8 @@ export async function reserveOcrCall(
 ): Promise<boolean> {
   const entityId = `ocr:${clientKey}`;
   const callId = `ocr:${crypto.randomUUID()}`;
-  const byClient = `(SELECT COUNT(*) FROM write_ops WHERE entity_id = ? AND created_at > ?)
+  const byClient = `(SELECT COUNT(*) FROM write_ops
+                     WHERE request_hash = '${OCR_MARK}' AND entity_id = ? AND created_at > ?)
                     + (SELECT COUNT(*) FROM ocr_calls WHERE client_key = ? AND created_at > ?) < ?`;
   const counted = (since: number, max: number) => [entityId, since, entityId, since, max];
   const clientParams = [
@@ -355,7 +387,8 @@ export async function reserveOcrCall(
     .prepare(
       `INSERT INTO write_ops (op_id, room_id, entity_id, base_version, request_hash, guard, created_at)
        SELECT ?, ?, ?,
-         (SELECT COALESCE(MAX(base_version), 0) + 1 FROM write_ops WHERE entity_id = ?),
+         (SELECT COALESCE(MAX(base_version), 0) + 1 FROM write_ops
+          WHERE room_id = ? AND entity_id = ?),
          '${OCR_MARK}', 1, ?
        WHERE ${inRoom} AND ${inRoom} AND ${byClient} AND ${byClient}
        RETURNING op_id`,
@@ -364,6 +397,7 @@ export async function reserveOcrCall(
       callId,
       roomId,
       entityId,
+      roomId,
       entityId,
       now,
       roomId,

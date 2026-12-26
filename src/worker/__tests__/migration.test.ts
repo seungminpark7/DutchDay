@@ -275,3 +275,85 @@ describe('0009_push_subscriptions 마이그레이션', () => {
     expect(await rows('SELECT * FROM push_subscriptions')).toEqual([]);
   });
 });
+
+describe('0010_write_ops_room_scope 마이그레이션', () => {
+  const HASH = 'f'.repeat(64);
+  const op = (roomId: string, entity: string, base: number, hash = HASH): D1PreparedStatement =>
+    h.db
+      .prepare('INSERT INTO write_ops VALUES (?, ?, ?, ?, ?, 1, 5)')
+      .bind(newId('op'), roomId, entity, base, hash);
+  const indexes = async (): Promise<unknown[]> =>
+    (
+      await rows(
+        `SELECT name FROM sqlite_master
+         WHERE type = 'index' AND tbl_name = 'write_ops' AND sql IS NOT NULL ORDER BY name`,
+      )
+    ).map(({ name }) => name);
+
+  it('한 행도 잃지 않고 옮기고, 계좌 요청에만 종류를 붙인다', async () => {
+    const { roomId } = await seedPhase1();
+    await migrate(h.db, 2, 9);
+    const requestId = newId('request');
+    await h.db.batch([
+      op(roomId, roomId, 0),
+      op(roomId, roomId, 1),
+      op(roomId, E1, 0),
+      op(roomId, requestId, 0),
+      op(roomId, requestId, 1),
+      op(roomId, `ocr:${HASH}`, 1, 'receipt-ocr'),
+      ...[
+        ['room.update', roomId],
+        ['expense.create', E1],
+        ['account_request.create', requestId],
+        ['account_request.cancel', requestId],
+      ].map(([action, entity], index) =>
+        h.db
+          .prepare("INSERT INTO audit_logs VALUES (?, ?, ?, ?, 'host', 5)")
+          .bind(roomId, index + 2, action, entity),
+      ),
+    ]);
+    const before = await rows('SELECT * FROM write_ops ORDER BY op_id');
+    expect(before).toHaveLength(6);
+    await migrate(h.db, 10, 10);
+
+    expect(await rows('SELECT * FROM write_ops ORDER BY op_id')).toEqual(
+      before.map((row) =>
+        row.entity_id === requestId ? { ...row, entity_id: `account_request:${requestId}` } : row,
+      ),
+    );
+    expect(await rows('PRAGMA foreign_key_check')).toEqual([]);
+    expect(await rows("SELECT name FROM sqlite_master WHERE name LIKE '%_v2'")).toEqual([]);
+    expect(await indexes()).toEqual(['idx_write_ops_ocr', 'idx_write_ops_room']);
+
+    // 방 안에서만 고유하고, 쓴 계좌 요청 ID 는 여전히 다시 쓸 수 없다.
+    const other = newId('room');
+    await h.db.batch([
+      h.db.prepare('PRAGMA defer_foreign_keys = ON'),
+      h.db
+        .prepare(
+          `INSERT INTO rooms (room_id, title, mode, host_member_id, invite_key_hash, host_key_hash,
+             created_at, updated_at, expires_at) VALUES (?1, '다른 방', 'trip', ?2, ?3, ?3, 1, 1, 9)`,
+        )
+        .bind(other, `${other}-m`, HASH),
+      h.db
+        .prepare(
+          "INSERT INTO members (member_id, room_id, name, is_host, sort_order, created_at) VALUES (?, ?, '가', 1, 0, 1)",
+        )
+        .bind(`${other}-m`, other),
+      op(other, roomId, 1),
+    ]);
+    await expect(op(roomId, roomId, 1).run()).rejects.toThrow(/UNIQUE/);
+    await expect(op(roomId, `account_request:${requestId}`, 0).run()).rejects.toThrow(/UNIQUE/);
+    await h.db.prepare('DELETE FROM rooms WHERE room_id = ?').bind(roomId).run();
+    expect(await rows('SELECT room_id FROM write_ops')).toEqual([{ room_id: other }]);
+  });
+
+  it('접속 주소의 인식 횟수는 표 전체를 훑지 않고 센다', async () => {
+    await migrate(h.db, 2);
+    const [plan] = await rows(
+      `EXPLAIN QUERY PLAN SELECT COUNT(*) FROM write_ops
+       WHERE request_hash = 'receipt-ocr' AND entity_id = 'ocr:x' AND created_at > 0`,
+    );
+    expect(plan?.detail).toMatch(/^SEARCH .*idx_write_ops_ocr/);
+  });
+});
