@@ -9,7 +9,12 @@ import type {
 import { formatWon, localDate } from '../../../lib/format';
 import { groupByMe, heroOf } from '../../../lib/hero';
 import { createToken } from '../../../lib/ids';
-import { buildGroupMessage, buildPersonalMessage, transferEntries } from '../../../lib/messages';
+import {
+  buildGroupMessage,
+  buildPersonalMessage,
+  inMemberOrder,
+  transferEntries,
+} from '../../../lib/messages';
 import { namedPayers } from '../../../lib/payers';
 import {
   approvedOf,
@@ -398,10 +403,8 @@ function ShareMessages({ session }: { session: RoomSession }) {
     .filter((memberId) => isHost || memberId === me);
   const [composing, setComposing] = useState<Composing | null>(null);
   const [grouped, setGrouped] = useGrouped();
-  const groupable = canGroup(transferEntries(view));
   // 송금을 묶을 수 없어도 정산표의 '참여자별 분담'은 묶일 수 있다.
-  const cardGroupable = groupable || canGroupMembers(roomCardMembers(view));
-  const groupSwitch = <GroupSwitch checked={grouped} onChange={setGrouped} />;
+  const groupable = canGroup(transferEntries(view)) || canGroupMembers(roomCardMembers(view));
   const recipient =
     composing?.kind === 'personal' && recipients.includes(composing.memberId)
       ? composing.memberId
@@ -423,6 +426,7 @@ function ShareMessages({ session }: { session: RoomSession }) {
           checked={withItems}
           onChange={setWithItems}
         />
+        {groupable && <GroupSwitch checked={grouped} onChange={setGrouped} />}
         {/* 문단을 넣었다 빼면 아래 버튼이 출렁인다. 기다리는 동안은 표 버튼이 흐려지고, 말로만 알린다. */}
         <p role="status" className="sr-only">
           {pending && !error && '계좌 정보를 불러오는 중…'}
@@ -438,10 +442,9 @@ function ShareMessages({ session }: { session: RoomSession }) {
           단톡방 메시지 만들기
         </Button>
         <ShareImageButton
-          defaultIncludeItems={withItems}
+          includeItems={withItems}
           accounts={withAccounts}
           pending={pending}
-          options={cardGroupable && groupSwitch}
           build={(includeItems) =>
             roomShareCard(view, { includeItems, payInfo, today: localDate(new Date()), grouped })
           }
@@ -488,9 +491,7 @@ function ShareMessages({ session }: { session: RoomSession }) {
           error={error}
           onRetry={retry}
           onClose={() => setComposing(null)}
-        >
-          {groupable && groupSwitch}
-        </MessageSheet>
+        />
       )}
       {recipient !== null && (
         <MessageSheet
@@ -568,7 +569,10 @@ export function SettlementTab({
   const gap = transferGap(view);
   const totals = progressTotals(settlement.transfers);
   // 확정 전에는 확인된 송금이 이미 순잔액에 반영돼 있다. 확정한 계획은 끝난 줄도 보여 준다.
-  const lines = settlement.transfers.filter((line) => room.is_locked || unpaidOf(line) > 0);
+  const lines = inMemberOrder(
+    settlement.transfers.filter((line) => room.is_locked || unpaidOf(line) > 0),
+    view.members,
+  );
 
   return (
     <>

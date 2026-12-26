@@ -1,4 +1,4 @@
-/** 표(이미지)의 '지출 내역도 넣기'가 바깥 설정을 따르는지, 삭제한 참여자와 방 복사 인원의 안내. */
+/** 표(이미지)의 '지출 항목 넣기'가 바깥 설정을 따르는지, 삭제한 참여자와 방 복사 인원의 안내. */
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { createToken } from '../src/lib/ids';
@@ -22,8 +22,11 @@ const setDefault = (page: Page, includeItems: boolean) =>
     localStorage.setItem('dutchday:room-defaults:v1', JSON.stringify({ includeItems: value }));
   }, includeItems);
 
-/** 표를 열어 '지출 내역도 넣기'의 처음 상태와 미리보기 높이를 재고 닫는다. */
-async function openCard(page: Page): Promise<{ on: boolean; height: number }> {
+/**
+ * 표를 열어 시트 안 '지출 항목 넣기'의 처음 상태와 미리보기 높이를 재고 닫는다. 바깥에 토글이 있는
+ * 방에서는 시트에 토글이 없어 null 이다.
+ */
+async function openCard(page: Page): Promise<{ on: boolean | null; height: number }> {
   await page.getByRole('button', { name: '표(이미지) 공유' }).click();
   const sheet = page.getByRole('dialog', { name: '정산표 이미지' });
   const preview = sheet.getByRole('img', { name: '정산표 이미지 미리보기' });
@@ -32,7 +35,8 @@ async function openCard(page: Page): Promise<{ on: boolean; height: number }> {
     await image.decode();
     return image.naturalHeight;
   });
-  const on = await sheet.getByRole('switch', { name: '지출 내역도 넣기' }).isChecked();
+  const toggle = sheet.getByRole('switch', { name: '지출 항목 넣기' });
+  const on = (await toggle.count()) > 0 ? await toggle.isChecked() : null;
   await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(sheet).toBeHidden();
   return { on, height };
@@ -57,7 +61,7 @@ for (const start of [true, false]) {
     const first = await openCard(page);
     await outer.click();
     const second = await openCard(page);
-    expect([first.on, second.on]).toEqual([start, !start]);
+    expect([first.on, second.on]).toEqual([null, null]);
     const [withItems, without] = start ? [first, second] : [second, first];
     expect(withItems.height).toBeGreaterThan(without.height);
     expect(errors).toEqual([]);

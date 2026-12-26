@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { DEFAULT_MY_NAME, nameProblem } from '../../lib/quick';
 import { loadRoomDefaults } from '../../lib/room-defaults';
+import { GroupSwitch } from '../components/GroupSwitch';
 import { RoundingHint } from '../components/RoundingHint';
 import { Sheet } from '../components/Sheet';
 import { ErrorText, Segmented, Switch, TextInput } from '../components/ui';
 import { NAME_MAX } from '../../lib/text';
-import { useAccount } from '../hooks';
+import { useAccount, useGrouped } from '../hooks';
 import { account, storage } from '../services';
 
 export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
@@ -13,6 +14,8 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
   const signedIn = useAccount().username !== null;
   const value = loadRoomDefaults(storage);
   const change = account.changeRoomDefaults;
+  // 정산 화면의 토글과 같은 값이다.
+  const [grouped, setGrouped] = useGrouped();
   // 입력 중인 글은 따로 둔다. 쓸 수 있는 이름과 빈 값만 저장한다.
   const [typed, setName] = useState<string | null>(null);
   const name = typed ?? value.myName;
@@ -101,6 +104,11 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
           description="단체 메시지와 정산표 이미지에 지출 내역을 기본으로 넣어요."
           checked={value.includeItems}
           onChange={(includeItems) => change({ includeItems })}
+        />
+        <GroupSwitch
+          checked={grouped}
+          onChange={setGrouped}
+          description="4명 이상 같은 금액일 때 단톡방 글과 정산표에서 묶어 보여요."
         />
       </section>
     </Sheet>

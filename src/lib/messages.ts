@@ -46,6 +46,17 @@ export function payLines(payInfo: PayInfo, memberId: string): string[] {
 export const openLines = (lines: readonly PlanLineView[]): PlanLineView[] =>
   lines.filter((line) => line.remaining_krw > 0 || line.pending_krw > 0);
 
+/** 엔진의 송금은 ID 순이다. 보낼 사람, 받을 사람의 등록 순서로 늘어놓는다. */
+export const inMemberOrder = (
+  lines: readonly PlanLineView[],
+  members: RoomView['members'],
+): PlanLineView[] =>
+  orderTransfers(
+    lines,
+    members.map((member) => member.member_id),
+    (line) => ({ fromId: line.from_member_id, toId: line.to_member_id }),
+  );
+
 /** '30,000원', '30,000원 (확인 대기 5,000원)', '확인 대기 30,000원' */
 export function lineAmount({
   remaining_krw: remaining,
@@ -202,7 +213,7 @@ export function buildPersonalMessage(
   const name = (id: string): string => memberName(members, id);
   const balance = settlement.balances.find((row) => row.member_id === memberId);
   const items = breakdownOf(expenses, memberId);
-  const lines = openLines(settlement.transfers);
+  const lines = inMemberOrder(openLines(settlement.transfers), members);
   const outgoing = lines.filter((line) => line.from_member_id === memberId);
   const incoming = lines.filter((line) => line.to_member_id === memberId);
   const sum = (list: readonly PlanLineView[]): number =>

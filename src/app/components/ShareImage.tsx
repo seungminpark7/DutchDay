@@ -18,18 +18,21 @@ interface Rendered {
 
 function Preview({
   build,
+  includeItems: fixedItems,
   defaultIncludeItems,
   accounts,
   pending,
   options,
 }: {
   build: (includeItems: boolean) => ShareCardData;
+  includeItems: boolean | undefined;
   defaultIncludeItems: boolean;
   accounts: boolean;
   pending: boolean;
   options: ReactNode;
 }) {
-  const [includeItems, setIncludeItems] = useState(defaultIncludeItems);
+  const [chosenItems, setIncludeItems] = useState(defaultIncludeItems);
+  const includeItems = fixedItems ?? chosenItems;
   const [rendered, setRendered] = useState<Rendered | null>(null);
   const [error, setError] = useState<string | null>(null);
   const source = JSON.stringify(build(includeItems));
@@ -72,12 +75,14 @@ function Preview({
 
   return (
     <>
-      <Switch
-        label="지출 내역도 넣기"
-        description="항목별 금액을 표 아래에 적어요."
-        checked={includeItems}
-        onChange={setIncludeItems}
-      />
+      {fixedItems === undefined && (
+        <Switch
+          label="지출 항목 넣기"
+          description="항목별 금액을 표 아래에 적어요."
+          checked={includeItems}
+          onChange={setIncludeItems}
+        />
+      )}
       {options}
       <p className="text-sm text-sub">
         {accounts ? '계좌번호가 들어간 표예요.' : '계좌번호는 넣지 않았어요.'}
@@ -118,13 +123,16 @@ function Preview({
 
 export function ShareImageButton({
   build,
+  includeItems,
   defaultIncludeItems = false,
   accounts,
   pending = false,
   options,
 }: {
   build: (includeItems: boolean) => ShareCardData;
-  /** 시트를 열 때마다 '지출 내역도 넣기'의 처음 상태. 시트에서 바꾼 값은 닫으면 잊는다. */
+  /** 바깥에서 '지출 항목 넣기'를 정했으면 그 값을 쓰고 시트에는 토글을 내지 않는다. */
+  includeItems?: boolean;
+  /** 시트 안의 '지출 항목 넣기'의 처음 상태. 시트에서 바꾼 값은 닫으면 잊는다. */
   defaultIncludeItems?: boolean;
   /** 계좌를 넣기로 했는지. */
   accounts: boolean;
@@ -148,6 +156,7 @@ export function ShareImageButton({
         <Sheet title="정산표 이미지" onClose={() => setOpen(false)}>
           <Preview
             build={build}
+            includeItems={includeItems}
             defaultIncludeItems={defaultIncludeItems}
             accounts={accounts}
             pending={pending}

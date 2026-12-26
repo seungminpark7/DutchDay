@@ -1,4 +1,4 @@
-/** 390px: 29명 빠른 정산과 10명 방에서 인원 입력, 목록 접기, 한 줄 넘기기, 같은 금액 묶어 보기. */
+/** 390px: 29명 빠른 정산·방과 10명 방에서 인원 입력, 목록 접기, 한 줄 넘기기, 송금 순서, 묶어 보기. */
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import {
@@ -7,6 +7,7 @@ import {
   copyMessage,
   createRoom,
   expectCleanLayout,
+  expectSwitchesApart,
   openTab,
   watchErrors,
 } from './helpers';
@@ -70,8 +71,19 @@ const GROUPED = [
   ...['나 제외 28명', '보낼 돈 각 34,480원', '분담 각 34,480원'],
 ];
 
+const friends = Array.from({ length: 28 }, (_, index) => `친구 ${index + 1}`);
+
 const naturalHeight = (image: Locator) =>
   image.evaluate((element) => (element as HTMLImageElement).naturalHeight);
+
+/** 총무의 '받을 돈' 카드는 참여자를 넣은 순서다. */
+const expectTransferOrder = async (page: Page, senders: readonly string[], to: string) => {
+  const rows = page.getByRole('region', { name: '받을 돈' }).getByRole('listitem');
+  await expect(rows).toHaveCount(senders.length);
+  expect(await rows.evaluateAll((items) => items.map((item) => item.ariaLabel))).toEqual(
+    senders.map((name) => `${name} → ${to}`),
+  );
+};
 
 test('29명 빠른 정산: 인원 입력부터 정산표와 단톡방 메시지까지', async ({ page }) => {
   const errors = watchErrors(page);
@@ -144,6 +156,10 @@ test('29명 빠른 정산: 인원 입력부터 정산표와 단톡방 메시지�
   // 5. 29명으로 나누어떨어져 한 사람에 34,480원이다.
   await page.getByRole('textbox', { name: '금액' }).fill('999920');
   await page.getByRole('button', { name: '지출 추가' }).click();
+  // 송금 목록은 참여자를 넣은 순서다.
+  await expect(
+    page.getByRole('region', { name: '받을 돈' }).locator('li > span:first-child'),
+  ).toHaveText(friends.map((name) => `${name} → 나`));
   const opener = page.getByRole('button', { name: '단톡방 메시지 만들기' });
   const summary = '■ 보낼 돈\n- 나 제외 28명 → 나  각 34,480원\n\n';
   expect(await copyMessage(page, opener)).toContain(summary);
@@ -167,7 +183,7 @@ test('29명 빠른 정산: 인원 입력부터 정산표와 단톡방 메시지�
   await image.getByRole('button', { name: '닫기' }).click();
   await expect(image).toBeHidden();
 
-  const all = Array.from({ length: 28 }, (_, index) => `- 친구 ${index + 1} → 나: 34,480원`);
+  const all = friends.map((name) => `- ${name} → 나: 34,480원`);
   expect(await copyMessage(page, opener)).toContain(`■ 보낼 돈\n${all.join('\n')}\n`);
 
   // 7. 새로고침해도 끈 채로 열린다. 메시지 시트에서 켜면 정산표도 따른다.
@@ -210,10 +226,99 @@ test('10명 방: 지출 시트와 단톡방 메시지에도 같은 방식을 쓴
   await expect(sheet).toBeHidden();
   await addExpense(page, '350000', '저녁');
   await openTab(page, '정산 현황');
+  await expectTransferOrder(page, names.slice(1), '승민');
   const text = await copyMessage(page, page.getByRole('button', { name: '단톡방 메시지 만들기' }));
   expect(text).toContain(
     `■ 보낼 돈\n- 승민에게 각 35,000원 (9명)\n  ${names.slice(1).join(', ')}\n`,
   );
   await expectCleanLayout(page, '10명 방 · 정산 현황');
+  expect(errors).toEqual([]);
+});
+
+test('29명 방: 송금 순서, 전달 메시지 토글 한곳, 새 방 기본 설정의 묶어 보기', async ({ page }) => {
+  const errors = watchErrors(page);
+  await recordCards(page);
+  const username = `g${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(0, 20);
+  await page.goto('/');
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+  const sign = page.getByRole('dialog', { name: '로그인' });
+  await sign.getByRole('button', { name: '새 계정', exact: true }).click();
+  await sign.getByLabel('아이디').fill(username);
+  await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
+  await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
+  await sign.getByRole('button', { name: '새 계정 만들기' }).click();
+  const code = page.getByRole('region', { name: '복구 코드' });
+  await code.getByRole('checkbox', { name: '보관했어요' }).check();
+  await code.getByRole('button', { name: '완료' }).click();
+
+  // 1. 새 방 기본 설정에서 끈다.
+  const openDefaults = async () => {
+    await page.getByRole('button', { name: `내 계정 ${username}` }).click();
+    await page.getByRole('button', { name: '새 방 기본 설정' }).click();
+    return page.getByRole('dialog', { name: '새 방 기본 설정' });
+  };
+  let defaults = await openDefaults();
+  const setting = () => defaults.getByRole('switch', { name: /^같은 금액 묶어 보기/ });
+  await expect(setting()).toBeChecked();
+  await expect(setting()).toContainText(
+    '4명 이상 같은 금액일 때 단톡방 글과 정산표에서 묶어 보여요.',
+  );
+  await setting().click();
+  await expect(setting()).not.toBeChecked();
+  await setting().scrollIntoViewIfNeeded();
+  await expectSwitchesApart(defaults);
+  await expectCleanLayout(page, '새 방 기본 설정 · 묶어 보기');
+  await page.reload();
+
+  // 2. 새 방은 끈 채로 열고, 송금 카드는 참여자 순서다.
+  await createRoom(page, ['승민', ...friends]);
+  await addExpense(page, '999920', '저녁');
+  await openTab(page, '정산 현황');
+  await expectTransferOrder(page, friends, '승민');
+  const card = page.locator('section', {
+    has: page.getByRole('heading', { name: '전달 메시지', exact: true }),
+  });
+  const grouping = card.getByRole('switch', { name: /^같은 금액 묶어 보기/ });
+  await expect(card.getByRole('switch')).toHaveCount(3);
+  await expect(grouping).not.toBeChecked();
+
+  // 3. 시트에는 토글이 없고 카드의 선택을 따른다.
+  const message = page.getByRole('dialog', { name: '단톡방 메시지' });
+  const image = page.getByRole('dialog', { name: '정산표 이미지' });
+  const preview = image.getByRole('img', { name: '정산표 이미지 미리보기' });
+  const close = async (sheet: Locator) => {
+    await sheet.getByRole('button', { name: '닫기', exact: true }).click();
+    await expect(sheet).toBeHidden();
+  };
+  const openImage = async () => {
+    await card.getByRole('button', { name: '표(이미지) 공유' }).click();
+    await expect(preview).toBeVisible();
+    await expect(image.getByRole('switch')).toHaveCount(0);
+  };
+  await openImage();
+  expect((await cardSection(page)).length).toBeGreaterThanOrEqual(29 * 3);
+  await expectCleanLayout(page, '29명 방 · 정산표');
+  await close(image);
+
+  await grouping.click();
+  await card.getByRole('button', { name: '단톡방 메시지 만들기' }).click();
+  await expect(message.getByRole('switch')).toHaveCount(0);
+  await expect(message.getByRole('textbox', { name: '보낼 메시지' })).toHaveValue(
+    /승민 제외 28명 → 승민 {2}각 34,480원/,
+  );
+  await expectCleanLayout(page, '29명 방 · 단톡방 메시지');
+  await close(message);
+  await openImage();
+  expect((await cardSection(page)).slice(3, 6)).toEqual([
+    '승민 제외 28명',
+    '보낼 돈 각 34,480원',
+    '분담 각 34,480원',
+  ]);
+  await close(image);
+
+  // 4. 카드에서 켠 값이 설정에도 보인다.
+  await page.goto('/');
+  defaults = await openDefaults();
+  await expect(setting()).toBeChecked();
   expect(errors).toEqual([]);
 });

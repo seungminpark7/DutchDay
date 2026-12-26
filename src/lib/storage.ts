@@ -82,6 +82,8 @@ export const STORAGE_KEYS = {
   reissue: 'dutchday:reissue:v1',
   ocrCode: 'dutchday:ocr-code:v1',
   groupAmounts: 'dutchday:group-amounts:v1',
+  /** 로그인한 계정의 '같은 금액 묶어 보기'. 로그아웃하면 지우고 groupAmounts 로 돌아간다. */
+  accountGroupAmounts: 'dutchday:account-group-amounts:v1',
   savedAccount: 'dutchday:saved-account:v1',
   people: 'dutchday:people:v1',
   roomDefaults: 'dutchday:room-defaults:v1',

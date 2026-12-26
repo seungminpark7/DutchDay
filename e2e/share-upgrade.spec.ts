@@ -60,10 +60,14 @@ test('정산표 이미지: 미리보기를 만들고 PNG 로 저장한다. 계�
   expect(plain.width).toBe(780);
   await expectCleanLayout(page, '정산표 이미지');
 
-  // '지출 항목 넣기'의 기본값이 켬이라 지출 내역이 든 채로 연다.
-  const items = sheet.getByRole('switch', { name: '지출 내역도 넣기' });
+  // 토글은 바깥 카드에만 있다. '지출 항목 넣기'의 기본값이 켬이라 지출 내역이 든 채로 연다.
+  await expect(sheet.getByRole('switch')).toHaveCount(0);
+  const items = page.getByRole('switch', { name: /^지출 항목 넣기/ });
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(sheet).toBeHidden();
   await expect(items).toBeChecked();
   await items.click();
+  await open.click();
   await expect.poll(async () => (await natural(preview)).height).toBeLessThan(plain.height);
 
   const saving = page.waitForEvent('download');
@@ -76,6 +80,7 @@ test('정산표 이미지: 미리보기를 만들고 PNG 로 저장한다. 계�
   await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(sheet).toBeHidden();
 
+  await items.click();
   await page.getByRole('switch', { name: /^계좌번호 · 카카오페이 링크 넣기/ }).click();
   await open.click();
   await expect(sheet).toContainText('계좌번호가 들어간 표예요.');

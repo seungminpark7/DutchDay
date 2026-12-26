@@ -307,6 +307,7 @@ test('계정: 내 키와 새 방 기본 설정이 다른 기기로 이어지고,
   await defaults.getByRole('button', { name: '내림', exact: true }).click();
   await defaults.getByRole('switch', { name: /^송금 횟수 줄이기/ }).click();
   await defaults.getByRole('switch', { name: /^참여자 지출 총무 승인/ }).click();
+  await defaults.getByRole('switch', { name: /^같은 금액 묶어 보기/ }).click();
   await checkLayout(page, defaults, '새 방 기본 설정');
   await close(defaults);
   const mine = page.getByRole('dialog', { name: username });
@@ -337,6 +338,7 @@ test('계정: 내 키와 새 방 기본 설정이 다른 기기로 이어지고,
   for (const name of [/^송금 횟수 줄이기/, /^참여자 지출 총무 승인/]) {
     await expect(same.getByRole('switch', { name })).toBeChecked();
   }
+  await expect(same.getByRole('switch', { name: /^같은 금액 묶어 보기/ })).not.toBeChecked();
   await close(same);
   await other.getByRole('button', { name: KEY_SHEET }).click();
   const otherKeys = other.getByRole('dialog', { name: KEY_SHEET });

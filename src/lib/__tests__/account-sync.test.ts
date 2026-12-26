@@ -4,6 +4,7 @@ import { ApiError } from '../api';
 import type { ApiClient } from '../api';
 import type { AccountView, SyncedAccount, SyncedPeople, SyncedRoom } from '../api-types';
 import { createGeminiKey } from '../gemini-key-store';
+import { loadGrouping } from '../group-preference';
 import { createPeople, saveGroup } from '../people';
 import { MAX_SAVED_ACCOUNTS } from '../preset-limits';
 import { MAX_RECENT_ROOMS, createRecentRooms } from '../recent-rooms';
@@ -783,6 +784,81 @@ describe('새 방 기본 설정과 내 API 키', () => {
     await phone.geminiKey.change(() => OWN);
     expect(phone.ownKey()).toBe(OWN);
     expect(phone.backend.dump()).not.toContain(OWN);
+  });
+
+  describe('같은 금액 묶어 보기', () => {
+    const grouping = (phone: ReturnType<typeof device>) => loadGrouping(phone.storage);
+
+    it('로그인하지 않으면 이 기기에만 두고 요청하지 않는다', async () => {
+      const server = new Server();
+      const phone = device(server);
+      expect(grouping(phone)).toBe(true);
+      phone.sync.changeGrouping(false);
+      await settled();
+      expect(grouping(phone)).toBe(false);
+      expect(phone.backend.getItem(STORAGE_KEYS.groupAmounts)).toBe('false');
+      expect(server.calls).toEqual([]);
+      expect(phone.sync.getSnapshot()).toMatchObject({ waiting: false, localSettings: true });
+      expect(phone.sync.hasLocalData()).toBe(true);
+    });
+
+    it('로그인해 바꾸면 이 값만 보내 다른 기기로 잇고, 로그아웃하면 이 기기의 값으로 돌아간다', async () => {
+      const server = new Server();
+      const [phone, laptop] = [device(server), device(server)];
+      // 합치지 않기로 한 이 기기의 설정은 토글을 눌러도 올라가지 않는다.
+      saveRoomDefaults(phone.storage, { ...PLAIN_DEFAULTS, myName: '기기 이름' });
+      await phone.sync.signIn('jiyoung', PASSWORD, false);
+      phone.sync.changeGrouping(false);
+      await phone.sync.sync();
+      expect(server.settings).toMatchObject({ group_amounts: false, room_defaults: null });
+      expect(phone.sync.getSnapshot().waiting).toBe(false);
+      expect(phone.backend.getItem(STORAGE_KEYS.groupAmounts)).toBeNull();
+
+      await laptop.sync.signIn('jiyoung', PASSWORD, false);
+      expect(grouping(laptop)).toBe(false);
+      await laptop.sync.signOut({ forget: false });
+      expect(grouping(laptop)).toBe(true);
+      expect(laptop.backend.getItem(STORAGE_KEYS.accountGroupAmounts)).toBeNull();
+    });
+
+    it('연결이 없으면 적어 두었다가 보내고, 받은 값으로 덮지 않는다', async () => {
+      const server = new Server();
+      const phone = device(server);
+      await phone.sync.signIn('jiyoung', PASSWORD, false);
+      server.failure = OFFLINE;
+      phone.sync.changeGrouping(false);
+      await expect(phone.sync.sync()).rejects.toThrow();
+      expect(grouping(phone)).toBe(false);
+      expect(phone.sync.getSnapshot().waiting).toBe(true);
+      server.failure = null;
+      await phone.sync.sync();
+      expect(server.settings?.group_amounts).toBe(false);
+      expect(phone.sync.getSnapshot().waiting).toBe(false);
+    });
+
+    it('저장한 적이 없는 계정은 이 기기의 값을 이어 쓰고, 합치기를 고르면 옮긴다', async () => {
+      const server = new Server();
+      const phone = device(server);
+      phone.sync.changeGrouping(false);
+      await phone.sync.signIn('jiyoung', PASSWORD, false);
+      expect(grouping(phone)).toBe(false);
+      expect(server.calls).not.toContain('putSettings');
+      await phone.sync.mergeLocal();
+      expect(server.settings?.group_amounts).toBe(false);
+      expect(phone.sync.getSnapshot().localSettings).toBe(false);
+    });
+
+    it('계정에 저장한 값이 있으면 합쳐도 계정의 것이 먼저다', async () => {
+      const server = new Server();
+      const [phone, laptop] = [device(server), device(server)];
+      await phone.sync.signIn('jiyoung', PASSWORD, false);
+      phone.sync.changeGrouping(true);
+      await phone.sync.sync();
+      laptop.sync.changeGrouping(false);
+      await laptop.sync.signIn('jiyoung', PASSWORD, true);
+      await settled();
+      expect([grouping(laptop), server.settings?.group_amounts]).toEqual([true, true]);
+    });
   });
 
   it.each([

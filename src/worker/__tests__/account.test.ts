@@ -564,7 +564,13 @@ describe('동기화', () => {
         unreadable: false,
       },
       people: { version: people.body.version, ...PEOPLE, unreadable: false },
-      settings: { version: 0, room_defaults: null, gemini_api_key: null, unreadable: false },
+      settings: {
+        version: 0,
+        room_defaults: null,
+        group_amounts: null,
+        gemini_api_key: null,
+        unreadable: false,
+      },
     });
 
     const tables = ['users', 'user_sessions', 'user_rooms', 'user_saved_accounts', 'user_people'];
@@ -864,6 +870,7 @@ describe('새 방 기본 설정과 내 API 키', () => {
     expect(body.settings).toEqual({
       version: saved.body.version,
       room_defaults: DEFAULTS,
+      group_amounts: null,
       gemini_api_key: OWN,
       unreadable: false,
     });
@@ -900,7 +907,13 @@ describe('새 방 기본 설정과 내 API 키', () => {
     const view = async (): Promise<any> => (await readAll(h.db, session)).json();
     expect(await view()).toMatchObject({
       people: { ...PEOPLE, version: 5, unreadable: false },
-      settings: { version: 0, room_defaults: null, gemini_api_key: null, unreadable: false },
+      settings: {
+        version: 0,
+        room_defaults: null,
+        group_amounts: null,
+        gemini_api_key: null,
+        unreadable: false,
+      },
     });
     await saveSettings(h.db, session, 10, { room_defaults: DEFAULTS });
     await savePeople(h.db, session, 20, { base_version: 5, names: ['하나'], groups: [] });
@@ -924,6 +937,20 @@ describe('새 방 기본 설정과 내 API 키', () => {
     });
   });
 
+  it('같은 금액 묶어 보기는 따로 저장해, 옛 화면이 새 방 설정을 저장해도 남는다', async () => {
+    const { browser } = await member();
+    expect((await put(browser, { group_amounts: false })).status).toBe(200);
+    expect((await browser.call('GET')).body.settings).toMatchObject({
+      group_amounts: false,
+      room_defaults: null,
+    });
+    expect((await put(browser, { room_defaults: DEFAULTS })).status).toBe(200);
+    expect((await browser.call('GET')).body.settings).toMatchObject({
+      group_amounts: false,
+      room_defaults: DEFAULTS,
+    });
+  });
+
   it('잘못된 값을 거부하고, 오류에 키를 넣지 않는다', async () => {
     const { browser } = await member();
     for (const body of [
@@ -937,6 +964,9 @@ describe('새 방 기본 설정과 내 API 키', () => {
       { room_defaults: { ...DEFAULTS, extra: 1 } },
       { room_defaults: { ...DEFAULTS, include_pay_info: 1 } },
       { room_defaults: { ...DEFAULTS, include_items: 'false' } },
+      { room_defaults: { ...DEFAULTS, group_amounts: false } },
+      { group_amounts: null },
+      { group_amounts: 'false' },
       { gemini_api_key: '' },
       { gemini_api_key: `${OWN} ${OWN}` },
       { gemini_api_key: 'k'.repeat(201) },
