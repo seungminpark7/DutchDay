@@ -1,7 +1,7 @@
 /**
  * localStorage 에는 최근 방 목록, 빠른 정산 임시 저장, 작성 중 폼, 진행 중인 키 재발급,
  * 영수증 인식 사용 코드, 계정에 아직 못 보낸 변경의 표시, 새 방 기본 설정, 로그인하지 않은 사용자가
- * 저장한 계좌·자주 쓰는 참여자·Gemini API 키만 둔다. 서버 응답은 저장하지 않으며, 글자 값은 계좌번호 꼴을 가린 뒤 쓴다.
+ * 저장한 계좌·자주 쓰는 참여자·Gemini API 키, '같은 금액 묶어 보기'의 마지막 선택만 둔다. 서버 응답은 저장하지 않으며, 글자 값은 계좌번호 꼴을 가린 뒤 쓴다.
  * 계좌번호를 가리지 않는 것은 사용자가 직접 저장한 savedAccount 하나뿐이다(saved-account.ts).
  */
 import { redactAccountNumbers } from './text';
@@ -81,6 +81,7 @@ export const STORAGE_KEYS = {
   expenseDraft: 'dutchday:expense-draft:v1',
   reissue: 'dutchday:reissue:v1',
   ocrCode: 'dutchday:ocr-code:v1',
+  groupAmounts: 'dutchday:group-amounts:v1',
   savedAccount: 'dutchday:saved-account:v1',
   people: 'dutchday:people:v1',
   roomDefaults: 'dutchday:room-defaults:v1',

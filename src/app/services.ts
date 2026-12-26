@@ -2,6 +2,7 @@ import { SIGNED_IN_COOKIE } from '../lib/account';
 import { createAccountSync } from '../lib/account-sync';
 import { createApiClient } from '../lib/api';
 import { createGeminiKey } from '../lib/gemini-key-store';
+import { createGroupPreference } from '../lib/group-preference';
 import { createOcrCode } from '../lib/ocr-code';
 import { createRecentRooms } from '../lib/recent-rooms';
 import { createReissueStore } from '../lib/reissue';
@@ -25,6 +26,7 @@ function browserStore(pick: () => KeyValueStore): KeyValueStore | null {
 export const storage = createJsonStorage(browserStore(() => window.localStorage));
 export const rooms = createRecentRooms(storage);
 export const ocrCode = createOcrCode(storage);
+export const groupPreference = createGroupPreference(storage);
 export const reissues = createReissueStore(storage);
 /** 확인 전의 링크 키는 이 탭에만 둔다. */
 export const tabStorage = createJsonStorage(browserStore(() => window.sessionStorage));

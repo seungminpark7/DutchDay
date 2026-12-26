@@ -4,6 +4,8 @@ import { tossUrl } from '../../../lib/banks';
 import { localDate } from '../../../lib/format';
 import { heroOf } from '../../../lib/hero';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
+import { canGroupMembers } from '../../../lib/member-rows';
+import type { CardMember } from '../../../lib/member-rows';
 import { shortPayers } from '../../../lib/payers';
 import { expenseShares, settleDraft } from '../../../lib/quick';
 import type { QuickDraft, QuickExpense } from '../../../lib/quick';
@@ -23,7 +25,7 @@ import { Sheet } from '../../components/Sheet';
 import { PayQr, qrMethod } from '../../components/PayQr';
 import type { QrMethod } from '../../components/PayQr';
 import { Button, Card, Chip, Switch, Won } from '../../components/ui';
-import { useAccount, usePresets } from '../../hooks';
+import { useAccount, useGrouped, usePresets } from '../../hooks';
 import { savedAccounts, storage } from '../../services';
 
 export function quickSummary(draft: QuickDraft, title: string) {
@@ -93,6 +95,9 @@ const accountLines = (account: SavedAccount): string[] => [
 
 type QuickSummary = ReturnType<typeof quickSummary>;
 
+const cardMembers = (balances: QuickSummary['balances']): CardMember[] =>
+  balances.map((row) => ({ name: row.name, shareKrw: row.share, netKrw: row.net }));
+
 /** 정산표 이미지에 넣을 값. account 는 내 계좌를 넣기로 한 때만 넘긴다. */
 export function quickShareCard(
   draft: QuickDraft,
@@ -110,7 +115,8 @@ export function quickShareCard(
     title,
     dateLabel: dateLabel(today),
     totalKrw: draft.expenses.reduce((sum, expense) => sum + expense.amountKrw, 0),
-    members: balances.map((row) => ({ name: row.name, shareKrw: row.share, netKrw: row.net })),
+    members: cardMembers(balances),
+    groupMembers: grouped,
     transfers: rows(grouped),
     accounts:
       account && me && transfers.some((line) => line.toId === me.id)
@@ -207,8 +213,10 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   const [withAccount, setWithAccount] = useState(() => loadRoomDefaults(storage).includePayInfo);
   const [showQr, setShowQr] = useState(false);
   const [composing, setComposing] = useState(false);
-  const [grouped, setGrouped] = useState(true);
-  const groupSwitch = groupable && <GroupSwitch checked={grouped} onChange={setGrouped} />;
+  const [grouped, setGrouped] = useGrouped();
+  const groupSwitch = <GroupSwitch checked={grouped} onChange={setGrouped} />;
+  // 송금을 묶을 수 없어도 정산표의 '참여자별 분담'은 묶일 수 있다.
+  const cardGroupable = groupable || canGroupMembers(cardMembers(balances));
   const usable = account !== null && receiving;
   /** 요약 글과 표에 넣을 계좌. */
   const shared = usable && withAccount ? account : null;
@@ -312,13 +320,13 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
           text={text(shared, grouped)}
           onClose={() => setComposing(false)}
         >
-          {groupSwitch}
+          {groupable && groupSwitch}
         </MessageSheet>
       )}
       <ShareImageButton
         defaultIncludeItems={loadRoomDefaults(storage).includeItems}
         accounts={usable && withAccount}
-        options={groupSwitch}
+        options={cardGroupable && groupSwitch}
         build={(includeItems) =>
           quickShareCard(draft, title, summary, {
             includeItems,

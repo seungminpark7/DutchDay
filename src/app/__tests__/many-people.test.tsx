@@ -272,6 +272,103 @@ describe('같은 금액 묶어 보기', () => {
     );
   });
 
+  const checked = () => toggle()?.getAttribute('aria-checked');
+  const KEY = 'dutchday:group-amounts:v1';
+
+  it('마지막 선택을 저장해 두 시트와 새로 연 화면, 다른 정산이 함께 따른다', async () => {
+    spend(12);
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    click('표(이미지) 공유');
+    expect(checked()).toBe('true');
+    await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(true));
+    fireEvent.click(toggle()!);
+    expect(window.localStorage.getItem(KEY)).toBe('false');
+    await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(false));
+    await close();
+    click('단톡방 메시지 만들기');
+    expect(checked()).toBe('false');
+    await close();
+
+    // 새로고침한 뒤의 다른 빠른 정산.
+    cleanup();
+    useQuickStore.getState().reset();
+    spend(9);
+    click('단톡방 메시지 만들기');
+    expect(checked()).toBe('false');
+    expect(message()).toContain('- 친구 8 → 나: 1,000원');
+    fireEvent.click(toggle()!);
+    await close();
+    click('표(이미지) 공유');
+    expect(checked()).toBe('true');
+  });
+
+  it('저장소를 쓸 수 없어도 켠 채로 시작해 바꾼 값을 두 시트가 함께 쓴다', async () => {
+    spend(12);
+    const blocked = () => {
+      throw new DOMException('blocked', 'SecurityError');
+    };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+    click('단톡방 메시지 만들기');
+    expect(checked()).toBe('true');
+    fireEvent.click(toggle()!);
+    expect(checked()).toBe('false');
+    await close();
+    click('표(이미지) 공유');
+    expect(checked()).toBe('false');
+    // 다음 테스트에 값이 남지 않게 되돌린다.
+    fireEvent.click(toggle()!);
+    expect(checked()).toBe('true');
+    vi.restoreAllMocks();
+  });
+
+  it('송금은 묶을 수 없고 분담만 묶일 때는 표에만 토글을 낸다', async () => {
+    const view = sampleView();
+    const host = view.members[0]!;
+    const others = ['민수', '수진', '지훈', '유리'].map((name, index) => ({
+      ...host,
+      member_id: token(`m${index}`),
+      name,
+      is_host: false,
+    }));
+    const members = [host, ...others];
+    const settled = {
+      ...view,
+      members,
+      settlement: {
+        ...view.settlement,
+        balances: members.map((member) => ({
+          ...view.settlement.balances[0]!,
+          member_id: member.member_id,
+          share_krw: 10_000,
+          net_krw: 0,
+        })),
+        transfers: [],
+      },
+    };
+    render(
+      <SettlementTab
+        session={{
+          roomId: view.room.room_id,
+          view: settled,
+          keys: { hostKey: 'h', inviteKey: 'i' },
+          isHost: true,
+          me: HOST,
+          refresh: vi.fn(() => Promise.resolve(settled)),
+          reload: vi.fn(),
+        }}
+        onSend={vi.fn()}
+        onPickName={vi.fn()}
+        onRecord={vi.fn()}
+      />,
+    );
+    click('단톡방 메시지 만들기');
+    expect(toggle()).toBeNull();
+    await close();
+    click('표(이미지) 공유');
+    expect(checked()).toBe('true');
+  });
+
   it('묶을 것이 없으면 토글을 내지 않는다', () => {
     spend(4);
     click('단톡방 메시지 만들기');

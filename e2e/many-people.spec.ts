@@ -1,6 +1,6 @@
 /** 390px: 29명 빠른 정산과 10명 방에서 인원 입력, 목록 접기, 한 줄 넘기기, 같은 금액 묶어 보기. */
 import { expect, test } from '@playwright/test';
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   addExpense,
   allowClipboard,
@@ -35,11 +35,47 @@ async function expectOneRow(group: Locator, lastChip: string): Promise<void> {
   });
 }
 
+/** PNG 안의 글자는 화면에서 읽을 수 없어, 캔버스에 그린 것을 그림마다 모아 둔다. */
+const recordCards = (page: Page) =>
+  page.addInitScript(() => {
+    const store = window as unknown as { card: string[] };
+    let drawing: string[] = [];
+    const canvas = CanvasRenderingContext2D.prototype;
+    const fillText = Object.getOwnPropertyDescriptor(canvas, 'fillText')!
+      .value as CanvasRenderingContext2D['fillText'];
+    canvas.fillText = function (this: CanvasRenderingContext2D, text, x, y) {
+      drawing.push(text.replaceAll('\u00a0', ' '));
+      fillText.call(this, text, x, y);
+    };
+    const element = HTMLCanvasElement.prototype;
+    const toDataURL = Object.getOwnPropertyDescriptor(element, 'toDataURL')!
+      .value as HTMLCanvasElement['toDataURL'];
+    element.toDataURL = function (this: HTMLCanvasElement, type) {
+      store.card = drawing;
+      drawing = [];
+      return toDataURL.call(this, type);
+    };
+  });
+/** 마지막으로 만든 PNG 의 '참여자별 분담' 아래 글자. */
+const cardSection = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const { card } = window as unknown as { card: string[] };
+    const rest = card.slice(card.indexOf('참여자별 분담') + 1);
+    // 지출 내역을 넣었으면 그 앞까지다.
+    const end = rest.indexOf('지출 내역');
+    return rest.slice(0, end < 0 ? -1 : end);
+  });
+const GROUPED = [
+  ...['나', '받을 돈 965,440원', '분담 34,480원'],
+  ...['나 제외 28명', '보낼 돈 각 34,480원', '분담 각 34,480원'],
+];
+
 const naturalHeight = (image: Locator) =>
   image.evaluate((element) => (element as HTMLImageElement).naturalHeight);
 
 test('29명 빠른 정산: 인원 입력부터 정산표와 단톡방 메시지까지', async ({ page }) => {
   const errors = watchErrors(page);
+  await recordCards(page);
   await page.goto('/#/quick');
 
   // 1. 숫자를 눌러 바로 적는다.
@@ -119,17 +155,45 @@ test('29명 빠른 정산: 인원 입력부터 정산표와 단톡방 메시지�
   await expect(preview).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await expectCleanLayout(page, '29명 · 정산표');
+  // 6. 참여자별 분담도 묶인다.
+  expect(await cardSection(page)).toEqual(GROUPED);
   const short = await naturalHeight(preview);
   await toggle.click();
-  // 28줄이 되어 표가 길어진다.
-  await expect.poll(() => naturalHeight(preview)).toBeGreaterThan(short + 27 * 24);
+  // 송금 28줄과 참여자 29명이 모두 펼쳐진다. 그림은 2배 해상도다.
+  await expect.poll(() => naturalHeight(preview)).toBeGreaterThan(short + 3400);
+  const full = await cardSection(page);
+  expect(full).toHaveLength(29 * 3);
+  expect(full).toContain('친구 28');
   await image.getByRole('button', { name: '닫기' }).click();
+  await expect(image).toBeHidden();
 
   const all = Array.from({ length: 28 }, (_, index) => `- 친구 ${index + 1} → 나: 34,480원`);
   expect(await copyMessage(page, opener)).toContain(`■ 보낼 돈\n${all.join('\n')}\n`);
+
+  // 7. 새로고침해도 끈 채로 열린다. 메시지 시트에서 켜면 정산표도 따른다.
+  await page.reload();
+  await page.getByRole('button', { name: '표(이미지) 공유' }).click();
+  await expect(preview).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  expect(await cardSection(page)).toEqual(full);
+  await image.getByRole('button', { name: '닫기' }).click();
+  await expect(image).toBeHidden();
   await opener.click();
-  await expect(page.getByRole('dialog').getByRole('switch', { name: /^같은/ })).toBeVisible();
+  const message = page.getByRole('dialog', { name: '단톡방 메시지' });
+  const messageToggle = message.getByRole('switch', { name: /^같은 금액 묶어 보기/ });
+  await expect(messageToggle).toHaveAttribute('aria-checked', 'false');
   await expectCleanLayout(page, '29명 · 단톡방 메시지');
+  await messageToggle.click();
+  await expect(message.getByRole('textbox', { name: '보낼 메시지' })).toHaveValue(
+    /나 제외 28명 → 나 {2}각 34,480원/,
+  );
+  await message.getByRole('button', { name: '닫기' }).click();
+  await expect(message).toBeHidden();
+  await page.reload();
+  await page.getByRole('button', { name: '표(이미지) 공유' }).click();
+  await expect(preview).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  expect(await cardSection(page)).toEqual(GROUPED);
   expect(errors).toEqual([]);
 });
 

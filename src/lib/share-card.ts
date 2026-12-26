@@ -3,23 +3,18 @@
  * 정한다. 글자 폭을 재는 함수를 받으므로 캔버스 없이도 시험할 수 있다.
  */
 import { formatWon } from './format';
+import { groupTitle, memberRows, shareRange } from './member-rows';
+import type { CardMember } from './member-rows';
 import { everyoneLabel, groupLabel } from './transfer-rows';
 import type { TransferRow } from './transfer-rows';
-
-export interface CardMember {
-  readonly name: string;
-  readonly shareKrw: number;
-  /** 양수면 받을 돈. */
-  readonly netKrw: number;
-  /** 확정한 뒤 주고받을 송금이 모두 확인됐다. 순잔액이 0 일 때만 쓴다. */
-  readonly settled?: boolean;
-}
 
 export interface ShareCardData {
   readonly title: string;
   readonly dateLabel: string;
   readonly totalKrw: number;
   readonly members: readonly CardMember[];
+  /** '참여자별 분담'에서 같은 금액을 묶을지. */
+  readonly groupMembers: boolean;
   readonly transfers: readonly TransferRow[];
   /** 계좌를 넣기로 했을 때만 있다. */
   readonly accounts: readonly { readonly name: string; readonly lines: readonly string[] }[];
@@ -120,6 +115,10 @@ export function wrapText(text: string, width: number, font: Font, measure: Measu
   return lines;
 }
 
+/** 이름 안의 띄어쓰기에서는 줄을 나누지 않는다. '친구 12' 가 두 줄로 갈라지지 않게 한다. */
+const nameList = (names: readonly string[]): string =>
+  names.map((name) => name.replaceAll(' ', '\u00a0')).join(', ');
+
 export function layoutShareCard(data: ShareCardData, measure: Measure): CardLayout {
   const ops: CardOp[] = [];
   let y = PAD;
@@ -183,8 +182,7 @@ export function layoutShareCard(data: ShareCardData, measure: Measure): CardLayo
   for (const line of data.transfers) {
     if (line.kind === 'group') {
       paragraph(groupLabel(line.toName, line.amount, line.names.length), STRONG, 'ink');
-      // 이름 안의 띄어쓰기에서는 줄을 나누지 않는다. '친구 12' 가 두 줄로 갈라지지 않게 한다.
-      paragraph(line.names.map((name) => name.replaceAll(' ', '\u00a0')).join(', '), BODY, 'sub');
+      paragraph(nameList(line.names), BODY, 'sub');
       y += 6;
       continue;
     }
@@ -211,28 +209,34 @@ export function layoutShareCard(data: ShareCardData, measure: Measure): CardLayo
   }
 
   section('참여자별 분담');
-  for (const member of data.members) {
+  for (const entry of memberRows(data.members, data.groupMembers)) {
+    const { netKrw, settled } = entry.kind === 'member' ? entry.member : entry;
+    const each = entry.kind === 'group' ? '각 ' : '';
     const net =
-      member.netKrw === 0
-        ? member.settled
+      netKrw === 0
+        ? settled
           ? '송금 완료'
           : '주고받을 돈 없음'
-        : `${member.netKrw > 0 ? '받을 돈' : '보낼 돈'} ${formatWon(Math.abs(member.netKrw))}`;
-    const tone =
-      member.netKrw === 0
-        ? member.settled
-          ? 'receive'
-          : 'sub'
-        : member.netKrw > 0
-          ? 'receive'
-          : 'send';
-    const share = `분담 ${formatWon(member.shareKrw)}`;
+        : `${netKrw > 0 ? '받을 돈' : '보낼 돈'} ${each}${formatWon(Math.abs(netKrw))}`;
+    const tone = netKrw === 0 ? (settled ? 'receive' : 'sub') : netKrw > 0 ? 'receive' : 'send';
     const room = INNER - measure(net, STRONG) - 12;
-    text(fitText(member.name, room, STRONG, measure), PAD, STRONG);
+    if (entry.kind === 'member') {
+      text(fitText(entry.member.name, room, STRONG, measure), PAD, STRONG);
+      text(net, CARD_WIDTH - PAD, STRONG, tone, 'right');
+      y += 20;
+      text(`분담 ${formatWon(entry.member.shareKrw)}`, PAD, SMALL, 'sub');
+      y += 22;
+      continue;
+    }
+    // 빠진 사람의 이름은 줄이지 않는다. 한 줄에 못 들어가면 금액을 다음 줄에 적는다.
+    const title = groupTitle(entry.names.length, entry.except);
+    if (measure(title, STRONG) <= room) text(title, PAD, STRONG);
+    else paragraph(title, STRONG, 'ink');
     text(net, CARD_WIDTH - PAD, STRONG, tone, 'right');
     y += 20;
-    text(share, PAD, SMALL, 'sub');
-    y += 22;
+    paragraph(shareRange(entry.minShareKrw, entry.maxShareKrw), SMALL, 'sub');
+    if (entry.except === null) paragraph(nameList(entry.names), BODY, 'sub');
+    y += 8;
   }
 
   if (data.accounts.length > 0) {

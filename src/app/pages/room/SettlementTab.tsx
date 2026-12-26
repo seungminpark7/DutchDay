@@ -27,7 +27,8 @@ import {
   transferLabel,
   unpaidOf,
 } from '../../../lib/room-view';
-import { roomShareCard } from '../../../lib/share-card-data';
+import { canGroupMembers } from '../../../lib/member-rows';
+import { roomCardMembers, roomShareCard } from '../../../lib/share-card-data';
 import { canGroup } from '../../../lib/transfer-rows';
 import { ConfirmButton } from '../../components/Confirm';
 import { GroupSwitch } from '../../components/GroupSwitch';
@@ -36,7 +37,7 @@ import { MessageSheet } from '../../components/MessageSheet';
 import { PayersLine } from '../../components/PayerPicker';
 import { ShareImageButton } from '../../components/ShareImage';
 import { Button, Card, Chip, ErrorText, Switch, Won } from '../../components/ui';
-import { useAccount } from '../../hooks';
+import { useAccount, useGrouped } from '../../hooks';
 import { api, storage } from '../../services';
 import { showToast } from '../../toasts';
 import { ExportCard } from './ExportCard';
@@ -396,10 +397,11 @@ function ShareMessages({ session }: { session: RoomSession }) {
     .map((row) => row.member_id)
     .filter((memberId) => isHost || memberId === me);
   const [composing, setComposing] = useState<Composing | null>(null);
-  const [grouped, setGrouped] = useState(true);
-  const groupSwitch = canGroup(transferEntries(view)) && (
-    <GroupSwitch checked={grouped} onChange={setGrouped} />
-  );
+  const [grouped, setGrouped] = useGrouped();
+  const groupable = canGroup(transferEntries(view));
+  // 송금을 묶을 수 없어도 정산표의 '참여자별 분담'은 묶일 수 있다.
+  const cardGroupable = groupable || canGroupMembers(roomCardMembers(view));
+  const groupSwitch = <GroupSwitch checked={grouped} onChange={setGrouped} />;
   const recipient =
     composing?.kind === 'personal' && recipients.includes(composing.memberId)
       ? composing.memberId
@@ -439,7 +441,7 @@ function ShareMessages({ session }: { session: RoomSession }) {
           defaultIncludeItems={withItems}
           accounts={withAccounts}
           pending={pending}
-          options={groupSwitch}
+          options={cardGroupable && groupSwitch}
           build={(includeItems) =>
             roomShareCard(view, { includeItems, payInfo, today: localDate(new Date()), grouped })
           }
@@ -487,7 +489,7 @@ function ShareMessages({ session }: { session: RoomSession }) {
           onRetry={retry}
           onClose={() => setComposing(null)}
         >
-          {groupSwitch}
+          {groupable && groupSwitch}
         </MessageSheet>
       )}
       {recipient !== null && (
