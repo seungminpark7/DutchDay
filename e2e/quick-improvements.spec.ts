@@ -10,6 +10,7 @@ import {
   VERSION_HEADER,
   watchErrors,
   manageMember,
+  openGuide,
 } from './helpers';
 
 const DRAFT = { total: '45000', currency: 'KRW', merchant: '흑돼지 식당', date: null, items: [] };
@@ -110,6 +111,7 @@ test('빠른 정산: 사용 코드를 확인한 뒤 영수증으로 내용과 �
   await openQuick(page);
   const photo = { name: 'r.png', mimeType: 'image/png', buffer: await page.screenshot() };
   await expect(page.getByRole('button', { name: '사진 선택' })).toBeVisible();
+  await openGuide(page);
   await expect(
     page.getByText('사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요.'),
   ).toBeVisible();

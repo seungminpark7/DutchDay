@@ -14,6 +14,7 @@ import {
   roomStatus,
   storageDump,
   watchErrors,
+  openGuide,
 } from './helpers';
 import { fakeLive, fakeMicrophone, fakeToken, micStopped, speak } from './voice-fakes';
 
@@ -194,6 +195,7 @@ test('방: 사진 한 장의 영수증 셋을 나눠, 원본과 견줘 고치고
   await createRoom(page);
   await page.reload();
   const add = await openAdd(page);
+  await openGuide(add);
   await expect(add.getByText(/겹치지 않게 2~3장을 나란히 찍어도 돼요/)).toBeVisible();
   await expectCleanLayout(page, '방 · 영수증 안내');
 
@@ -292,6 +294,7 @@ test('방: 결제내역 캡처 한 장의 5건에서 개인 결제 2건을 빼�
   await createRoom(page);
   await page.reload();
   const add = await openAdd(page);
+  await openGuide(add);
   await expect(add.getByText(/카드·은행 결제내역 캡처/)).toBeVisible();
   await pickPhotos(page, add, 1);
 

@@ -132,6 +132,7 @@ describe('갤러리에서 여러 장 고르기', () => {
 
   it('나란히 찍은 영수증과 결제내역 캡처도 나눠 읽는다고 안내한다', () => {
     open(() => Promise.reject(new Error()));
+    fireEvent.click(screen.getByRole('button', { name: /안내$/ }));
     expect(screen.getByText(/카드·은행 결제내역 캡처를 올리면 자동으로 나눠서/)).toBeTruthy();
     expect(screen.getByText(/겹치지 않게 2~3장을 나란히 찍어도 돼요/)).toBeTruthy();
   });

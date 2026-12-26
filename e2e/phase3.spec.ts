@@ -15,6 +15,7 @@ import {
   PAY_LINK as LINK,
   registerHostAccount,
   storageDump,
+  openGuide,
 } from './helpers';
 import type { Room } from './helpers';
 
@@ -167,6 +168,8 @@ test('영수증: 키가 없는 서버에서는 버튼이 없고, 인식 결과�
   await page.reload();
   await page.getByRole('button', { name: '지출 추가' }).click();
 
+  await openGuide(addSheet);
+  await expect(addSheet.getByText(/Google AI로 전송되며/)).toBeVisible();
   await expect(addSheet).toContainText(
     '사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요.',
   );
