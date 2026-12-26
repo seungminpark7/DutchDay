@@ -1,29 +1,42 @@
 import { MAX_SAVED_ACCOUNTS } from '../../lib/preset-limits';
 import { accountLabel, putAccount, removeAccount } from '../../lib/saved-account';
 import type { SavedAccount } from '../../lib/saved-account';
-import { usePresets, useTask } from '../hooks';
+import { useAccount, usePresets, useTask } from '../hooks';
 import { savedAccounts } from '../services';
 import { showToast } from '../toasts';
 import { ConfirmButton } from './Confirm';
-import { Button, ErrorText } from './ui';
+import { Button, ErrorText, PRESS } from './ui';
 
-/** 저장한 계좌를 골라 폼에 넣는다. 대표 계좌가 맨 위에 온다. */
+/**
+ * 저장한 계좌를 골라 폼에 넣는다. 대표 계좌가 맨 위에 온다.
+ * loadOnly 면 계좌마다 한 줄 전체가 불러오기 버튼이고, 대표 지정과 삭제는 없다.
+ */
 export function SavedAccountList({
   disabled,
   signedIn,
   onLoad,
   onRemoved,
   loadLabel = '불러오기',
+  loadOnly = false,
 }: {
   disabled: boolean;
   signedIn: boolean;
   onLoad: (saved: SavedAccount) => void;
-  onRemoved: (id: string) => void;
+  onRemoved?: (id: string) => void;
   /** 골라 폼에 넣는 버튼의 글. */
   loadLabel?: string;
+  loadOnly?: boolean;
 }) {
   const { value, loading, unreadable } = usePresets(savedAccounts);
   const { busy, error, run } = useTask();
+  const syncing = useAccount().busy;
+  if (loadOnly && (unreadable || (loading && !syncing))) {
+    return (
+      <p role="alert" className="text-sm font-semibold text-send">
+        계정에 저장한 계좌를 불러오지 못했어요. 아래에 직접 적어 주세요.
+      </p>
+    );
+  }
   if (loading) {
     return (
       <p role="status" className="text-sm text-sub">
@@ -39,6 +52,34 @@ export function SavedAccountList({
     );
   }
   if (value.length === 0) return null;
+  if (loadOnly) {
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-sm font-semibold text-sub">저장한 계좌에서 불러오기</p>
+        <ul aria-label="저장한 계좌" className="flex flex-col gap-2">
+          {value.map((saved) => (
+            <li key={saved.id}>
+              <button
+                type="button"
+                disabled={disabled}
+                className={`flex min-h-14 w-full items-center gap-3 rounded-xl border border-line bg-card px-3 py-2 text-left ${PRESS}`}
+                onClick={() => onLoad(saved)}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold">{accountLabel(saved)}</span>
+                  <span className="block truncate text-sm text-sub">
+                    {saved.bank} · {saved.holder}
+                    {saved.kakaopayLink !== '' && ' · 카카오페이'}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[15px] font-semibold text-accent">{loadLabel}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   const place = signedIn ? '내 계정' : '이 기기';
   return (
     <div className="flex flex-col gap-2">
@@ -103,7 +144,7 @@ export function SavedAccountList({
                       savedAccounts.change((now) => removeAccount(now, saved.id)),
                     ).then((ok) => {
                       if (!ok) return;
-                      onRemoved(saved.id);
+                      onRemoved?.(saved.id);
                       showToast('저장한 계좌를 삭제했어요.');
                     })
                   }

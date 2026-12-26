@@ -1,4 +1,7 @@
+import type { BankBody } from '../lib/api-types';
+import { BANKS } from '../lib/banks';
 import { isKakaoPayLink } from '../lib/kakaopay';
+import { fromBase64Url } from './crypto';
 import { badRequest } from './http';
 import { MAX_AMOUNT_KRW, MAX_DEFAULT_WEIGHT } from './limits';
 
@@ -133,6 +136,21 @@ export function asBankAccount(value: unknown): string {
   return value;
 }
 
+/**
+ * 계좌 세 값. 총무의 직접 입력과 참여자의 요청이 함께 쓴다. listed 면 화면의 은행 목록에 있는 이름만
+ * 받는다(요청은 총무가 눈으로 확인하므로 은행 이름 자리에 다른 글을 적지 못하게 한다).
+ */
+export function asBank(value: unknown, { listed = false } = {}): BankBody {
+  const bank = asFields(value, 'bank', ['bank_name', 'account_no', 'account_holder']);
+  return {
+    bank_name: listed
+      ? asOneOf(bank.bank_name, 'bank_name', BANKS)
+      : asText(bank.bank_name, 'bank_name', 20),
+    account_no: asBankAccount(bank.account_no),
+    account_holder: asText(bank.account_holder, 'account_holder', 30),
+  };
+}
+
 /** https://qr.kakaopay.com/ 링크만 받는다. 다른 주소는 고치지 않고 거부한다. */
 export function asKakaoPayLink(value: unknown): string {
   if (!isKakaoPayLink(value)) {
@@ -140,6 +158,52 @@ export function asKakaoPayLink(value: unknown): string {
       '카카오페이 송금 링크는 https://qr.kakaopay.com/ 주소만 등록할 수 있습니다.',
       'KAKAOPAY_LINK_INVALID',
     );
+  }
+  return value;
+}
+
+/** 패딩 없는 base64url 이고 풀면 정확히 bytes 바이트인 값. */
+export function asBase64Url(value: unknown, name: string, bytes: number): string {
+  if (
+    typeof value !== 'string' ||
+    !/^[A-Za-z0-9_-]+$/.test(value) ||
+    value.length !== Math.ceil((bytes * 4) / 3) ||
+    fromBase64Url(value).length !== bytes
+  ) {
+    throw badRequest(`${name}은(는) ${bytes}바이트의 base64url 값이어야 합니다.`);
+  }
+  return value;
+}
+
+const MAX_ENDPOINT_LENGTH = 2048;
+/** 공개 DNS 에 없는 이름. */
+const PRIVATE_SUFFIX =
+  /(^|\.)(localhost|localdomain|local|internal|intranet|private|corp|lan|home|arpa|test|example|invalid|onion)$/;
+
+/**
+ * 서버가 요청을 보낼 푸시 서비스 주소. 내부 주소로 요청을 보내게 하는 것(SSRF)을 막는다.
+ *
+ * 푸시 서비스는 모두 이름 있는 공개 호스트의 기본 포트를 쓰므로 IP 주소는 사설 대역이 아니어도 받지 않는다.
+ * 16진수나 10진수로 적은 IP 는 URL 이 점 표기로 바꾸는데, 바뀐 값이 원문과 다르면 거부한다.
+ */
+export function asPushEndpoint(value: unknown): string {
+  const invalid = badRequest(
+    'endpoint 는 공개된 푸시 서비스의 https 주소여야 합니다.',
+    'PUSH_ENDPOINT_INVALID',
+  );
+  if (typeof value !== 'string' || value.length > MAX_ENDPOINT_LENGTH || !URL.canParse(value)) {
+    throw invalid;
+  }
+  const { href, protocol, username, password, port, hash, hostname } = new URL(value);
+  if (
+    href !== value ||
+    protocol !== 'https:' ||
+    `${username}${password}${port}${hash}` !== '' ||
+    // 마지막 이름표가 글자로 시작하는 도메인만. IPv4, [IPv6], 점 없는 이름, 끝의 점을 모두 거른다.
+    !/^([a-z0-9_-]+\.)+[a-z][a-z0-9-]+$/.test(hostname) ||
+    PRIVATE_SUFFIX.test(hostname)
+  ) {
+    throw invalid;
   }
   return value;
 }

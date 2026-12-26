@@ -115,6 +115,19 @@ export interface SnapshotRow {
   created_at: number;
 }
 
+/** 총무의 승인을 기다리는 계좌 요청. null 인 쪽은 그대로 두라는 뜻이다. */
+export interface AccountRequestRow {
+  request_id: string;
+  member_id: string;
+  bank_name: string | null;
+  account_no: string | null;
+  account_holder: string | null;
+  kakaopay_link: string | null;
+  /** 요청한 기기의 키 해시. 밖으로 내보내지 않는다. */
+  author_key_hash: string;
+  created_at: number;
+}
+
 export interface WriteOpRow {
   room_id: string;
   entity_id: string;

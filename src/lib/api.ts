@@ -1,11 +1,14 @@
 import type {
+  AccountRequestsView,
   AccountView,
+  CreateAccountRequestBody,
   CreateExpenseBody,
   CreateRoomBody,
   CreateTransferBody,
   PatchExpenseBody,
   PatchMemberBody,
   PatchRoomBody,
+  PushSubscriptionBody,
   ReceiptAnswer,
   ReissueKeysBody,
   RoomView,
@@ -262,6 +265,55 @@ export function createApiClient(
     },
     removeMember(roomId: string, memberId: string, keys: RoomKeys, options: WriteOptions) {
       return write('DELETE', `${roomPath(roomId)}/members/${memberId}`, keys, options);
+    },
+    /** 총무 전용. 전체 계좌번호가 있으므로 받은 값은 메모리에만 둔다. */
+    getAccountRequests(roomId: string, keys: RoomKeys) {
+      return request<AccountRequestsView>(
+        'GET',
+        `${roomPath(roomId)}/account-requests`,
+        keyHeaders(keys),
+      );
+    },
+    createAccountRequest(
+      roomId: string,
+      keys: RoomKeys,
+      opId: string,
+      body: CreateAccountRequestBody,
+    ) {
+      return write('POST', `${roomPath(roomId)}/account-requests`, keys, { opId }, body);
+    },
+    /** memberVersion 은 총무가 본 원문(getAccountRequests)의 것이다. 계좌는 서버의 요청에서 복사한다. */
+    approveAccountRequest(
+      roomId: string,
+      requestId: string,
+      keys: RoomKeys,
+      opId: string,
+      memberVersion: number,
+    ) {
+      return write(
+        'PATCH',
+        `${roomPath(roomId)}/account-requests/${requestId}`,
+        keys,
+        { opId },
+        { member_version: memberVersion },
+      );
+    },
+    /** 총무면 거절, 요청한 기기면 취소다. */
+    removeAccountRequest(roomId: string, requestId: string, keys: RoomKeys, opId: string) {
+      return write('DELETE', `${roomPath(roomId)}/account-requests/${requestId}`, keys, { opId });
+    },
+    /** 총무 전용. 이 브라우저로 승인 요청 알림을 받는다. 이미 켰으면 키만 바꾼다. */
+    putPushSubscription(roomId: string, keys: RoomKeys, opId: string, body: PushSubscriptionBody) {
+      return write('POST', `${roomPath(roomId)}/push-subscriptions`, keys, { opId }, body);
+    },
+    deletePushSubscription(roomId: string, keys: RoomKeys, opId: string, endpoint: string) {
+      return write(
+        'DELETE',
+        `${roomPath(roomId)}/push-subscriptions`,
+        keys,
+        { opId },
+        { endpoint },
+      );
     },
     createExpense(roomId: string, keys: RoomKeys, opId: string, body: CreateExpenseBody) {
       return write('POST', `${roomPath(roomId)}/expenses`, keys, { opId }, body);

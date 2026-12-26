@@ -1,9 +1,9 @@
 # D1 생성·연결·배포 절차 (Phase 0-C)
 
-2026-12-24 기준 상태:
+2026-12-26 기준 상태:
 
-- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0007_expense_payers.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. OCR 시크릿 두 개를 등록하기 전에는 영수증 인식이 꺼져 있다(§5).
-- **Production**: D1 `dutchday-production`을 만들어 연결했다. `main`에 병합되면 `ci-deploy.yml`의 `deploy` job이 빠진 마이그레이션을 적용한 뒤 Worker를 https://dutchday.aroli77.workers.dev 에 배포한다(§4). OCR 시크릿은 Cloudflare Dashboard에서 따로 등록한다(§5).
+- **Preview**: D1 `dutchday-preview`를 만들고 `0001_init.sql`부터 `0009_push_subscriptions.sql`까지 적용한다(`Deploy Preview`가 빠진 것을 적용한 뒤 Worker를 올린다). Worker는 https://dutchday-preview.aroli77.workers.dev 에 배포돼 있다. OCR 시크릿 두 개를 등록하기 전에는 영수증 인식이, VAPID 시크릿 세 개를 등록하기 전에는 승인 요청 알림이 꺼져 있다(§5).
+- **Production**: D1 `dutchday-production`을 만들어 연결했다. `main`에 병합되면 `ci-deploy.yml`의 `deploy` job이 빠진 마이그레이션을 적용한 뒤 Worker를 https://dutchday.aroli77.workers.dev 에 배포한다(§4). OCR 시크릿과 VAPID 시크릿(§5.7)은 따로 등록한다.
 
 | 환경 | Worker | D1 | database_id | Cron |
 | --- | --- | --- | --- | --- |
@@ -67,11 +67,13 @@ npx wrangler deploy --env preview
 - 새 계정 → 다른 세션에서 로그인 → 방 목록·계좌·참여자 조회 → 복구 코드로 비밀번호 재설정 → 옛 세션 401 → 계정 삭제. 로그인 요청의 CPU 시간이 10ms 안인지 Dashboard에서 본다(§3.1)
 - Dashboard에서 Preview Worker에 Cron이 없음
 - 분할 결제한 지출을 추가 → 방 조회의 `payers`와 전체 잔액 확인 → 한 명 결제로 고치면 `payers`가 사라짐
+- 초대키로 계좌 요청 → 방 조회에 끝 4자리만, 다른 기기의 조회에는 없음 → 초대키로 `GET /account-requests`는 403 → 방장키로 승인하면 `members[].bank`가 바뀌고 요청이 사라짐
+- VAPID 시크릿이 없으면 방장키의 방 조회에 `push`가 없고 `POST /push-subscriptions`는 503 `PUSH_DISABLED`. 등록한 뒤의 확인은 §5.7
 - 휴대폰 브라우저: 메인 화면 맨 아래 '홈 화면에 앱처럼 추가하기'가 보이고, 추가한 앱으로 열면 사라짐. 강제 다크모드에서 로고 글자가 읽힘
 
-### 3.1 마이그레이션 0003~0007과 로그인
+### 3.1 마이그레이션 0003~0009와 로그인
 
-- 0003은 컬럼만 더한다. 기존 방은 승인 꺼짐, 기존 지출은 `approved`다. 0004는 새 테이블만 만든다. 0005는 `users`에 복구 코드 컬럼, `expenses`에 `author_key_hash`를 더하고 `user_people`을 만든다. 0006(`ocr_calls`)과 0007(`expense_payers`)은 새 테이블만 만든다. 모두 옛 Worker와 함께 있어도 문제가 없다. 0007 뒤에 Worker를 0006 이전으로 되돌리면 분할 결제한 지출이 대표 결제자가 전액 낸 것으로 계산되므로 되돌리지 않는다.
+- 0003은 컬럼만 더한다. 기존 방은 승인 꺼짐, 기존 지출은 `approved`다. 0004는 새 테이블만 만든다. 0005는 `users`에 복구 코드 컬럼, `expenses`에 `author_key_hash`를 더하고 `user_people`을 만든다. 0006(`ocr_calls`), 0007(`expense_payers`), 0008(`member_account_requests`), 0009(`push_subscriptions`)는 새 테이블만 만든다. 모두 옛 Worker와 함께 있어도 문제가 없다. 0007 뒤에 Worker를 0006 이전으로 되돌리면 분할 결제한 지출이 대표 결제자가 전액 낸 것으로 계산되므로 되돌리지 않는다. 0008 뒤에 Worker를 되돌리면 기다리던 계좌 요청이 보이지 않을 뿐이고, 그동안 재발급한 방의 요청은 남아 있으므로 다시 올린 뒤 총무가 거절한다. 0009 뒤에 되돌리면 알림이 가지 않을 뿐이지만, 그동안 총무 링크를 재발급한 방의 구독은 지워지지 않으므로 다시 올린 뒤 그 방의 구독을 지운다.
 - 확인: `npx wrangler d1 migrations list DB --env preview --remote`에 남은 것이 없어야 한다.
 - 로그인에는 시크릿이나 `wrangler.toml` 설정이 필요 없다. 비밀번호 해싱은 `src/worker/vault.ts`의 `PASSWORD_ITERATIONS`(15,000회)이며 무료 플랜의 CPU 10ms에 여유를 둔 값이다. 계정마다 횟수를 저장하므로 25,000회로 만든 기존 계정은 그대로 로그인된다.
 - CPU 실측(2026-12-23). PBKDF2 한 번: 개발 컨테이너의 Node에서 15,000회 2.6ms, 25,000회 4.1ms, 600,000회 93ms. Preview Worker 전체 요청(25,000회일 때, 시간별 361건): P50 2.2~4.9ms, P90 3.9~9.0ms, P99 7.8~11.7ms. 로그인이 섞인 시간의 P99가 10ms를 넘어 15,000회로 낮췄다. 배포 뒤 Dashboard의 CPU Time에서 다시 확인한다.
@@ -80,7 +82,7 @@ npx wrangler deploy --env preview
 ### 3.2 알고 있는 한계
 
 - **H-3 비밀번호 해시(무료 플랜)**: 15,000회는 DB가 유출됐을 때 약한 비밀번호를 지키기에 부족하다. 흔한 비밀번호 차단, 아이디와 같은 비밀번호 차단, 시도 상한으로 온라인 공격만 막는다. 유료 플랜(CPU 30초)으로 바꾸면 `PASSWORD_ITERATIONS`를 100,000회로 올린다. OWASP 권고는 600,000회지만 Workers 런타임에는 횟수 상한이 있어 넘으면 `Pbkdf2 failed: iteration counts above …` 오류로 가입과 로그인이 실패한다. 운영 환경의 상한은 100,000회로 알려져 있으나 직접 확인하지 않았고, 로컬 `wrangler dev`는 600,000회도 통과하므로 로컬 결과를 믿지 말고 Preview에서 가입과 로그인을 먼저 확인한다. 새로 가입하거나 비밀번호를 재설정한 계정부터 적용되고 기존 계정도 계속 로그인된다.
-- **M-5 초대키 참여자의 신원**: 참여자는 초대키 하나를 함께 쓰므로 서버는 누가 누구인지 모른다. 이름 고르기, 내 줄만 송금하기, 내 개인 메시지만 만들기는 잘못 누르지 않게 하는 화면의 규칙이다. 초대 링크를 가진 사람은 API로 다른 사람의 이름을 써서 송금 신고나 (승인을 켜지 않은 방의) 지출 수정을 할 수 있다. 믿을 수 없는 사람이 섞인 방에서는 '참여자 지출 총무 승인'을 켜고, 송금은 총무가 받음을 확인한 것만 반영한다. 링크가 새면 재발급한다. 참여자마다 신원을 두는 것은 `docs/ROADMAP.md`의 2단계에서 다룬다.
+- **M-5 초대키 참여자의 신원**: 참여자는 초대키 하나를 함께 쓰므로 서버는 누가 누구인지 모른다. 이름 고르기, 내 줄만 송금하기, 내 개인 메시지만 만들기, 내 계좌만 요청하기는 잘못 누르지 않게 하는 화면의 규칙이다. 초대 링크를 가진 사람은 API로 다른 사람의 이름을 써서 송금 신고, 계좌 요청이나 (승인을 켜지 않은 방의) 지출 수정을 할 수 있다. 믿을 수 없는 사람이 섞인 방에서는 '참여자 지출 총무 승인'을 켜고, 송금은 총무가 받음을 확인한 것만 반영한다. 계좌는 총무가 원문을 보고 승인해야 바뀐다. 링크가 새면 재발급한다. 참여자마다 신원을 두는 것은 `docs/ROADMAP.md`의 2단계에서 다룬다.
 
 ## 4. Production 배포
 
@@ -93,7 +95,7 @@ npx wrangler deploy --env production
 ```
 
 - 순서는 항상 마이그레이션 → Worker다.
-- 새 DB에는 0001부터 0007까지 한 번에 적용된다. 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
+- 새 DB에는 0001부터 0009까지 한 번에 적용된다. 0002는 지출 테이블을 새로 만들어 옮긴다. 이미 데이터가 있는 DB에 적용하기 직전에 `npx wrangler d1 export DB --env production --remote --output <저장소 밖 경로>`로 백업한다. 백업에는 계좌번호가 평문으로 들어 있으므로 저장소에 넣지 않고 확인이 끝나면 지운다.
 - `MIN_CLIENT_VERSION`을 올린 Worker를 배포하면 옛 화면은 426을 받고 스스로 새로고침한다. 지금 값은 6이다(복수 결제자).
 - `--env` 없이 배포하지 않는다. 최상위 설정은 로컬 전용이다.
 - 보안 헤더는 `public/_headers`가 `dist/`로 복사돼 붙는다. 외부 주소의 스크립트·글꼴·이미지를 쓰게 되면 CSP도 함께 고친다.
@@ -216,6 +218,45 @@ curl -s -X POST "$BASE/api/voice/token" -H 'X-Client-Version: 6' -H 'Content-Typ
 curl -s -X POST https://dutchday-preview.aroli77.workers.dev/api/voice/token -H 'X-Client-Version: 6' \
   -H 'Content-Type: application/json' -H 'X-Gemini-Api-Key: <틀린 키>' -d '{"members":["지영"]}'
 ```
+
+### 5.7 승인 요청 알림 (VAPID 시크릿)
+
+총무에게 Web Push로 알린다. 설계는 `BACKEND_0C.md` §14. 세 값이 모두 있어야 켜지고, 하나라도 없으면 설정 화면의 '승인 요청 알림'이 보이지 않을 뿐 나머지는 그대로 동작한다.
+
+| 이름 | 값 |
+| --- | --- |
+| `VAPID_PUBLIC_KEY` | P-256 공개키 65바이트의 base64url(87자, `B`로 시작). 총무의 화면에 보내므로 비밀은 아니다 |
+| `VAPID_PRIVATE_KEY` | 개인키 32바이트의 base64url(43자). 비밀 |
+| `VAPID_SUBJECT` | 푸시 서비스가 문제를 알릴 연락처. `mailto:` 주소나 `https://` 주소. 실제로 쓰는 것을 넣는다 |
+
+1. 키 한 쌍을 만든다. 설치할 것이 없고 화면에만 나온다. 환경마다 따로 만들고 저장소에 넣지 않는다.
+
+```
+node -e '
+const { privateKey } = require("node:crypto").generateKeyPairSync("ec", { namedCurve: "P-256" });
+const { x, y, d } = privateKey.export({ format: "jwk" });
+const point = Buffer.concat([Buffer.from([4]), Buffer.from(x, "base64url"), Buffer.from(y, "base64url")]);
+console.log("VAPID_PUBLIC_KEY :", point.toString("base64url"));
+console.log("VAPID_PRIVATE_KEY:", d);
+'
+```
+
+2. Worker 시크릿으로 등록한다. 값은 명령이 물어볼 때 붙여넣는다. 공개키와 개인키는 같은 쌍이어야 한다. 다시 배포하지 않아도 바로 쓰인다.
+
+```
+npx wrangler secret put VAPID_PUBLIC_KEY --env preview
+npx wrangler secret put VAPID_PRIVATE_KEY --env preview
+npx wrangler secret put VAPID_SUBJECT --env preview
+```
+
+Production은 Worker를 배포한 뒤(§4) 새로 만든 키로 `--env production`에 등록한다. Dashboard에서는 Workers & Pages → 해당 Worker → **Settings** → **Variables and Secrets** → **Add** → 종류 **Secret**. Text로 하면 다음 배포 때 지워진다.
+
+- 확인: 방장키로 방을 조회하면 `push`가 있고 초대키로 조회하면 없다. `curl -s https://dutchday-preview.aroli77.workers.dev/api/rooms/<방 ID> -H 'X-Client-Version: 6' -H 'X-Host-Key: <방장키>' | grep -o '"push":{[^}]*}'`
+- 실기기: 총무 폰의 방 설정에서 '이 기기로 알림 받기'를 켜고 앱을 닫는다 → 다른 폰에서 초대 링크로 승인 대기 지출, 계좌 요청, 송금 기록을 하나씩 올린다 → 이름과 금액이 없는 알림이 오고, 누르면 그 방이 열린다. iPhone은 iOS 16.4 이상에서 홈 화면에 추가한 앱으로만 된다.
+- 알림이 오지 않으면 `npx wrangler tail --env preview`의 `push_error` 코드를 본다. `HTTP_401`·`HTTP_403`은 공개키와 개인키가 한 쌍이 아니거나 구독한 뒤 키를 바꾼 것, `HTTP_400`은 대개 `VAPID_SUBJECT`의 모양이다. 404와 410은 오류가 아니라 끝난 구독이며 자동으로 지워진다.
+- 키를 바꾸면 켜 둔 모든 기기가 꺼진 것으로 보이고 총무가 다시 켜야 한다. 유출된 것이 아니면 바꾸지 않는다.
+- 끄려면 `npx wrangler secret delete VAPID_PRIVATE_KEY --env <환경>`. 저장된 구독은 남아 있다가 방과 함께 지워진다.
+- 로컬에서 시험할 때는 `.dev.vars`(Git 제외)에 세 줄을 적는다.
 
 ## 6. 운영 조회
 

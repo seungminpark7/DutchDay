@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 기준 | v1.5 설계서 + Phase 0-C 착수 지시. 둘이 다르면 착수 지시를 따른다(§8) |
-| 구현 | `src/worker/`, `migrations/0001_init.sql`, `migrations/0002_phase2.sql`, `migrations/0003_expense_approval.sql`, `migrations/0004_accounts.sql`, `migrations/0005_recovery_people.sql`, `migrations/0006_ocr_calls.sql`, `migrations/0007_expense_payers.sql`, `wrangler.toml` |
+| 구현 | `src/worker/`, `migrations/0001_init.sql`, `migrations/0002_phase2.sql`, `migrations/0003_expense_approval.sql`, `migrations/0004_accounts.sql`, `migrations/0005_recovery_people.sql`, `migrations/0006_ocr_calls.sql`, `migrations/0007_expense_payers.sql`, `migrations/0008_member_account_requests.sql`, `migrations/0009_push_subscriptions.sql`, `wrangler.toml` |
 | 검증 | `src/worker/__tests__/` (메모리 D1 = 실제 workerd SQLite) |
 
 ## 1. 요청 규약
@@ -13,7 +13,7 @@
 | `X-Invite-Key` | 초대키. 조회와 일반 쓰기 |
 | `X-Host-Key` | 방장키. 초대키 권한을 포함한다 |
 | `X-Client-Version` | 모든 API에 필수. 화면의 API 세대(정수). 서버의 `MIN_CLIENT_VERSION`보다 낮거나 없으면 426 |
-| `X-Author-Key` | 선택. 지출 추가·수정·삭제와 방 조회. 기기가 방마다 만든 무작위 키이며 자기가 올린 지출인지 확인한다(§11) |
+| `X-Author-Key` | 선택. 지출 추가·수정·삭제와 방 조회. 기기가 방마다 만든 무작위 키이며 자기가 올린 지출인지 확인한다(§11). 계좌 요청을 보낼 때는 필수(§13) |
 | `X-OCR-Passcode` | `receipt-ocr`, `/api/ocr/scan`, `/api/ocr/verify`, `/api/voice/token`에서 사용 코드. 퍼센트 인코딩 |
 | `X-Op-Id` | 모든 쓰기에 필수. 클라이언트가 만든 요청 ID(멱등성) |
 | `X-Base-Version` | 수정·삭제·잠금·해제·키 재발급. 화면에서 보던 항목의 `version` |
@@ -31,9 +31,15 @@
 | 메서드·경로 (`/api/rooms` 이하) | 키 | 본문 |
 | --- | --- | --- |
 | `POST` (방 생성) | 새 키 2개를 헤더로 | `room_id, title, mode, members[{member_id, name, default_weight?}]`, 선택: `rounding_unit, rounding_mode, transfer_mode, require_expense_approval`. 첫 멤버가 방장 |
-| `GET /:roomId` | 초대 | 멤버별 계좌는 끝 4자리만, 카카오페이는 `has_kakaopay`만 |
+| `GET /:roomId` | 초대 | 멤버별 계좌는 끝 4자리만, 카카오페이는 `has_kakaopay`만. `account_requests`는 총무와 요청한 기기에만(§13). `push`는 알림을 켠 서버의 총무에게만(§14) |
 | `POST /:roomId/receipt-ocr` | 초대 | 압축한 사진 바이트(`image/webp`, `image/jpeg`, `image/png`, 500KB까지). 지출 초안만 돌려준다. §10.1 |
 | `GET /:roomId/transfer-sheet` | 초대 | 송금 계획 + `accounts`(전체 계좌번호), `kakaopay`(링크). 둘 다 계획의 받는 사람 것만 |
+| `GET /:roomId/account-requests` | 방장 | 승인을 기다리는 계좌 요청과 그 멤버의 지금 계좌. 둘 다 원문(§13) |
+| `POST /:roomId/account-requests` | 초대 + `X-Author-Key` | `request_id, member_id`와 `bank: {bank_name, account_no, account_holder}`, `kakaopay_link` 중 하나 이상(§13) |
+| `PATCH /:roomId/account-requests/:id` | 방장 | `member_version`. 승인(§13) |
+| `DELETE /:roomId/account-requests/:id` | 초대 | 없음. 총무의 거절 또는 요청한 기기의 취소(§13) |
+| `POST /:roomId/push-subscriptions` | 방장 | `endpoint, p256dh, auth`. 이 기기의 승인 요청 알림 켜기(§14) |
+| `DELETE /:roomId/push-subscriptions` | 방장 | `endpoint`. 끄기(§14) |
 | `PATCH /:roomId` | 방장 | `title, mode, rounding_unit, rounding_mode, transfer_mode, require_expense_approval, host_member_id`(방장 위임) 중 일부 |
 | `DELETE /:roomId` | 방장 | 없음. 즉시 전부 삭제 |
 | `POST /:roomId/lock`, `/unlock` | 방장 | `{}` |
@@ -79,6 +85,11 @@
 | `POOL_RECEIVER_NOT_HOST`, `POOL_PAYER_NOT_HOST` | 회비를 총무가 아닌 사람에게 맡김 / 회비 지출의 결제자가 총무가 아님 |
 | `PAYERS_WITH_POOL` | 그사이 회비 지출로 바뀐 지출에 복수 결제자를 넣거나 그 반대(본문 안의 충돌은 400) |
 | `MEMBER_NOT_SETTLED`, `HOST_NOT_REMOVABLE` | 순잔액 ≠ 0 / 방장 삭제 |
+| `ACCOUNT_REQUEST_EXISTS` | 이 기기가 그 멤버에게 보낸 요청이 아직 기다리는 중 |
+| `ACCOUNT_REQUEST_LIMIT` | 기다리는 계좌 요청이 멤버당 3건 또는 방당 50건을 넘음 |
+| `ACCOUNT_REQUEST_HOST_MEMBER` | 총무의 계좌는 요청으로 바꿀 수 없음 |
+| `ACCOUNT_REQUEST_CHANGED` | 그 요청이 이미 승인·거절·취소됨 |
+| `PUSH_SUBSCRIPTION_LIMIT` | 알림을 켠 기기가 방당 5대를 넘음 |
 | `DELETED_MEMBER_BALANCE_NONZERO` | 송금 기록·확인·취소, 지출 수정·승인·삭제로 삭제한 멤버의 순잔액이 0에서 멀어짐 |
 
 삭제한 멤버는 계좌가 지워지고 새 지출에 넣을 수 없어 잔액이 다시 생기면 정산할 방법이 없다. 그래서 `src/worker/deleted-balance.ts`가 커밋 시점의 반올림 전 순잔액과 이번 변경분을 SQL로 더해 본다. 그 멤버의 몫이 그대로인 수정은 된다. 이 검사가 생기기 전에 이미 잔액이 남은 방은 0에 가까워지는 변경으로 정리할 수 있다.
@@ -115,7 +126,7 @@
 - `purgeExpired()`: 하루 한 번(04:10 KST). `system_meta` 60초 임대 잠금을 얻은 실행만 진행하며, 끝나도 풀지 않는다.
 - 만료 후 5분이 지난 방을 오래된 순서로, 하위 행까지 합쳐 회당 5,000행 이내로 지운다. 예산보다 큰 방은 하위 행부터 나눠 지운다.
 - 로컬 D1 실측: 분담 행 위주 4,912행 삭제 → `rows_written` 4,912, op 기록 위주 4,921행 삭제 → 4,921. 로컬 값은 인덱스 쓰기를 세지 않는다.
-- 인덱스를 모두 세도 행당 쓰기는 `write_ops`·스냅샷 3, 분담·결제자·이체 2, `audit_logs` 1, 지출·방 3, 멤버(방당 100행 이하) 최대 5다. 5,000행이면 약 15,000으로 하루 예산 30,000의 절반이다. 실제 값은 Preview 배포 뒤 `system_meta.last_rows_written`으로 확인한다.
+- 인덱스를 모두 세도 행당 쓰기는 `write_ops`·스냅샷·계좌 요청·푸시 구독(방당 5행 이하) 3, 분담·결제자·이체 2, `audit_logs` 1, 지출·방 3, 멤버(방당 100행 이하) 최대 5다. 5,000행이면 약 15,000으로 하루 예산 30,000의 절반이다. 실제 값은 Preview 배포 뒤 `system_meta.last_rows_written`으로 확인한다.
 
 ## 8. v1.5 설계서와 다른 점
 
@@ -135,7 +146,7 @@
 
 - 멤버 추가, 송금 확인(`confirmed`), 확인한 송금의 취소는 방장키가 필요하다(403 `HOST_KEY_REQUIRED`).
 - 초대키로는 확인 대기 송금을 만들고, 확인 전의 송금을 취소할 수 있다. 취소하는 사이 방장이 확인했으면 커밋 시점 검사로 403이 된다.
-- 초대키는 방에 하나라서 서버는 참여자끼리를 구분하지 못한다. "내가 보낸 것만 취소"는 화면이 고른 이름으로 버튼을 숨기는 것이며 서버 보장이 아니다. 참여자에게 본인 행의 '송금했어요'와 본인의 정산 메시지만 보이는 것도 같다. 계좌 등록·수정은 방장키가 필요하므로 서버가 막는다.
+- 초대키는 방에 하나라서 서버는 참여자끼리를 구분하지 못한다. "내가 보낸 것만 취소"는 화면이 고른 이름으로 버튼을 숨기는 것이며 서버 보장이 아니다. 참여자에게 본인 행의 '송금했어요'와 본인의 정산 메시지만 보이는 것도 같다. 계좌 등록·수정은 방장키가 필요하므로 서버가 막는다. 참여자는 요청만 보낼 수 있다(§13).
 - `X-Client-Version`은 `src/lib/api.ts`의 `CLIENT_VERSION`이다. 옛 화면이 잘못 해석하거나 보낼 수 없는 변경을 하면 `CLIENT_VERSION`과 `src/worker/limits.ts`의 `MIN_CLIENT_VERSION`을 함께 올린다. 화면은 426을 받으면 `src/app/upgrade.ts`의 흐름으로 한 번만 새로고침하며, 작성 중인 지출은 남는다.
 
 ### 9.2 회비와 미리 보낸 돈
@@ -338,3 +349,96 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - 로그인한 동안 계좌, 자주 쓰는 참여자, 내 Gemini API 키는 메모리에만 두고 localStorage에 쓰지 않는다(`src/lib/preset-store.ts`). 로그인하지 않았으면 계좌와 참여자는 localStorage에만 두고, API 키는 두지 않는다(`accountOnly`). 로그아웃하거나 다른 탭에서 로그아웃한 화면에 돌아오면 메모리의 값을 잊는다.
 - 새 방 기본 설정은 연결 없이도 써야 하므로 로그인한 동안 `dutchday:account-defaults:v1`에 따로 적고, 바뀐 표시를 남겨 보낸다. 로그아웃하면 지우고 이 기기의 설정으로 돌아간다. 계정에 저장한 적이 없으면 이 기기의 설정을 그대로 쓰되, 합치기를 고르거나 설정을 바꾸기 전에는 보내지 않는다.
 - '로그아웃하고 이 기기 데이터 지우기'는 밀린 변경을 모두 보낸 뒤에 지운다. 연결이 없으면 '이 기기 데이터 지금 지우기'로 바로 지울 수 있고, 연결되면 서버의 세션을 끝낸다.
+
+## 13. 참여자 계좌 요청과 총무 승인 (마이그레이션 0008)
+
+참여자가 자기 계좌를 총무에게 보내고, 총무가 원문을 보고 승인하면 방의 계좌가 된다. 요청은 승인·거절·취소되면 바로 지워지며 상태 컬럼을 두지 않는다. `CLIENT_VERSION`은 바꾸지 않았다. 옛 화면은 방 조회의 `account_requests`를 무시하고, 새 화면은 이 필드가 없으면 기능을 숨긴다.
+
+### 13.1 저장
+
+- `member_account_requests(request_id, room_id, member_id, bank_name, account_no, account_holder, kakaopay_link, author_key_hash, created_at)`. 계좌 세 값은 함께 있거나 함께 없고, 계좌와 카카오페이 링크 중 하나는 있어야 한다(CHECK). `NULL`인 쪽은 "그대로 두기"다. 지우기 요청은 받지 않는다.
+- `UNIQUE (member_id, author_key_hash)`: 한 기기는 한 멤버에게 한 건만 기다리게 할 수 있다.
+- 요청 행은 바뀌지 않는다. 수정 API가 없고, 고치려면 취소하고 새 `request_id`로 보낸다. 쓴 `request_id`는 `write_ops`의 `UNIQUE (entity_id, base_version)` 때문에 지운 뒤에도 다시 쓸 수 없다. 그래서 총무가 본 요청의 내용이 같은 ID로 바뀌는 일이 없다.
+
+### 13.2 조회
+
+- `GET /:roomId`의 `account_requests`: `request_id, member_id, bank_name, account_no_masked, account_holder, has_kakaopay, is_mine, created_at`. 방장키에는 모두, 초대키에는 `X-Author-Key`가 맞는 요청만 담는다. 다른 참여자의 요청은 있다는 것도 알리지 않는다. 해시와 링크 원문은 담지 않는다.
+- `GET /:roomId/account-requests`(방장키): `{ room_id, revision, requests: [{ request_id, member_id, member_version, bank_name, account_no, account_holder, kakaopay_link, created_at, current: { bank_name, account_no, account_holder, kakaopay_link } }] }`. 초대키로 부르면 403 `HOST_KEY_REQUIRED`다. `transfer-sheet`와 함께 계좌 원문을 돌려주는 두 API 중 하나다.
+
+### 13.3 쓰기
+
+모두 `commitWrite`를 거치고 `entity_id`는 `request_id`다. 계좌는 정산 결과를 바꾸지 않으므로 확정된 방에서도 된다. 기다리는 요청은 확정과 멤버 삭제를 막지 않는다.
+
+| 동작 | 키 | `base_version` | `audit_logs.action` |
+| --- | --- | --- | --- |
+| 요청(`POST`) | 초대, `X-Author-Key` 필수(없으면 400 `AUTHOR_KEY_REQUIRED`) | 0 | `account_request.create` |
+| 승인(`PATCH`) | 방장 | 1 | `account_request.approve` |
+| 거절(`DELETE`) | 방장 | 1 | `account_request.reject` |
+| 취소(`DELETE`) | 초대, 요청한 기기만(아니면 403 `ACCOUNT_REQUEST_NOT_MINE`) | 1 | `account_request.cancel` |
+
+- 승인·거절·취소의 `base_version`은 늘 1이라 `X-Base-Version`을 받지 않는다. 동시에 들어오면 하나만 성공하고 나머지는 409 `ACCOUNT_REQUEST_CHANGED`다. 화면은 409를 받으면 방을 다시 읽는다.
+- **요청**: 계좌와 링크는 멤버 수정과 같은 함수로 검사하고, 은행은 `src/lib/banks.ts`의 `BANKS`만 받는다. 상한은 `src/worker/limits.ts`의 `ACCOUNT_REQUEST_LIMITS`이며 guard가 커밋 시점에 센다.
+
+| 상한 | 값 | 오류 |
+| --- | --- | --- |
+| 한 기기가 한 멤버에게 | 1건 | 409 `ACCOUNT_REQUEST_EXISTS` |
+| 멤버당 대기 | 3건 | 409 `ACCOUNT_REQUEST_LIMIT` |
+| 방당 대기 | 50건 | 409 `ACCOUNT_REQUEST_LIMIT` |
+| 방당 24시간 생성 | 30건 | 429 `ACCOUNT_REQUEST_DAILY_LIMIT` |
+
+- 24시간 상한은 `audit_logs`에서 초대키로 만든 `account_request.create`를 센다. 취소했다가 다시 보내도 줄지 않는다. 총무가 직접 넣은 계좌(`member.update`)는 세지 않는다.
+- **승인**: 본문은 총무가 원문을 볼 때 받은 `member_version`뿐이다. guard가 요청이 남아 있는지, 같은 방인지, 멤버가 삭제되지 않았는지(404 `MEMBER_NOT_FOUND`), 버전이 그대로인지(409 `VERSION_CONFLICT`)를 확인한다. 계좌는 본문이 아니라 요청 행에서 `members`로 복사한다. `account_updated_at`과 `kakaopay_updated_at`은 값이 실제로 바뀐 쪽만 승인 시각이 되어 송금 화면의 변경 경고로 이어진다. 같은 batch에서 그 멤버의 남은 요청을 모두 지운다.
+- **함께 지우기**: 멤버를 삭제하면 그 멤버의 요청을, 초대 링크를 재발급하면 방의 모든 요청을 같은 batch에서 지운다. 총무 링크만 재발급하면 남는다. 방 삭제와 만료 정리는 CASCADE와 `trimRoom`이 지운다.
+
+### 13.4 한계
+
+- 초대키는 방에 하나라 서버는 요청한 사람이 정말 그 멤버인지 알 수 없다(§9.1). 그래서 총무에게 원문을 지금 계좌와 나란히 보여 주고, 예금주가 바뀌거나 요청이 두 건 이상이면 경고하며, 본인에게 확인하라고 안내한다.
+- 취소는 요청한 기기에서만 된다. 저장소를 지웠거나 다른 기기로 들어왔으면 총무가 거절해야 한다.
+
+## 14. 총무의 승인 요청 알림 (Web Push, 마이그레이션 0009)
+
+참여자가 총무의 확인이 필요한 것을 올리면 총무가 알림을 켠 기기로 Web Push를 보낸다. VAPID 시크릿 세 개(`DEPLOY_0C.md` §5.7)가 모두 있을 때만 켜진다. 하나라도 없거나 모양이 틀리면 방 조회에 `push`가 없고, 화면은 설정을 숨기며, 발송하지 않는다. `CLIENT_VERSION`은 바꾸지 않았다. 앱 안의 대기 건수 안내는 알림과 상관없이 그대로다.
+
+### 14.1 저장
+
+- `push_subscriptions(subscription_id, room_id, endpoint, p256dh, auth, created_at, updated_at)`. `UNIQUE (room_id, endpoint)`라 한 기기는 방마다 한 줄이다. 한 기기가 여러 방의 총무면 방마다 따로 켠다.
+- `subscription_id`는 켤 때마다 서버가 새로 만든다. 같은 기기가 다시 켜면 줄은 그대로이고 ID와 키가 바뀐다. 그래서 옛 구독의 만료 정리가 방금 켠 구독을 지우지 못한다.
+- 방 삭제와 만료 정리는 CASCADE와 `trimRoom`이, **총무 링크 재발급**은 같은 batch에서 방의 구독을 모두 지운다. 초대 링크만 재발급하면 남는다.
+
+### 14.2 API
+
+- `GET /:roomId`의 `push: { enabled: true, public_key }`. 방장키이고 서버가 알림을 보낼 수 있을 때만 있다. 구독의 주소와 키는 어떤 API도 돌려주지 않는다.
+- 켜기와 끄기는 `commitWrite`를 거치며 확정된 방에서도 된다. `audit_logs`에는 `push_subscription.upsert`, `push_subscription.delete`와 무작위 ID만 남는다.
+- 켜기: 시크릿이 없으면 503 `PUSH_DISABLED`. 방당 5대(`MAX_PUSH_SUBSCRIPTIONS`)를 넘으면 409 `PUSH_SUBSCRIPTION_LIMIT`이다. 오래된 기기를 몰래 밀어내면 그 기기의 화면은 켜진 것으로 보이는데 알림이 오지 않으므로, 바꾸지 않고 거부한다. 못 쓰게 된 구독은 다음 발송 때 410으로 정리된다.
+- 끄기: 이미 지워진 구독이어도 200이다. 시크릿을 지운 뒤에도 끌 수 있다.
+- **주소 검사**(400 `PUSH_ENDPOINT_INVALID`): 서버가 그 주소로 요청을 보내므로 내부 주소를 막는다(SSRF). `https`, 기본 포트, 이름 있는 공개 호스트만 받는다. IP 주소는 사설 대역이 아니어도(IPv6, 10진수·16진수 표기 포함) 받지 않고, `localhost`, 점 없는 이름, `.local`·`.internal` 같은 내부용 이름, 계정 정보·포트·`#`이 있는 주소, 정규화하면 달라지는 주소를 거부한다. 발송할 때는 리디렉션을 따라가지 않는다. `p256dh`는 P-256 곡선 위의 점인지, `auth`는 16바이트인지 확인한다.
+
+### 14.3 발송 (`src/worker/push.ts`)
+
+| 언제 | 제목 | 본문 |
+| --- | --- | --- |
+| 초대키로 만든 지출이 `pending`으로 저장됨 | 지출 승인 요청 | 방에서 지출을 확인하고 승인해 주세요. |
+| 초대키로 계좌 요청을 만듦 | 계좌 등록 요청 | 방에서 계좌를 확인하고 승인해 주세요. |
+| 초대키로 `pending` 송금을 기록함 | 송금 확인 요청 | 방에서 송금 기록을 확인해 주세요. |
+
+- iOS 의 홈 화면 앱은 알림에 `from DutchDay` 를 따로 붙이므로 제목에는 앱 이름을 넣지 않는다. 내용을 읽지 못하면 Service Worker 는 '확인 요청' · '방에서 요청을 확인해 주세요.' 를 띄운다.
+- 내용은 `{ title, body, url: '/#/room/<방 ID>', tag: '<종류>:<방 ID>' }`뿐이다. 이름, 금액, 계좌, 방 이름, 키를 넣지 않는다. 내용은 암호화되므로 푸시 서비스는 방 ID도 볼 수 없다.
+- `commitWrite`가 처음 커밋에 성공한 뒤에만 `ctx.waitUntil`로 보낸다. 재시도(`replayed: true`)와 거부된 쓰기에는 보내지 않는다. 응답은 발송을 기다리지 않는다.
+- 지출이 승인 대기인지는 커밋 시점의 방 설정이 정하므로, 구독을 읽는 쿼리에서 저장된 `approval_status`를 확인한다.
+- 의존성 없이 Web Crypto만 쓴다. VAPID(RFC 8292)는 ES256 JWT이며 한 번 보내는 동안 같은 푸시 서비스에는 같은 서명을 쓴다. 본문은 RFC 8291(`aes128gcm`)로 구독마다 새 키 쌍과 솔트로 암호화한다. 테스트가 RFC의 예제와 같은 바이트가 나오는지 확인한다.
+- 404·410이면 그 구독 행을 지운다. 이 정리는 방의 내용이 아니므로 `commitWrite`를 거치지 않고 `revision`도 올리지 않는다. 다른 실패는 다시 보내지 않고 로그에 `{"event":"push_error","code":"HTTP_403"}`처럼 코드만 남긴다.
+- CPU: 로컬 workerd에서 서로 다른 푸시 서비스의 구독 5개를 보내는 데(서명 5번, 암호화 5번) 약 1ms였다(2026-12-26). 무료 플랜의 상한은 요청당 10ms이고 동시 연결은 6개다. 시크릿을 등록한 뒤 Dashboard에서 다시 확인한다.
+
+### 14.4 화면과 Service Worker
+
+- Service Worker는 `generateSW`를 그대로 쓰고 `workbox.importScripts`로 `public/push-sw.js`만 더했다. `/sw.js` 주소, `prompt` 갱신, `SKIP_WAITING`, `/api/*` `NetworkOnly`, CSP는 그대로다. `injectManifest`로 바꿀 필요가 없었다.
+- 같은 방의 같은 종류는 `tag`로 겹쳐 알림 하나만 보인다. 누르면 그 방을 보고 있는 탭을 앞으로 가져오고, 없으면 방 주소를 새로 연다. 키는 그 기기에 저장된 것을 쓴다.
+- 브라우저의 구독은 방과 상관없이 하나뿐이라, 켠 방은 `dutchday:push:v1`에 총무 키와 구독 주소로 만든 해시로 적는다. 구독이 있고 허용돼 있고 이 값이 맞을 때만 켜진 것으로 보인다. 총무 링크를 재발급했거나 브라우저가 구독을 바꿨으면 꺼진 것으로 보이고 다시 켜면 된다.
+- 끄거나, 방을 삭제하거나, 홈의 목록에서 지우면 그 방의 구독을 지운다. 켠 방이 더 없으면 브라우저의 구독도 끝낸다. '이 기기 데이터 지우기'는 브라우저의 구독을 끝내고, 서버의 행은 다음 발송 때 410으로 정리된다.
+- 푸시를 지원하지 않는 브라우저(iOS의 일반 Safari, 인앱 브라우저)에는 스위치 대신 홈 화면에 추가하라고 안내한다.
+
+### 14.5 한계
+
+- 알림이 온다는 보장은 없다. 기기의 절전, 방해 금지, 푸시 서비스의 사정으로 늦거나 오지 않을 수 있다. 하루가 지나면 버려진다.
+- 브라우저가 스스로 구독을 바꾸면(`pushsubscriptionchange`) Service Worker에는 총무 키가 없어 다시 등록하지 못한다. 설정에서 다시 켜야 한다.
+- 초대 링크를 가진 사람이 요청을 많이 올리면 알림도 그만큼 간다(접속 대역당 분당 120회 안). 총무는 알림을 끄거나 초대 링크를 재발급한다.

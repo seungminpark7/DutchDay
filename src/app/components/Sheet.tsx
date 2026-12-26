@@ -32,6 +32,24 @@ function watchViewport(onChange: () => void): () => void {
   };
 }
 
+let locks = 0;
+let unlockedOverflow = '';
+
+/**
+ * 시트가 하나라도 열려 있으면 뒤의 화면을 스크롤하지 못하게 한다. 겹친 시트가 한꺼번에 사라지면 정리하는
+ * 순서가 여는 순서와 같아서, 시트마다 이전 값을 되돌리면 'hidden' 이 남는다. 그래서 세어 둔다.
+ */
+function lockScroll(): () => void {
+  const { style } = document.body;
+  if (locks === 0) unlockedOverflow = style.overflow;
+  locks += 1;
+  style.overflow = 'hidden';
+  return () => {
+    locks -= 1;
+    if (locks === 0) style.overflow = unlockedOverflow;
+  };
+}
+
 /** 닫는 움직임의 길이. styles.css 의 sheet-out 과 같다. */
 const CLOSE_MS = 210;
 
@@ -84,10 +102,9 @@ export function Sheet({
     const previous = document.activeElement;
     // autoFocus 가 이미 잡은 입력은 건드리지 않는다.
     if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
-    const { overflow } = document.body.style;
-    document.body.style.overflow = 'hidden';
+    const unlock = lockScroll();
     return () => {
-      document.body.style.overflow = overflow;
+      unlock();
       if (previous instanceof HTMLElement) previous.focus();
     };
   }, []);

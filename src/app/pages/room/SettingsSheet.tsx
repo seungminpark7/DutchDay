@@ -1,6 +1,6 @@
 /** 방 설정. 총무 권한이 없으면 읽기·복사 항목만 보인다. 앱 안에 관리자 기능은 없다. */
-import { useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '../../../lib/api';
 import type { PatchRoomBody } from '../../../lib/api-types';
@@ -14,7 +14,7 @@ import { publishSteps } from '../../../lib/publish';
 import { MAX_MEMBERS } from '../../../lib/quick';
 import { reissueKeys } from '../../../lib/reissue';
 import type { ReissueTarget } from '../../../lib/reissue';
-import { isPending } from '../../../lib/room-view';
+import { activeMembers, isPending } from '../../../lib/room-view';
 import { textProblem, textProblemMessage, TITLE_MAX } from '../../../lib/text';
 import { ConfirmButton } from '../../components/Confirm';
 import { CopyButton } from '../../components/CopyButton';
@@ -24,16 +24,26 @@ import { Button, ErrorText, Segmented, Switch, TextInput } from '../../component
 import { useAccount, useRoomSave } from '../../hooks';
 import { useGoHome } from '../../go-home';
 import { leaveSheetHistory, replaceSheetUrl } from '../../sheet-history';
-import { api, appUrl, reissues, rooms, storage } from '../../services';
+import { api, appUrl, push, reissues, rooms, storage } from '../../services';
 import { showToast } from '../../toasts';
+import { AccountRequestSheet } from './AccountRequestSheet';
 import { MemberSettings } from './MemberSettings';
+import { PushSettings } from './PushSettings';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  children,
+  ref,
+}: {
+  title: string;
+  children: ReactNode;
+  ref?: Ref<HTMLElement>;
+}) {
   return (
-    <section aria-label={title} className="flex flex-col gap-3 border-t border-line pt-3">
+    <section ref={ref} aria-label={title} className="flex flex-col gap-3 border-t border-line pt-3">
       <h3 className="font-bold">{title}</h3>
       {children}
     </section>
@@ -220,7 +230,9 @@ function LinkSection({ session }: { session: RoomSession }) {
           )}
           <ConfirmButton
             disabled={busy}
-            question="초대 링크를 새로 만들면 지금 링크로는 들어올 수 없어요. 만들까요?"
+            question={`초대 링크를 새로 만들면 지금 링크로는 들어올 수 없어요.${
+              view.account_requests?.length ? ' 승인을 기다리는 계좌 요청도 지워져요.' : ''
+            } 만들까요?`}
             confirmLabel="새로 만들기"
             onConfirm={() => void reissue('invite')}
           >
@@ -232,7 +244,7 @@ function LinkSection({ session }: { session: RoomSession }) {
               inAccount
                 ? '새 총무 링크가 내 계정에 자동 저장돼요.'
                 : '만든 뒤 꼭 다시 보관해 주세요.'
-            }`}
+            }${view.push ? ' 켜 둔 승인 요청 알림은 모든 기기에서 꺼져요.' : ''}`}
             confirmLabel="새로 만들기"
             onConfirm={() => void reissue('host')}
           >
@@ -282,8 +294,8 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
   return (
     <>
       <p className="text-sm text-sub">
-        같은 참여자와 설정으로 새 방을 만들어요. 계좌, 카카오페이 링크, 회비와 송금 기록, 승인 대기
-        지출은 옮기지 않아요.
+        같은 참여자와 설정으로 새 방을 만들어요. 계좌, 카카오페이 링크, 계좌 요청, 회비와 송금 기록,
+        승인 대기 지출은 옮기지 않아요.
       </p>
       {plan === null ? (
         <>
@@ -331,6 +343,7 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
         return;
       }
     }
+    void push.roomDeleted(roomId);
     rooms.remove(roomId);
     reissues.remove(roomId);
     createExpenseDrafts(storage, roomId).clearAll();
@@ -358,103 +371,147 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
 
 export function SettingsSheet({
   session,
+  atMembers = false,
   onClose,
   onPickName,
   onImport,
 }: {
   session: RoomSession;
+  /** 계좌 요청 안내에서 열면 '참여자와 계좌'부터 보인다. */
+  atMembers?: boolean;
   onClose: () => void;
   onPickName: () => void;
   onImport: () => void;
 }) {
   const { view, isHost } = session;
-  const { room } = view;
+  const { room, account_requests: requests } = view;
   const roomWrite = useWrite(session);
   // RoomForm 은 저장하면 새 버전으로 다시 만들어지므로 결과는 여기서 들고 있는다.
   const [roomSaved, setRoomSaved] = useState(false);
   const signedIn = useAccount().username !== null;
+  /** 계좌 요청 시트를 연 참여자. */
+  const [requesting, setRequesting] = useState<string | null>(null);
+  const requester = activeMembers(view.members).find((item) => item.member_id === requesting);
+  const membersSection = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // scrollIntoView 는 올라오는 중인 시트를 따라 뒤의 화면까지 움직일 수 있어 시트 안만 옮긴다.
+    const section = membersSection.current;
+    const scroller = section?.closest('.overflow-y-auto');
+    if (!atMembers || !section || !scroller) return;
+    scroller.scrollTop +=
+      section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  }, [atMembers]);
   return (
-    <Sheet title="설정" onClose={onClose}>
-      <Button onClick={onPickName}>내 이름 바꾸기</Button>
-      {!isHost && (
-        <p className="text-sm text-sub">
-          방 설정, 참여자와 계좌, 정산 확정, 삭제는 총무 링크를 가진 사람만 할 수 있어요.
-        </p>
-      )}
-      {isHost && (
-        <Section title="방 설정">
-          <RoomForm
-            key={room.version}
-            session={session}
-            write={roomWrite}
-            saved={roomSaved}
-            onSaved={setRoomSaved}
-          />
+    <>
+      <Sheet title="설정" onClose={onClose}>
+        <Button onClick={onPickName}>내 이름 바꾸기</Button>
+        {!isHost && (
+          <p className="text-sm text-sub">
+            방 설정, 참여자 관리, 정산 확정, 삭제는 총무 링크를 가진 사람만 할 수 있어요.
+            {requests && ' 내 계좌는 아래에서 총무에게 요청해 등록하거나 바꿀 수 있어요.'}
+          </p>
+        )}
+        {isHost && (
+          <Section title="방 설정">
+            <RoomForm
+              key={room.version}
+              session={session}
+              write={roomWrite}
+              saved={roomSaved}
+              onSaved={setRoomSaved}
+            />
+          </Section>
+        )}
+        {isHost && view.push?.enabled && (
+          <Section title="승인 요청 알림">
+            <PushSettings session={session} publicKey={view.push.public_key} />
+          </Section>
+        )}
+        <Section title="참여자와 계좌" ref={membersSection}>
+          <MemberSettings session={session} onPickName={onPickName} onRequest={setRequesting} />
         </Section>
-      )}
-      <Section title="참여자와 계좌">
-        <MemberSettings session={session} />
-      </Section>
-      <Section title="지출 한꺼번에 넣기">
-        <p className="text-sm text-sub">
-          카드 내역이나 직접 정리한 엑셀·CSV 파일에서 지출을 골라 넣어요.
-        </p>
-        <Button disabled={room.is_locked} onClick={onImport}>
-          엑셀 · CSV 파일로 넣기
-        </Button>
-      </Section>
-      <Section title="링크">
-        <LinkSection session={session} />
-      </Section>
-      {isHost && (
-        <Section title="새 방으로 복사">
-          <CloneSection session={session} />
+        <Section title="지출 한꺼번에 넣기">
+          <p className="text-sm text-sub">
+            카드 내역이나 직접 정리한 엑셀·CSV 파일에서 지출을 골라 넣어요.
+          </p>
+          <Button disabled={room.is_locked} onClick={onImport}>
+            엑셀 · CSV 파일로 넣기
+          </Button>
         </Section>
+        <Section title="링크">
+          <LinkSection session={session} />
+        </Section>
+        {isHost && (
+          <Section title="새 방으로 복사">
+            <CloneSection session={session} />
+          </Section>
+        )}
+        <Section title="개인정보 안내">
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-sub">
+            <li>방 이름, 닉네임, 지출, 계좌 정보, 카카오페이 링크는 서버에 저장돼요.</li>
+            <li>
+              초대 링크를 가진 사람은 송금 화면에서 받는 사람의 전체 계좌번호와 카카오페이 링크를 볼
+              수 있어요.
+            </li>
+            {requests && (
+              <li>
+                참여자가 보낸 계좌 요청의 전체 계좌번호와 카카오페이 링크는 총무만 볼 수 있어요.
+                승인, 거절, 취소하면 요청은 바로 지워져요.
+              </li>
+            )}
+            {isHost && view.push?.enabled && (
+              <li>
+                승인 요청 알림을 켜면 이 브라우저의 알림 주소를 서버에 저장해요. 알림에는 방 이름,
+                이름, 금액, 계좌를 넣지 않아요. 끄거나 총무 링크를 새로 만들면 바로 지워져요.
+              </li>
+            )}
+            {signedIn ? (
+              <>
+                <li>
+                  저장한 계좌(최대 5개), 자주 쓰는 참여자, 새 방 기본 설정, 내 Gemini API 키, 최근
+                  방 목록은 내 계정에 암호화해 저장해요.
+                </li>
+                <li>
+                  로그인한 동안 계좌와 참여자는 이 브라우저에 남기지 않아요. 계정을 삭제하면 계정에
+                  저장한 것은 바로 지워져요.
+                </li>
+              </>
+            ) : (
+              <>
+                <li>
+                  &lsquo;이 기기에 계좌 저장하기&rsquo;를 켜고 저장한 계좌(최대 5개)와 자주 쓰는
+                  참여자는 이 기기의 브라우저에 저장해요. 언제든 지울 수 있어요.
+                </li>
+                <li>
+                  로그인(선택)하면 계좌, 자주 쓰는 참여자, 새 방 기본 설정, 내 Gemini API 키, 최근
+                  방 목록을 계정에 암호화해 저장해요.
+                </li>
+                <li>
+                  이때 계좌와 참여자는 브라우저 대신 계정에만 저장해요. 계정을 삭제하면 계정에
+                  저장한 것은 바로 지워져요.
+                </li>
+              </>
+            )}
+            <li>
+              문제를 확인할 수 있게 변경 시각과 종류만 남겨요. 이름, 금액, 계좌는 남기지 않아요.
+            </li>
+            <li>
+              열린 방은 마지막 기록 후 90일, 확정한 방은 확정 후 30일이 지나면 삭제 대상이 돼요.
+            </li>
+            <li>삭제한 방의 데이터는 서버 백업에 최대 7일간 남아 있다가 완전히 지워져요.</li>
+          </ul>
+          {isHost && <DeleteSection session={session} />}
+        </Section>
+      </Sheet>
+      {requester && !isHost && (
+        // 방을 새로 읽어도 적던 내용이 남도록 version 을 key 에 넣지 않는다.
+        <AccountRequestSheet
+          key={requester.member_id}
+          session={session}
+          member={requester}
+          onClose={() => setRequesting(null)}
+        />
       )}
-      <Section title="개인정보 안내">
-        <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-sub">
-          <li>방 이름, 닉네임, 지출, 계좌 정보, 카카오페이 링크는 서버에 저장돼요.</li>
-          <li>
-            초대 링크를 가진 사람은 송금 화면에서 받는 사람의 전체 계좌번호와 카카오페이 링크를 볼
-            수 있어요.
-          </li>
-          {signedIn ? (
-            <>
-              <li>
-                저장한 계좌(최대 5개), 자주 쓰는 참여자, 새 방 기본 설정, 내 Gemini API 키, 최근 방
-                목록은 내 계정에 암호화해 저장해요.
-              </li>
-              <li>
-                로그인한 동안 계좌와 참여자는 이 브라우저에 남기지 않아요. 계정을 삭제하면 계정에
-                저장한 것은 바로 지워져요.
-              </li>
-            </>
-          ) : (
-            <>
-              <li>
-                &lsquo;이 기기에 계좌 저장하기&rsquo;를 켜고 저장한 계좌(최대 5개)와 자주 쓰는
-                참여자는 이 기기의 브라우저에 저장해요. 언제든 지울 수 있어요.
-              </li>
-              <li>
-                로그인(선택)하면 계좌, 자주 쓰는 참여자, 새 방 기본 설정, 내 Gemini API 키, 최근 방
-                목록을 계정에 암호화해 저장해요.
-              </li>
-              <li>
-                이때 계좌와 참여자는 브라우저 대신 계정에만 저장해요. 계정을 삭제하면 계정에 저장한
-                것은 바로 지워져요.
-              </li>
-            </>
-          )}
-          <li>
-            문제를 확인할 수 있게 변경 시각과 종류만 남겨요. 이름, 금액, 계좌는 남기지 않아요.
-          </li>
-          <li>
-            열린 방은 마지막 기록 후 90일, 확정한 방은 확정 후 30일이 지나면 삭제 대상이 돼요.
-          </li>
-          <li>삭제한 방의 데이터는 서버 백업에 최대 7일간 남아 있다가 완전히 지워져요.</li>
-        </ul>
-        {isHost && <DeleteSection session={session} />}
-      </Section>
-    </Sheet>
+    </>
   );
 }

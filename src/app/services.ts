@@ -3,6 +3,7 @@ import { createAccountSync } from '../lib/account-sync';
 import { createApiClient } from '../lib/api';
 import { createGeminiKey } from '../lib/gemini-key-store';
 import { createOcrCode } from '../lib/ocr-code';
+import { createPushMarks } from '../lib/push-marks';
 import { createRecentRooms } from '../lib/recent-rooms';
 import { createReissueStore } from '../lib/reissue';
 import { createPendingLinks } from '../lib/room-access';
@@ -11,6 +12,7 @@ import { createSavedAccounts } from '../lib/saved-account';
 import { createJsonStorage } from '../lib/storage';
 import type { KeyValueStore } from '../lib/storage';
 import { createInstallFlow } from './install';
+import { createPushControl } from './push';
 import { browserUpgradeFlow } from './upgrade';
 
 function browserStore(pick: () => KeyValueStore): KeyValueStore | null {
@@ -33,6 +35,8 @@ export const pendingLinks = createPendingLinks(tabStorage);
 const upgrade = browserUpgradeFlow(() => storage.isPersistent());
 export const api = createApiClient(undefined, { onUpgradeRequired: () => void upgrade() });
 
+export const push = createPushControl(api, createPushMarks(storage));
+
 const hasSession = (): boolean => document.cookie.split('; ').includes(`${SIGNED_IN_COOKIE}=1`);
 export const savedAccounts = createSavedAccounts(storage, api, hasSession);
 export const people = createPeople(storage, api, hasSession);
@@ -53,6 +57,7 @@ export const account = createAccountSync({
     document.cookie = `${SIGNED_IN_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
   },
   wipe: () => {
+    void push.forgetDevice();
     storage.clear();
     tabStorage.clear();
   },

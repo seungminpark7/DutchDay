@@ -33,7 +33,7 @@ type Overlay =
   | { type: 'expense'; target: string }
   | { type: 'batch'; batch: AutoBatch }
   | { type: 'transfer'; from: string; to: string }
-  | { type: 'settings' }
+  | { type: 'settings'; atMembers?: boolean }
   | { type: 'name' }
   | { type: 'record' }
   | { type: 'import' }
@@ -107,6 +107,7 @@ function Room({ roomId }: { roomId: string }) {
 
   const ready = state.status === 'ready' ? state : null;
   const members = ready?.view.members ?? [];
+  const requestCount = ready?.view.account_requests?.length ?? 0;
   // 총무 링크가 계정에 남는 총무에게는, 지출을 적기 시작하면 안내를 더 보이지 않는다. 지출을 지워도
   // 되살아나지 않게 저장이 끝나면 적어 둔다. 링크를 직접 보관해야 하면 '보관했어요'를 누를 때까지 둔다.
   const save = useRoomSave(roomId);
@@ -200,6 +201,20 @@ function Room({ roomId }: { roomId: string }) {
               </p>
             )}
             {notice && <Toast notice={notice} onClose={() => setNotice(null)} />}
+            {ready.isHost && requestCount > 0 && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl bg-card p-4">
+                <p role="status" className="min-w-0 font-semibold text-accent">
+                  계좌 요청 {requestCount}건이 승인을 기다려요.
+                </p>
+                <Button
+                  className="shrink-0 whitespace-nowrap"
+                  aria-label="계좌 요청 확인하기"
+                  onClick={() => setOverlay({ type: 'settings', atMembers: true })}
+                >
+                  확인하기
+                </Button>
+              </div>
+            )}
             {keyGuide && !autoHide && (
               <KeyGuide
                 roomId={roomId}
@@ -295,6 +310,7 @@ function Room({ roomId }: { roomId: string }) {
       {session && open?.type === 'settings' && (
         <SettingsSheet
           session={session}
+          atMembers={open.atMembers === true}
           onClose={close}
           onPickName={() => setOverlay({ type: 'name' })}
           onImport={() => setOverlay({ type: 'import' })}

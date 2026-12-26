@@ -11,6 +11,7 @@ import {
   openTab,
   registerHostAccount,
   FAKE_ACCOUNT,
+  watchErrors,
 } from './helpers';
 
 test.use({ serviceWorkers: 'allow' });
@@ -143,4 +144,22 @@ test('390px: 새 버전 안내의 업데이트 버튼은 한 줄이고, 누르�
   await button.click();
   await reloaded;
   await expect.poll(() => controller(page)).toContain('/sw.js?next');
+});
+
+test('푸시 알림 처리를 더한 sw.js 가 그대로 등록되고, 그 파일에는 캐시와 요청 처리가 없다', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await control(page);
+  const worker = await page.request.get('/sw.js');
+  expect(worker.headers()['content-security-policy']).toContain("script-src 'self'");
+  const text = await worker.text();
+  expect(text).toContain('importScripts("/push-sw.js")');
+  expect(text).toContain('NetworkOnly');
+  expect(text).toContain('SKIP_WAITING');
+  const handler = await page.request.get('/push-sw.js');
+  expect(handler.headers()['content-type']).toContain('javascript');
+  expect(await handler.text()).not.toMatch(/\bcaches\b|\bfetch\b|skipWaiting/);
+  await expectNoApiCache(page);
+  expect(errors).toEqual([]);
 });

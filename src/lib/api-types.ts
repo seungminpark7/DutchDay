@@ -211,6 +211,61 @@ export interface SettlementView {
   transfers: PlanLineView[];
 }
 
+/** 총무의 승인을 기다리는 계좌 요청의 요약. 총무와 요청한 기기에만 온다. null 인 쪽은 요청에 없다. */
+export interface AccountRequestView {
+  request_id: string;
+  member_id: string;
+  bank_name: string | null;
+  account_no_masked: string | null;
+  account_holder: string | null;
+  has_kakaopay: boolean;
+  /** 이 기기에서 보낸 요청. 참여자는 이것만 취소할 수 있다. */
+  is_mine: boolean;
+  created_at: number;
+}
+
+/** 계좌와 카카오페이 링크의 원문. 없는 값은 null. */
+export interface AccountOriginal {
+  bank_name: string | null;
+  account_no: string | null;
+  account_holder: string | null;
+  kakaopay_link: string | null;
+}
+
+/** 총무가 승인하기 전에 견줘 보는 원문. */
+export interface AccountRequestDetail extends AccountOriginal {
+  request_id: string;
+  member_id: string;
+  /** 승인할 때 그대로 돌려보낸다. 그사이 참여자 정보가 바뀌었으면 거부된다. */
+  member_version: number;
+  created_at: number;
+  /** 지금 방에 등록된 계좌. */
+  current: AccountOriginal;
+}
+
+/** GET /api/rooms/:roomId/account-requests. 총무 전용이며 전체 계좌번호가 있으므로 메모리에만 둔다. */
+export interface AccountRequestsView {
+  room_id: string;
+  revision: number;
+  requests: AccountRequestDetail[];
+}
+
+/** 계좌와 카카오페이 링크 중 하나 이상. 빼면 그대로 둔다. 지우기는 요청할 수 없다. */
+export interface CreateAccountRequestBody {
+  request_id: string;
+  member_id: string;
+  bank?: BankBody;
+  kakaopay_link?: string;
+}
+
+/** 승인 요청 알림을 받을 이 브라우저의 구독. 두 키는 패딩 없는 base64url 이다. */
+export interface PushSubscriptionBody {
+  /** 푸시 서비스의 https 주소. */
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
 /** GET /api/rooms/:roomId 중 화면이 쓰는 필드. */
 export interface RoomView {
   room: {
@@ -231,6 +286,8 @@ export interface RoomView {
   members: RoomMember[];
   expenses: RoomExpense[];
   transfers: RoomTransfer[];
+  /** 이 항목이 생기기 전의 서버는 보내지 않는다. 없으면 계좌 요청 기능을 숨긴다. */
+  account_requests?: AccountRequestView[];
   settlement: SettlementView;
   /** 서버에 영수증 인식 키가 있는지. 없거나 false 면 촬영 버튼을 숨긴다. */
   ocr_enabled?: boolean;
@@ -238,6 +295,8 @@ export interface RoomView {
   voice_enabled?: boolean;
   /** 영수증 인식에 사용 코드가 필요한지. */
   ocr_requires_code?: boolean;
+  /** 총무에게만, 알림을 보낼 수 있는 서버에서만 온다. 없으면 승인 요청 알림을 숨긴다. */
+  push?: { enabled: boolean; public_key: string };
 }
 
 export interface ReceiptItem {

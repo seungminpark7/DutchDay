@@ -3,6 +3,7 @@ import type { Credential } from './auth';
 import { sha256Hex } from './crypto';
 import { badRequest, HttpError, json } from './http';
 import { ACTIVE_TTL_MS, OCR_LIMITS } from './limits';
+import type { PushKind } from './push';
 import type { RoomRow, WriteOpRow } from './rows';
 import { asToken } from './validate';
 
@@ -18,6 +19,8 @@ export interface WriteContext {
   readonly credential: Credential;
   readonly headers: Headers;
   readonly op: WriteOp;
+  /** 커밋한 뒤 총무에게 알린다. 응답을 기다리게 하지 않는다. 알림을 꺼 둔 서버에는 없다. */
+  readonly notify?: ((kind: PushKind, entityId: string) => void) | undefined;
 }
 
 export interface WriteOp {
@@ -51,7 +54,13 @@ export type AuditAction =
   | 'expense.approve'
   | 'transfer.create'
   | 'transfer.confirm'
-  | 'transfer.cancel';
+  | 'transfer.cancel'
+  | 'account_request.create'
+  | 'account_request.approve'
+  | 'account_request.reject'
+  | 'account_request.cancel'
+  | 'push_subscription.upsert'
+  | 'push_subscription.delete';
 
 export interface WritePlan {
   readonly action: AuditAction;
@@ -68,6 +77,8 @@ export interface WritePlan {
   };
   /** rooms 갱신 다음에 실행할 문장. */
   readonly statements: readonly D1PreparedStatement[];
+  /** 총무의 확인이 필요한 쓰기면 알림의 종류. 처음 커밋했을 때만 보내고 재시도에는 보내지 않는다. */
+  readonly notify?: PushKind | undefined;
 }
 
 export async function readWriteOp(request: Request, body: string, salt = ''): Promise<WriteOp> {
@@ -248,6 +259,7 @@ export async function commitWrite(context: WriteContext, plan: WritePlan): Promi
   } catch (error) {
     return explainFailure(error, context, plan, conditions);
   }
+  if (plan.notify) context.notify?.(plan.notify, plan.entityId);
   const updated = results[1]?.results[0] as Pick<RoomRow, 'version' | 'revision'>;
   return writeResponse(op, plan.entityId, plan.baseVersion, updated, false);
 }

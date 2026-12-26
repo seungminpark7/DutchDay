@@ -41,8 +41,8 @@ export default defineConfig({
       `node -e "require('fs').rmSync('${STATE}',{recursive:true,force:true})"`,
       'npm run build',
       `npx --no-install wrangler d1 migrations apply DB --local --persist-to ${STATE}`,
-      // 개발자의 .dev.vars 에 OCR 키가 있어도 E2E 는 키 없는 서버로 돌고 외부 API 를 부르지 않는다.
-      `npx --no-install wrangler dev --ip 127.0.0.1 --port ${PORT} --persist-to ${STATE} --var GEMINI_API_KEY:`,
+      // 개발자의 .dev.vars 에 OCR·푸시 키가 있어도 E2E 는 키 없는 서버로 돌고 외부 API 를 부르지 않는다.
+      `npx --no-install wrangler dev --ip 127.0.0.1 --port ${PORT} --persist-to ${STATE} --var GEMINI_API_KEY: --var VAPID_PRIVATE_KEY:`,
     ].join(' && '),
     url: `http://127.0.0.1:${PORT}`,
     timeout: 120_000,

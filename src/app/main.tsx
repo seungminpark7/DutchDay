@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { captureRoomLink } from '../lib/links';
 import { App } from './App';
+import { followNotifications } from './push';
 import { account, pendingLinks } from './services';
 import './styles.css';
 
@@ -11,6 +12,8 @@ const capture = (): void => captureRoomLink(window, (link) => pendingLinks.put(l
 capture();
 window.addEventListener('popstate', capture);
 window.addEventListener('hashchange', capture);
+
+followNotifications();
 
 // 로그인하지 않았으면 아무 요청도 하지 않는다. 다른 기기에서 바꾼 것은 앱을 다시 볼 때 받는다.
 account.refresh();

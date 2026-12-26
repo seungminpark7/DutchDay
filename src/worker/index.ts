@@ -1,16 +1,24 @@
 import { authenticate, authorHash } from './auth';
-import type { Need } from './auth';
+import type { Need, ReadInput } from './auth';
 import { clientOf } from './client';
 import { limit } from './env';
 import type { Env } from './env';
 import { errorCode, errorResponse, HttpError, parseJson, rateLimited, readBody } from './http';
 import { MIN_CLIENT_VERSION } from './limits';
 import { purgeExpired, recordPurgeFailure } from './purge';
+import { sendPush, vapidOf } from './push';
 import type { RoomRow, WriteOpRow } from './rows';
+import {
+  approveAccountRequest,
+  createAccountRequest,
+  getAccountRequests,
+  removeAccountRequest,
+} from './routes/account-requests';
 import { createExpense, deleteExpense, patchExpense } from './routes/expenses';
 import { lockRoom, unlockRoom } from './routes/lock';
 import { addMember, patchMember, removeMember } from './routes/members';
 import { handleAccount } from './routes/account';
+import { deletePushSubscription, putPushSubscription } from './routes/push-subscriptions';
 import { ocrStatus, scanReceipt, scanReceiptWithoutRoom, verifyAccessCode } from './routes/receipt';
 import {
   createRoom,
@@ -38,14 +46,21 @@ interface WriteRoute {
     body: unknown;
     id: string;
     state: RoomState;
+    env: Env;
   }) => Promise<Response>;
 }
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
-const READS: Record<string, (state: RoomState, env: Env, author: string | null) => Response> = {
-  '': getRoom,
-  '/transfer-sheet': getTransferSheet,
+interface ReadRoute {
+  readonly need: Need;
+  readonly run: (input: ReadInput) => Response;
+}
+
+const READS: Record<string, ReadRoute> = {
+  '': { need: 'member', run: getRoom },
+  '/transfer-sheet': { need: 'member', run: getTransferSheet },
+  '/account-requests': { need: 'host', run: getAccountRequests },
 };
 
 /** 키: 메서드 + 방 이하 경로. `:id` 는 하위 항목 ID 하나와 대응한다. */
@@ -105,6 +120,33 @@ const WRITES: Record<string, WriteRoute> = {
     state: true,
     run: ({ context, body, state }) => createTransfer(context, body, state),
   },
+  'POST /account-requests': {
+    need: 'member',
+    body: true,
+    run: ({ context, body }) => createAccountRequest(context, body),
+  },
+  'PATCH /account-requests/:id': {
+    need: 'host',
+    body: true,
+    run: ({ context, body, id }) => approveAccountRequest(context, body, id),
+  },
+  // 총무의 거절과 요청한 기기의 취소. 어느 쪽인지는 removeAccountRequest 가 키로 가린다.
+  'DELETE /account-requests/:id': {
+    need: 'member',
+    body: false,
+    run: ({ context, id }) => removeAccountRequest(context, id),
+  },
+  'POST /push-subscriptions': {
+    need: 'host',
+    body: true,
+    run: ({ context, body, env }) => putPushSubscription(context, body, env),
+  },
+  // 구독의 주소가 길고 비밀에 가까워 경로 대신 본문으로 받는다.
+  'DELETE /push-subscriptions': {
+    need: 'host',
+    body: true,
+    run: ({ context, body }) => deletePushSubscription(context, body),
+  },
   // 확인과 확인 취소는 방장키가 필요하다. 상태에 따라 다르므로 patchTransfer 가 검사한다.
   'PATCH /transfers/:id': {
     need: 'member',
@@ -128,7 +170,15 @@ function notFound(): HttpError {
   return new HttpError(404, 'NOT_FOUND', '없는 경로입니다.');
 }
 
-async function handleApi(request: Request, env: Env, now: number): Promise<Response> {
+/** 응답을 보낸 뒤에도 이어서 할 일. 테스트에서는 없을 수 있고, 없으면 알림을 보내지 않는다. */
+type Background = Pick<ExecutionContext, 'waitUntil'> | undefined;
+
+async function handleApi(
+  request: Request,
+  env: Env,
+  now: number,
+  background: Background,
+): Promise<Response> {
   const { pathname } = new URL(request.url);
   const method = request.method as Method;
   const client = clientOf(request);
@@ -205,8 +255,8 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
   if (method === 'GET' && read) {
     const state = await loadState(env.DB, roomId);
     if (!state || state.room.expires_at <= now) throw roomNotFound();
-    await authenticate(request, state.room, 'member');
-    return read(state, env, await authorHash(request));
+    const credential = await authenticate(request, state.room, read.need);
+    return read.run({ state, env, credential, author: await authorHash(request) });
   }
   if (!write) {
     const allowed = (['POST', 'PATCH', 'DELETE'] as const).filter(
@@ -216,17 +266,19 @@ async function handleApi(request: Request, env: Env, now: number): Promise<Respo
     if (allowed.length === 0) throw notFound();
     return methodNotAllowed(allowed);
   }
-  return handleWrite(request, env.DB, now, roomId, id, write);
+  return handleWrite(request, env, now, background, roomId, id, write);
 }
 
 async function handleWrite(
   request: Request,
-  db: D1Database,
+  env: Env,
   now: number,
+  background: Background,
   roomId: string,
   id: string,
   route: WriteRoute,
 ): Promise<Response> {
+  const { DB: db } = env;
   const text = await readBody(request);
   const op = await readWriteOp(request, text);
   const [roomResult, opResult] = await db.batch<unknown>([
@@ -246,8 +298,22 @@ async function handleWrite(
     state = await loadState(db, roomId);
     if (!state) throw roomNotFound();
   }
-  const context: WriteContext = { db, now, room, credential, headers: request.headers, op };
-  return route.run({ context, body, id, state: state as RoomState });
+  const vapid = vapidOf(env);
+  const context: WriteContext = {
+    db,
+    now,
+    room,
+    credential,
+    headers: request.headers,
+    op,
+    // commitWrite 가 커밋에 성공한 뒤에만 부른다. 발송의 성공과 실패는 응답과 관계없다.
+    notify:
+      vapid && background
+        ? (kind, entityId) =>
+            background.waitUntil(sendPush(db, vapid, { kind, roomId, entityId }, now))
+        : undefined,
+  };
+  return route.run({ context, body, id, state: state as RoomState, env });
 }
 
 function methodNotAllowed(allowed: readonly string[]): Response {
@@ -263,11 +329,11 @@ function log(event: string, error: unknown): void {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: Background): Promise<Response> {
     try {
       // 정적 자산에 없는 경로도 여기로 온다. SPA 폴백 없이 404 를 돌려준다.
       if (!new URL(request.url).pathname.startsWith('/api/')) throw notFound();
-      return await handleApi(request, env, Date.now());
+      return await handleApi(request, env, Date.now(), ctx);
     } catch (error) {
       if (error instanceof HttpError) return errorResponse(error);
       log('api_error', error);

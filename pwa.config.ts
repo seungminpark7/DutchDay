@@ -19,6 +19,8 @@ export const pwaOptions: Partial<VitePWAOptions> = {
     ],
   },
   workbox: {
+    // 푸시 알림 처리만 더한다. 미리 내려받는 목록에도 들어 있어 이 파일만 바뀌어도 sw.js 가 달라진다.
+    importScripts: ['/push-sw.js'],
     globPatterns: ['**/*.{js,css,html,png,webmanifest}'],
     // 화면이 쓰지 않는 심볼 원본은 미리 내려받지 않는다. 홈의 로고는 오프라인에서도 보여야 한다.
     globIgnores: ['dutchday-symbol-transparent.png'],

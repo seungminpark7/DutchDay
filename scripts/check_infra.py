@@ -20,19 +20,20 @@ UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PLACEHOLDER_PREFIX = "00000000-0000-4000-8000-"
 # 운영 조회 SQL 에 나오면 안 되는 컬럼.
 PRIVATE_COLUMNS = (
-    "room_id member_id expense_id transfer_id snapshot_id op_id entity_id title name memo "
+    "room_id member_id expense_id transfer_id snapshot_id request_id op_id entity_id title name memo "
     "bank_name account_no account_holder account_updated_at round_label "
     "kakaopay_link kakaopay_updated_at "
     "invite_key_hash host_key_hash request_hash "
     "user_id username password_salt password_verifier data_key token_hash sealed subject "
     "recovery_code_hash recovery_data_key author_key_hash call_id client_key "
+    "subscription_id endpoint p256dh auth "
     "host_member_id from_member_id to_member_id payer_id balances_json plan_json"
 ).split()
 # 관리자 Worker 의 소스에 나오면 안 되는 컬럼. 이름, 방 제목, 아이디는 볼 수 있다.
 ADMIN_PRIVATE_COLUMNS = (
     "account_no account_holder bank_name kakaopay_link sealed data_key password_salt "
     "password_verifier token_hash invite_key_hash host_key_hash recovery_code_hash "
-    "recovery_data_key author_key_hash"
+    "recovery_data_key author_key_hash endpoint p256dh"
 ).split()
 WRITE_SQL = re.compile(
     r"\b(INSERT\s+(OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM"

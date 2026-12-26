@@ -426,6 +426,8 @@ export async function createExpense(context: WriteContext, body: unknown): Promi
       },
     ],
     room: { set: 'share_row_count = share_row_count + ?', params: [shares.length + payers.length] },
+    // 승인 대기로 저장됐는지는 보내기 직전에 확인한다(push.ts).
+    notify: isHost ? undefined : 'expense',
     statements: [
       db
         .prepare(

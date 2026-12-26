@@ -1,23 +1,25 @@
 /**
- * 참여자와 계좌 관리. 총무만 고칠 수 있고, 참여자는 읽기만 한다.
+ * 참여자와 계좌 관리. 총무만 고칠 수 있고, 참여자는 읽거나 자기 계좌를 총무에게 요청한다.
  * 한 사람은 한 줄이고, 고치는 항목은 '관리'로 한 번에 한 사람만 펼친다.
  * 계좌번호 입력값은 컴포넌트 상태에만 둔다. '계좌 저장하기'를 켜고 저장한 때만 기기(로그인했으면 계정)에 남긴다.
  */
 import { useState } from 'react';
-import type { PatchMemberBody, RoomMember } from '../../../lib/api-types';
-import { accountProblem, BANKS, HOLDER_MAX } from '../../../lib/banks';
+import type { RoomKeys } from '../../../lib/api';
+import type { AccountRequestView, PatchMemberBody, RoomMember } from '../../../lib/api-types';
+import { accountProblem } from '../../../lib/banks';
 import { formatWon } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
 import { nameProblem } from '../../../lib/quick';
-import { isKakaoPayLink } from '../../../lib/kakaopay';
+import { isKakaoPayLink, KAKAO_LINK_PROBLEM } from '../../../lib/kakaopay';
 import { ONE_PORTION, portionLabel, PORTIONS } from '../../../lib/expense-form';
 import { withHonorific } from '../../../lib/names';
 import { ALIAS_MAX, MAX_SAVED_ACCOUNTS } from '../../../lib/preset-limits';
 import { activeMembers, isPending, poolOf } from '../../../lib/room-view';
 import { aliasProblem, memberAccountPatch, putAccount } from '../../../lib/saved-account';
 import { NAME_MAX } from '../../../lib/text';
-import type { SavedAccount, SavedAccounts } from '../../../lib/saved-account';
+import type { AccountDetails, SavedAccount, SavedAccounts } from '../../../lib/saved-account';
+import { AccountFields } from '../../components/AccountFields';
 import { ConfirmButton } from '../../components/Confirm';
 import { NameAdder } from '../../components/NameAdder';
 import { SavedAccountList } from '../../components/SavedAccountList';
@@ -25,10 +27,13 @@ import { Button, Checkbox, ErrorText, SelectInput, TextInput, Won } from '../../
 import { failureMessage, useAccount, usePresets } from '../../hooks';
 import { api, savedAccounts } from '../../services';
 import { showToast } from '../../toasts';
+import { accountSummary, requestLabel, requestSummary } from './account-text';
+import { AccountRequestReview } from './AccountRequestReview';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
+import { useOriginals } from './useOriginals';
 
-const KAKAO_PROBLEM = 'https://qr.kakaopay.com/ 으로 시작하는 링크만 넣을 수 있어요.';
+const loadRequests = (roomId: string, keys: RoomKeys) => api.getAccountRequests(roomId, keys);
 
 function AccountForm({
   session,
@@ -43,10 +48,12 @@ function AccountForm({
   onDone: () => void;
 }) {
   const { roomId, keys } = session;
-  const [bank, setBank] = useState(member.bank?.bank_name ?? '');
-  const [accountNo, setAccountNo] = useState('');
-  const [holder, setHolder] = useState(member.bank?.account_holder ?? '');
-  const [link, setLink] = useState('');
+  const [form, setForm] = useState<AccountDetails>({
+    bank: member.bank?.bank_name ?? '',
+    accountNo: '',
+    holder: member.bank?.account_holder ?? '',
+    kakaopayLink: '',
+  });
   const [remember, setRemember] = useState(false);
   const [alias, setAlias] = useState('');
   const [isDefault, setIsDefault] = useState(false);
@@ -54,6 +61,11 @@ function AccountForm({
   const [loadedId, setLoadedId] = useState<string | undefined>();
   const presets = usePresets(savedAccounts);
   const signedIn = useAccount().username !== null;
+
+  const change = (next: Partial<AccountDetails>): void => {
+    setError(null);
+    setForm((now) => ({ ...now, ...next }));
+  };
 
   const patch = (value: PatchMemberBody, onSaved?: () => void): void => {
     void run(() =>
@@ -73,23 +85,23 @@ function AccountForm({
 
   const save = (): void => {
     const account = {
-      bank,
-      accountNo: accountNo.trim(),
-      holder: holder.trim(),
-      kakaopayLink: link.trim(),
+      bank: form.bank,
+      accountNo: form.accountNo.trim(),
+      holder: form.holder.trim(),
+      kakaopayLink: form.kakaopayLink.trim(),
     };
     if (account.kakaopayLink !== '' && !isKakaoPayLink(account.kakaopayLink)) {
-      return setError(KAKAO_PROBLEM);
+      return setError(KAKAO_LINK_PROBLEM);
     }
     // 계좌 칸을 건드리지 않았으면 카카오페이 링크만 바꾼다. 가려진 계좌번호를 다시 적게 하지 않는다.
     const accountUntouched =
       account.accountNo === '' &&
-      bank === (member.bank?.bank_name ?? '') &&
-      holder === (member.bank?.account_holder ?? '');
+      form.bank === (member.bank?.bank_name ?? '') &&
+      form.holder === (member.bank?.account_holder ?? '');
     if (accountUntouched && account.kakaopayLink !== '' && !remember) {
       return patch({ kakaopay_link: account.kakaopayLink });
     }
-    const problem = accountProblem({ bank, accountNo, holder });
+    const problem = accountProblem(form);
     if (problem) return setError(problem);
     const keep = (now: SavedAccounts): SavedAccounts =>
       putAccount(now, { ...account, id: loadedId, alias, ...(isDefault && { isDefault }) });
@@ -105,7 +117,11 @@ function AccountForm({
     }
     patch(
       {
-        bank: { bank_name: bank, account_no: account.accountNo, account_holder: account.holder },
+        bank: {
+          bank_name: account.bank,
+          account_no: account.accountNo,
+          account_holder: account.holder,
+        },
         ...(account.kakaopayLink !== '' && { kakaopay_link: account.kakaopayLink }),
       },
       // 방에 저장된 뒤에만, 켠 사람만 남긴다.
@@ -122,11 +138,8 @@ function AccountForm({
 
   /** 폼만 채운다. 저장은 확인하고 직접 누른다. */
   const load = (saved: SavedAccount): void => {
-    setError(null);
-    setBank(saved.bank);
-    setAccountNo(saved.accountNo);
-    setHolder(saved.holder);
-    setLink(saved.kakaopayLink);
+    const { bank, accountNo, holder, kakaopayLink } = saved;
+    change({ bank, accountNo, holder, kakaopayLink });
     setAlias(saved.alias);
     setIsDefault(saved.isDefault);
     setLoadedId(saved.id);
@@ -142,39 +155,11 @@ function AccountForm({
           if (id === loadedId) setLoadedId(undefined);
         }}
       />
-      <SelectInput label="은행" value={bank} onChange={(event) => setBank(event.target.value)}>
-        <option value="">골라 주세요</option>
-        {BANKS.map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
-      </SelectInput>
-      <TextInput
-        label="계좌번호"
-        inputMode="numeric"
-        placeholder={member.bank ? '새 번호를 다시 입력' : '숫자만 또는 하이픈 포함'}
-        value={accountNo}
-        onChange={(event) => setAccountNo(event.target.value)}
-      />
-      <TextInput
-        label="예금주"
-        maxLength={HOLDER_MAX}
-        value={holder}
-        onChange={(event) => setHolder(event.target.value)}
-      />
-      <TextInput
-        label="카카오페이 송금 링크 (선택)"
-        type="url"
-        inputMode="url"
-        placeholder={
-          member.has_kakaopay ? '바꾸려면 새 링크 붙여넣기' : 'https://qr.kakaopay.com/…'
-        }
-        value={link}
-        onChange={(event) => {
-          setError(null);
-          setLink(event.target.value);
-        }}
+      <AccountFields
+        value={form}
+        onChange={change}
+        {...(member.bank && { accountPlaceholder: '새 번호를 다시 입력' })}
+        {...(member.has_kakaopay && { linkPlaceholder: '바꾸려면 새 링크 붙여넣기' })}
       />
       <p className="text-sm text-sub">
         카카오페이의 내 송금 코드에서 링크를 복사해 붙여넣어 주세요. 링크만 저장해도 돼요.
@@ -352,7 +337,52 @@ function RatioForm({
   );
 }
 
-export function MemberSettings({ session }: { session: RoomSession }) {
+/** 이 기기에서 보내 승인을 기다리는 요청과 취소 버튼. */
+function MyRequest({
+  request,
+  busy,
+  onCancel,
+}: {
+  request: AccountRequestView;
+  busy: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+      <p className="text-sm">
+        <span className="mr-2 inline-block rounded-full bg-accent px-2 py-0.5 text-xs font-bold whitespace-nowrap text-white">
+          승인 대기
+        </span>
+        <span className="font-semibold wrap-anywhere">{requestSummary(request)}</span>
+      </p>
+      <ConfirmButton
+        variant="danger"
+        className="border border-line bg-card"
+        disabled={busy}
+        question="보낸 계좌 요청을 취소할까요?"
+        confirmLabel="요청 취소하기"
+        cancelLabel="그대로 두기"
+        onConfirm={onCancel}
+      >
+        요청 취소
+      </ConfirmButton>
+      <p className="text-sm text-sub">
+        이 기기에서만 취소할 수 있어요. 안 되면 총무에게 거절을 부탁하세요.
+      </p>
+    </div>
+  );
+}
+
+export function MemberSettings({
+  session,
+  onPickName,
+  onRequest,
+}: {
+  session: RoomSession;
+  onPickName: () => void;
+  /** 참여자가 자기 계좌를 총무에게 보내는 시트를 연다. */
+  onRequest: (memberId: string) => void;
+}) {
   const { roomId, view, keys, isHost, me } = session;
   const { room, members, transfers, settlement } = view;
   const waiting = view.expenses.filter(isPending);
@@ -361,6 +391,12 @@ export function MemberSettings({ session }: { session: RoomSession }) {
   const account = useWrite(session);
   const ratio = useWrite(session);
   const quickFill = useWrite(session);
+  const requestWrite = useWrite(session);
+  /** 마지막으로 계좌 요청을 처리한 사람. 요청이 사라진 뒤에도 그 줄에 까닭을 보인다. */
+  const [handled, setHandled] = useState('');
+  /** 옛 서버는 이 항목을 보내지 않는다. 그때는 계좌 요청을 모두 숨긴다. */
+  const requests = view.account_requests;
+  const originals = useOriginals(session, isHost && (requests?.length ?? 0) > 0, loadRequests);
   const mine = usePresets(savedAccounts).value[0];
   /** 펼친 사람과, 그 카드 안에서 연 폼. */
   const [open, setOpen] = useState<{ id: string; form: 'account' | 'ratio' | null } | null>(null);
@@ -396,8 +432,17 @@ export function MemberSettings({ session }: { session: RoomSession }) {
 
   return (
     <div className="flex flex-col gap-3">
+      {requests && !isHost && me === '' && (
+        <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+          <p className="text-sm">내 이름을 고르면 총무에게 내 계좌를 보낼 수 있어요.</p>
+          <Button onClick={onPickName}>내 이름 고르기</Button>
+        </div>
+      )}
       <ul className="flex flex-col gap-3">
         {active.map((member) => {
+          const memberRequests =
+            requests?.filter((item) => item.member_id === member.member_id) ?? [];
+          const mineSent = isHost ? undefined : memberRequests.find((item) => item.is_mine);
           const net =
             settlement.balances.find((row) => row.member_id === member.member_id)?.raw_net_krw ?? 0;
           const pending = transfers.some(
@@ -434,10 +479,9 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                   {/* 길면 계좌 쪽을 줄이고 분담 비율은 남긴다. */}
                   <span className="flex text-sm text-sub">
                     <span className="truncate">
-                      {member.bank
-                        ? `${member.bank.bank_name} ${member.bank.account_no_masked} · ${member.bank.account_holder}`
-                        : '계좌 없음'}
-                      {member.has_kakaopay && ' · 카카오페이'}
+                      {member.bank ? '' : '계좌 없음'}
+                      {!member.bank && member.has_kakaopay && ' · '}
+                      {accountSummary(member)}
                     </span>
                     {member.default_weight !== ONE_PORTION && (
                       <span className="shrink-0 whitespace-pre">
@@ -457,6 +501,41 @@ export function MemberSettings({ session }: { session: RoomSession }) {
                   </Button>
                 )}
               </div>
+              {requests && !isHost && member.member_id === me && !member.is_host && !mineSent && (
+                <Button onClick={() => onRequest(member.member_id)}>{requestLabel(member)}</Button>
+              )}
+              {mineSent && (
+                <MyRequest
+                  request={mineSent}
+                  busy={requestWrite.busy}
+                  onCancel={() => {
+                    setHandled(member.member_id);
+                    void requestWrite
+                      .run(() =>
+                        api.removeAccountRequest(roomId, mineSent.request_id, keys, createToken()),
+                      )
+                      .then((ok) => {
+                        if (ok) showToast('계좌 요청을 취소했어요.');
+                      });
+                  }}
+                />
+              )}
+              {isHost && memberRequests.length > 0 && (
+                <AccountRequestReview
+                  session={session}
+                  member={member}
+                  requests={memberRequests}
+                  originals={originals}
+                  write={{
+                    ...requestWrite,
+                    run: (work) => {
+                      setHandled(member.member_id);
+                      return requestWrite.run(work);
+                    },
+                  }}
+                />
+              )}
+              {handled === member.member_id && <ErrorText>{requestWrite.error}</ErrorText>}
               {expanded && (
                 <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
                   {!locked && (

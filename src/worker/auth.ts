@@ -1,6 +1,8 @@
 import { constantTimeEqual, sha256Hex } from './crypto';
+import type { Env } from './env';
 import { HttpError } from './http';
 import type { RoomRow } from './rows';
+import type { RoomState } from './state';
 import { isToken } from './validate';
 
 export const INVITE_KEY_HEADER = 'X-Invite-Key';
@@ -16,13 +18,22 @@ export interface Credential {
   readonly hash: string;
 }
 
+/** 조회 하나에 넘기는 값. 총무에게만 줄 것이 있으므로 어떤 키로 인증했는지 함께 넘긴다. */
+export interface ReadInput {
+  readonly state: RoomState;
+  readonly env: Env;
+  readonly credential: Credential;
+  /** 요청한 기기의 키 해시. 자기가 올린 지출과 계좌 요청을 알아본다. */
+  readonly author: string | null;
+}
+
 export function hostKeyRequired(): HttpError {
   return new HttpError(403, 'HOST_KEY_REQUIRED', '총무만 할 수 있어요. 총무 링크로 들어와 주세요.');
 }
 
 export const isHostCredential = ({ column }: Credential): boolean => column === 'host_key_hash';
 
-/** 지출을 올린 기기의 키 해시. 키를 보내지 않았거나 모양이 틀리면 null. */
+/** 지출이나 계좌 요청을 올린 기기의 키 해시. 키를 보내지 않았거나 모양이 틀리면 null. */
 export async function authorHash({ headers }: Pick<Request, 'headers'>): Promise<string | null> {
   const key = headers.get(AUTHOR_KEY_HEADER);
   return isToken(key) ? sha256Hex(key) : null;
