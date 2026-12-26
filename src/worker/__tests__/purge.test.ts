@@ -1,7 +1,13 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import worker from '../index';
-import { PURGE_GRACE_MS, PURGE_LEASE_MS, PURGE_ROW_BUDGET, purgeExpired } from '../purge';
-import { createHarness, newId, RoomClient } from './harness';
+import {
+  PURGE_GRACE_MS,
+  PURGE_LEASE_MS,
+  PURGE_MIN_BATCH,
+  PURGE_ROW_BUDGET,
+  purgeExpired,
+} from '../purge';
+import { createHarness, FAKE_ACCOUNT, newId, RoomClient } from './harness';
 import type { Harness } from './harness';
 
 let h: Harness;
@@ -13,6 +19,9 @@ afterAll(() => h.dispose());
 beforeEach(async () => {
   await h.db.batch([
     h.db.prepare('DELETE FROM rooms'),
+    h.db.prepare('DELETE FROM users'),
+    h.db.prepare('DELETE FROM login_attempts'),
+    h.db.prepare('DELETE FROM ocr_calls'),
     h.db.prepare("UPDATE system_meta SET lease_until = 0 WHERE key = 'purge'"),
   ]);
 });
@@ -25,6 +34,7 @@ const CHILD_TABLES = [
   'transfers',
   'member_account_requests',
   'push_subscriptions',
+  'user_rooms',
   'settlement_snapshots',
   'audit_logs',
   'write_ops',
@@ -188,6 +198,117 @@ it('예산보다 큰 방도 회당 5,000행씩 줄어 결국 지워진다', asyn
   }
   expect((await purgeExpired(h.db, now)).deletedRooms).toBe(1);
   expect(await totalRows()).toBe(0);
+});
+
+/** 계정 n 개. 방을 주면 모두 그 방을 목록에 담고, 끝난 세션도 하나씩 갖는다. */
+async function fillUsers(n: number, client?: RoomClient): Promise<void> {
+  const statements = [
+    h.db
+      .prepare(
+        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+         INSERT INTO users (user_id, username, password_salt, password_iterations,
+           password_verifier, data_key, created_at)
+         SELECT 'u' || i, 'user_' || i, 's', 1000, printf('%064d', i), 'k', 1 FROM s`,
+      )
+      .bind(n),
+    h.db.prepare(
+      `INSERT INTO user_sessions SELECT password_verifier, user_id, 'k', 1, rowid FROM (
+         SELECT password_verifier, user_id, ROW_NUMBER() OVER () AS rowid FROM users)`,
+    ),
+  ];
+  if (client) {
+    statements.push(
+      h.db
+        .prepare("INSERT INTO user_rooms SELECT user_id, ?, 'sealed', 1 FROM users")
+        .bind(client.roomId),
+    );
+  }
+  await h.db.batch(statements);
+}
+
+it('계정이 담아 둔 행이 예산보다 많은 방에서 멈추지 않고 뒤의 만료 방까지 지운다', async () => {
+  let now = Date.now();
+  const popular = await RoomClient.create(h.env);
+  await fillUsers(PURGE_ROW_BUDGET + 300, popular);
+  await expire(popular, 1);
+  const waiting = await RoomClient.create(h.env);
+  expect((await waiting.setAccount(1, FAKE_ACCOUNT)).status).toBe(200);
+  expect((await waiting.requestAccount(2)).status).toBe(201);
+  await expire(waiting, 2);
+
+  const before = await totalRows();
+  const first = await purgeExpired(h.db, now);
+  expect(first).toMatchObject({ deletedRooms: 0, deletedRows: PURGE_ROW_BUDGET });
+  expect(before - (await totalRows())).toBe(PURGE_ROW_BUDGET);
+  now += PURGE_LEASE_MS;
+  expect((await purgeExpired(h.db, now)).deletedRooms).toBe(2);
+  expect(await totalRows()).toBe(0);
+  // 계정 자체는 방과 상관없이 남는다.
+  expect(await count('users')).toBe(PURGE_ROW_BUDGET + 300);
+});
+
+it('나눠 지울 때 방에 딸린 모든 테이블을 비운다(멤버와 유효 스냅샷은 방과 함께)', async () => {
+  const { results } = await h.db
+    .prepare(
+      `SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
+       WHERE m.type = 'table' AND m.name <> 'rooms' AND c.name = 'room_id' ORDER BY m.name`,
+    )
+    .all();
+  expect(results.map(({ name }) => name)).toEqual([...CHILD_TABLES].sort());
+
+  const client = await RoomClient.create(h.env, 10);
+  await client.addTransfer(client.members[1] as string, client.members[0] as string, 1_000);
+  await client.lock();
+  await fillUsers(20, client);
+  await fill(client, 10, PURGE_ROW_BUDGET);
+  await expire(client, 1);
+  // op 기록이 가장 많아 예산이 거기서 끝난다. 두 번째 실행 전에는 방이 남아 있다.
+  await purgeExpired(h.db, Date.now());
+  for (const table of ['expenses', 'expense_shares', 'transfers', 'user_rooms', 'audit_logs']) {
+    expect(await count(table), table).toBe(0);
+  }
+  expect(await count('rooms')).toBe(1);
+});
+
+const HOUR_MS = 60 * 60 * 1000;
+async function fillAttemptsAndOcr(n: number, now: number): Promise<void> {
+  const series = 'WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?1)';
+  await h.db.batch([
+    h.db.prepare(`${series} INSERT INTO login_attempts SELECT 'a' || i, 1, i FROM s`).bind(n),
+    h.db
+      .prepare(`${series} INSERT INTO ocr_calls SELECT 'o' || i, 'ocr:x', ?2 + i FROM s`)
+      .bind(n, now - 48 * HOUR_MS),
+  ]);
+}
+
+it('방을 지우고 남은 예산만큼 세션·로그인 시도·인식 기록을 한 번에 지운다', async () => {
+  const now = Date.now();
+  await fillUsers(1_000);
+  await fillAttemptsAndOcr(1_500, now);
+  await h.db
+    .prepare("INSERT INTO login_attempts VALUES ('live', 1, ?)")
+    .bind(now + 1)
+    .run();
+  const { rowsWritten } = await purgeExpired(h.db, now);
+  expect(await count('user_sessions')).toBe(0);
+  expect(await count('login_attempts')).toBe(1);
+  expect(await count('ocr_calls')).toBe(0);
+  expect(rowsWritten).toBeLessThanOrEqual(30_000);
+});
+
+it('합계가 남은 예산을 넘으면 나눠 지우고, 방이 예산을 다 써도 표마다 조금씩은 지운다', async () => {
+  const now = Date.now();
+  await fillAttemptsAndOcr(4_000, now);
+  await purgeExpired(h.db, now);
+  expect(await count('login_attempts')).toBe(0);
+  expect(await count('ocr_calls')).toBe(4_000 - (PURGE_ROW_BUDGET - 4_000));
+
+  const client = await RoomClient.create(h.env);
+  await fill(client, 1, PURGE_ROW_BUDGET);
+  await expire(client, 1);
+  const { deletedRows } = await purgeExpired(h.db, now + PURGE_LEASE_MS);
+  expect(deletedRows).toBe(PURGE_ROW_BUDGET);
+  expect(await count('ocr_calls')).toBe(3_000 - PURGE_MIN_BATCH);
 });
 
 it.each([

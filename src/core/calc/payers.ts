@@ -1,5 +1,6 @@
 import { CalcError } from './errors';
 import type { MemberId, Payer } from './types';
+import { assertMemberId } from './validate';
 
 /**
  * 누가 얼마를 냈는지. payers 가 없으면 payerId 가 전액을 냈다(docs/RULES.md §2.2).
@@ -10,6 +11,7 @@ export function resolvePayers(
   payerId: MemberId,
   payers?: readonly Payer[],
 ): readonly Payer[] {
+  assertMemberId(payerId);
   if (payers === undefined) return [{ memberId: payerId, amountKrw }];
   if (payers.length < 2) {
     throw new CalcError(
@@ -17,6 +19,7 @@ export function resolvePayers(
       `복수 결제자는 2명 이상이어야 합니다: ${payers.length}명`,
     );
   }
+  for (const { memberId } of payers) assertMemberId(memberId);
   const ids = new Set(payers.map((payer) => payer.memberId));
   if (ids.size !== payers.length) {
     throw new CalcError('PAYER_DUPLICATED', '결제자가 중복되었습니다.');

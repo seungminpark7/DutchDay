@@ -42,15 +42,20 @@ export function assertMember(ids: { has(id: MemberId): boolean }, id: MemberId):
   }
 }
 
+/** 타입이 지켜지지 않은 입력(JSON 등)도 거부한다. */
+export function assertMemberId(id: unknown): asserts id is MemberId {
+  if (typeof id !== 'string' || id === '') {
+    throw new CalcError('MEMBER_ID_INVALID', 'member_id 는 빈 값이 아닌 문자열이어야 합니다.');
+  }
+}
+
 /** 멤버 목록을 검증하고 방장 ID 를 돌려준다. */
 export function requireHost(members: readonly Member[]): MemberId {
   const seen = new Set<MemberId>();
   let hostId: MemberId | undefined;
   let hostCount = 0;
   for (const { memberId, isHost } of members) {
-    if (typeof memberId !== 'string' || memberId === '') {
-      throw new CalcError('MEMBER_ID_INVALID', 'member_id 는 빈 값이 아닌 문자열이어야 합니다.');
-    }
+    assertMemberId(memberId);
     if (seen.has(memberId)) {
       throw new CalcError('MEMBER_DUPLICATED', `member_id 가 중복되었습니다: ${memberId}`);
     }
@@ -65,12 +70,13 @@ export function requireHost(members: readonly Member[]): MemberId {
   return hostId;
 }
 
-/** 잔액 목록이 정수이고 ID 가 고유하며 합계가 0 인지 확인한다. */
+/** 잔액 목록이 정수이고 ID 가 고유하며 합계가 0 이고 총액 상한 안인지 확인한다. */
 export function assertBalances(balances: readonly NetBalance[]): void {
   const seen = new Set<MemberId>();
   let sum = 0n;
   let credit = 0n;
   for (const { memberId, net } of balances) {
+    assertMemberId(memberId);
     if (seen.has(memberId)) {
       throw new CalcError('MEMBER_DUPLICATED', `member_id 가 중복되었습니다: ${memberId}`);
     }
@@ -82,7 +88,7 @@ export function assertBalances(balances: readonly NetBalance[]): void {
     if (net > 0) credit += BigInt(net);
   }
   if (sum !== 0n) throw new CalcError('BALANCE_NOT_ZERO_SUM', `잔액 합계가 ${sum}원입니다.`);
-  if (credit > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new CalcError('TOTAL_OVERFLOW', '잔액 합계가 계산 가능한 범위를 넘었습니다.');
+  if (credit > BigInt(MAX_TOTAL_KRW)) {
+    throw new CalcError('TOTAL_OVERFLOW', `잔액 합계가 상한 ${MAX_TOTAL_KRW}원을 넘었습니다.`);
   }
 }

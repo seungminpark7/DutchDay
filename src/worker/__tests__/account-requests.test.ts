@@ -472,6 +472,60 @@ describe('방의 다른 기능과 함께', () => {
     expect((await memberRow(client, 1))?.account_no).toBeNull();
   });
 
+  it('총무를 넘기면 새 총무의 요청만 지운다. 옛 총무의 요청은 그 뒤로 받는다', async () => {
+    const client = await RoomClient.create(h.env);
+    const gone = await client.requestAccount(1, { bank: BANK });
+    await client.requestAccount(1, { kakaopay_link: LINK });
+    const kept = await client.requestAccount(2, { bank: BANK });
+    const delegated = await client.call('PATCH', '', {
+      key: 'host',
+      version: 1,
+      body: { host_member_id: client.members[1] },
+    });
+    expect(delegated.status).toBe(200);
+    expect(await listFor(client, null)).toMatchObject([{ request_id: kept.requestId }]);
+    expect(outcome(await approve(client, gone.requestId, 2))).toEqual([
+      409,
+      'ACCOUNT_REQUEST_CHANGED',
+    ]);
+    expect((await memberRow(client, 1))?.account_no).toBeNull();
+    expect(outcome(await client.requestAccount(1))).toEqual([409, 'ACCOUNT_REQUEST_HOST_MEMBER']);
+    expect((await client.requestAccount(0)).status).toBe(201);
+    expect((await approve(client, kept.requestId)).status).toBe(200);
+  });
+
+  it('총무를 넘기지 못하면 요청도 그대로다', async () => {
+    const client = await RoomClient.create(h.env);
+    await client.requestAccount(1);
+    const reply = await client.call('PATCH', '', {
+      key: 'host',
+      version: 9,
+      body: { host_member_id: client.members[1] },
+    });
+    expect(outcome(reply)).toEqual([409, 'VERSION_CONFLICT']);
+    expect(await waiting(client)).toBe(1);
+  });
+
+  it('총무의 요청이 남아 있어도 승인은 거부하고 거절은 된다', async () => {
+    const client = await RoomClient.create(h.env);
+    const requestId = newId('request');
+    // 이 규칙이 생기기 전에 위임한 방에 남은 요청. API 로는 만들 수 없다.
+    await h.db
+      .prepare(
+        `INSERT INTO member_account_requests (request_id, room_id, member_id, bank_name, account_no,
+           account_holder, author_key_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+      )
+      .bind(
+        ...[requestId, client.roomId, client.members[0]],
+        ...[BANK.bank_name, BANK.account_no, BANK.account_holder, 'a'.repeat(64)],
+      )
+      .run();
+    expect(outcome(await approve(client, requestId))).toEqual([409, 'ACCOUNT_REQUEST_HOST_MEMBER']);
+    expect(await memberRow(client, 0)).toMatchObject({ account_no: null, version: 1 });
+    expect(await waiting(client)).toBe(1);
+    expect((await remove(client, requestId, null)).status).toBe(200);
+  });
+
   it('초대 링크를 재발급하면 모두 지우고, 총무 링크만 재발급하면 남긴다', async () => {
     const client = await RoomClient.create(h.env);
     const other = await RoomClient.create(h.env);
@@ -496,17 +550,6 @@ describe('방의 다른 기능과 함께', () => {
     client.inviteKey = newInvite;
     expect((await client.requestAccount(1)).status).toBe(201);
     expect(oldInvite).not.toBe(newInvite);
-  });
-
-  it('총무를 넘겨받은 사람에게 온 요청은 총무가 승인하거나 거절할 수 있다', async () => {
-    const client = await RoomClient.create(h.env);
-    const { requestId } = await client.requestAccount(1, { bank: BANK });
-    await client.call('PATCH', '', {
-      key: 'host',
-      version: 1,
-      body: { host_member_id: client.members[1] },
-    });
-    expect((await approve(client, requestId, 2)).status).toBe(200);
   });
 
   it('옛 화면의 방 조회에는 필드 하나만 늘고, 버전이 낮으면 지금처럼 426 이다', async () => {

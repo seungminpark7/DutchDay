@@ -29,6 +29,9 @@ jobs:
       - name: Secret and account pattern scan
         run: python3 -I scripts/scan_secrets.py
 
+      - name: Deploy preflight (infra and placeholder D1 check)
+        run: python3 scripts/check_infra.py --deploy
+
       - name: Install dependencies
         run: npm ci
 

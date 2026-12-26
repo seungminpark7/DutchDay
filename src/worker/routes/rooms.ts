@@ -96,7 +96,7 @@ export async function createRoom(
       insertOp(
         db,
         op,
-        { roomId, entityId: roomId, baseVersion: 0, now },
+        { roomId, entity: `room:${roomId}`, baseVersion: 0, now },
         'SELECT NOT EXISTS (SELECT 1 FROM rooms WHERE room_id = ?)',
         [roomId],
       ),
@@ -361,6 +361,10 @@ export async function patchRoom(context: WriteContext, body: unknown): Promise<R
           `UPDATE members SET is_host = 1, version = version + 1
            WHERE room_id = ? AND member_id = ? AND is_host = 0`,
         )
+        .bind(room.room_id, newHostId),
+      // 총무의 계좌는 요청으로 바꿀 수 없다. 총무가 되기 전에 받은 요청이 남아 승인되지 않게 한다.
+      db
+        .prepare('DELETE FROM member_account_requests WHERE room_id = ? AND member_id = ?')
         .bind(room.room_id, newHostId),
     );
   }

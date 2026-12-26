@@ -1,9 +1,10 @@
 import { CalcError } from './errors';
 import type { MemberId, Share, Split } from './types';
-import { assertExpenseAmount, compareId, isNonNegativeInteger } from './validate';
+import { assertExpenseAmount, assertMemberId, compareId, isNonNegativeInteger } from './validate';
 
 function assertUniqueMembers(ids: readonly MemberId[]): void {
   if (ids.length === 0) throw new CalcError('SPLIT_EMPTY', '분담자가 없습니다.');
+  ids.forEach((id) => assertMemberId(id));
   if (new Set(ids).size !== ids.length) {
     throw new CalcError('SPLIT_MEMBER_DUPLICATED', '분담자가 중복되었습니다.');
   }

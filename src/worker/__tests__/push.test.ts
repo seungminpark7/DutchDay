@@ -3,10 +3,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { fromBase64Url, toBase64Url } from '../crypto';
 import type { Env } from '../env';
 import { MAX_PUSH_SUBSCRIPTIONS } from '../limits';
-import { encryptPayload, messageFor, vapidOf } from '../push';
+import { encryptPayload, messageFor, vapidOf, vapidSigningKey } from '../push';
 import type { PushKind } from '../push';
 import { createHarness, FAKE_ACCOUNT, newId, RoomClient, settle, TEST_DATE } from './harness';
 import type { CallOptions, Harness, Reply } from './harness';
+import { isPushEndpoint } from '../validate';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const ECDSA = { name: 'ECDSA', namedCurve: 'P-256' };
@@ -111,7 +112,7 @@ async function decrypt(body: Uint8Array, keys: CryptoKeyPair, auth: Uint8Array):
   return new TextDecoder().decode(plain.slice(0, -1));
 }
 
-async function newDevice(host = 'push.example.com'): Promise<Device> {
+async function newDevice(host = 'web.push.apple.com'): Promise<Device> {
   const keys = (await crypto.subtle.generateKey(ECDH, true, ['deriveBits'])) as CryptoKeyPair;
   const auth = crypto.getRandomValues(new Uint8Array(16));
   return {
@@ -200,7 +201,7 @@ describe('본문 암호화와 서명', () => {
 
   it('VAPID: 같은 푸시 서비스에는 같은 서명을 쓰고, 공개키로 확인된다', async () => {
     const client = await RoomClient.create(env);
-    const devices = [await newDevice(), await newDevice(), await newDevice('other.example.net')];
+    const devices = [await newDevice(), await newDevice(), await newDevice('fcm.googleapis.com')];
     for (const { body } of devices) expect((await subscribe(client, body)).status).toBe(201);
     const sign = vi.spyOn(crypto.subtle, 'sign');
     const before = Math.floor(Date.now() / 1000);
@@ -256,6 +257,57 @@ describe('설정과 방 조회', () => {
         expect(vapidOf({ ...env, [name]: value }), `${name}=${value}`).toBeNull();
       }
     }
+  });
+
+  it('공개키의 첫 바이트가 0x04 가 아니면 꺼진다', () => {
+    const point = fromBase64Url(env.VAPID_PUBLIC_KEY as string);
+    // 87자이고 'B' 로 시작하는 0x05~0x07 과, 압축한 점의 0x02·0x03.
+    for (const first of [0, 2, 3, 5, 6, 7]) {
+      const publicKey = toBase64Url(new Uint8Array([first, ...point.slice(1)]));
+      expect(vapidOf({ ...env, VAPID_PUBLIC_KEY: publicKey }), String(first)).toBeNull();
+    }
+  });
+
+  it('모양만 맞는 키면 켜기는 503 이고 코드만 로그에 남으며, 방 조회와 끄기는 그대로다', async () => {
+    const { client, device } = await roomWithDevice();
+    const pair = (await crypto.subtle.generateKey(ECDSA, true, ['sign'])) as CryptoKeyPair;
+    const otherPublic = toBase64Url(await rawKey(pair.publicKey));
+    const offCurve = toBase64Url(new Uint8Array(65).fill(4));
+    for (const patch of [
+      { VAPID_PUBLIC_KEY: otherPublic },
+      { VAPID_PUBLIC_KEY: offCurve },
+      { VAPID_PRIVATE_KEY: 'A'.repeat(43) },
+    ]) {
+      const broken: Env = { ...env, ...patch };
+      expect(vapidOf(broken)).not.toBeNull();
+      const target = Object.assign(Object.create(client) as RoomClient, { env: broken });
+      logged = [];
+      // 틀린 키의 결과가 기억돼 다음 요청이 통과하지 않는지 두 번 본다.
+      for (let round = 0; round < 2; round += 1) {
+        expect(outcome(await subscribe(target, (await newDevice()).body))).toEqual([
+          503,
+          'PUSH_DISABLED',
+        ]);
+      }
+      expect(logged).toEqual(Array(2).fill('{"event":"push_error","code":"DataError"}'));
+      expect((await target.call('GET', '', { key: 'host' })).status).toBe(200);
+    }
+    expect(await rows(client)).toHaveLength(1);
+    const broken = Object.assign(Object.create(client) as RoomClient, {
+      env: { ...env, VAPID_PUBLIC_KEY: otherPublic },
+    });
+    expect((await unsubscribe(broken, device.body.endpoint)).status).toBe(200);
+    // 올바른 키로 되돌리면 바로 켜진다.
+    expect((await subscribe(client, device.body)).status).toBe(201);
+  });
+
+  it('같은 키는 한 번만 확인한다', async () => {
+    const vapid = vapidOf(env);
+    if (!vapid) throw new Error('VAPID');
+    const key = await vapidSigningKey(vapid);
+    const importKey = vi.spyOn(crypto.subtle, 'importKey');
+    expect(await vapidSigningKey({ ...vapid })).toBe(key);
+    expect(importKey).not.toHaveBeenCalled();
   });
 
   it('push 는 총무에게만, 켜진 서버에서만 온다. 개인키와 구독은 내보내지 않는다', async () => {
@@ -377,7 +429,8 @@ describe('구독 켜기와 끄기', () => {
   });
 
   it.each([
-    'http://push.example.com/a',
+    'https://push.example.com/a',
+    'http://web.push.apple.com/a',
     'https://localhost/a',
     'https://localhost:8787/a',
     'https://api.localhost/a',
@@ -401,17 +454,17 @@ describe('구독 켜기와 끄기', () => {
     'https://db.internal/a',
     'https://router.home.arpa/a',
     'https://localhost./a',
-    'https://push.example.com./a',
-    'https://push.example.com:8443/a',
-    'https://user:pw@push.example.com/a',
-    'https://push.example.com/a#b',
-    'https://PUSH.example.com/a',
-    ' https://push.example.com/a',
-    'https://push.example.com/a b',
-    'https://push.example.com/../a',
-    'https:push.example.com/a',
+    'https://web.push.apple.com./a',
+    'https://web.push.apple.com:8443/a',
+    'https://user:pw@web.push.apple.com/a',
+    'https://web.push.apple.com/a#b',
+    'https://WEB.push.apple.com/a',
+    ' https://web.push.apple.com/a',
+    'https://web.push.apple.com/a b',
+    'https://web.push.apple.com/../a',
+    'https:web.push.apple.com/a',
     'javascript:alert(1)',
-    `https://push.example.com/${'a'.repeat(2048)}`,
+    `https://web.push.apple.com/${'a'.repeat(2048)}`,
     '',
     null,
     1,
@@ -427,6 +480,50 @@ describe('구독 켜기와 끄기', () => {
       'PUSH_ENDPOINT_INVALID',
     ]);
     expect(await rows(client)).toEqual([]);
+  });
+
+  it.each([
+    ['fcm.googleapis.com', true],
+    ['jmt17.google.com', true],
+    ['a.push.googleapis.com', true],
+    ['updates.push.services.mozilla.com', true],
+    ['web.push.apple.com', true],
+    ['a.b.push.apple.com', true],
+    ['wns2-par02p.notify.windows.com', true],
+    // 이름표가 앞에 있어야 하는 도메인 자체.
+    ['push.googleapis.com', false],
+    ['push.services.mozilla.com', false],
+    ['push.apple.com', false],
+    ['notify.windows.com', false],
+    // 정확히 같아야 하는 호스트의 하위·상위·형제.
+    ['a.fcm.googleapis.com', false],
+    ['googleapis.com', false],
+    ['storage.googleapis.com', false],
+    ['jmt18.google.com', false],
+    ['www.google.com', false],
+    // 앞뒤에 글자를 붙여 비슷하게 보이는 도메인.
+    ['evilfcm.googleapis.com', false],
+    ['webpush.apple.com', false],
+    ['a.evilpush.apple.com', false],
+    ['fcm.googleapis.com.evil.com', false],
+    ['web.push.apple.com.evil.com', false],
+    ['web.push.apple.comx', false],
+    ['webxpush.apple.com', false],
+    ['web.pushxapple.com', false],
+    // 빈 이름표와 끝의 점.
+    ['.push.apple.com', false],
+    ['web.push.apple.com.', false],
+    // 허용 목록에 없는 공개 도메인.
+    ['push.example.com', false],
+    ['attacker.com', false],
+  ])('푸시 서비스 호스트 %s → %s', (host, allowed) => {
+    expect(isPushEndpoint(`https://${host}/send/a`)).toBe(allowed);
+    // 허용한 호스트여도 https, 기본 포트, 계정 정보 없음은 그대로 지켜야 한다.
+    expect(isPushEndpoint(`http://${host}/send/a`)).toBe(false);
+    expect(isPushEndpoint(`https://${host}:8443/send/a`)).toBe(false);
+    expect(isPushEndpoint(`https://user@${host}/send/a`)).toBe(false);
+    expect(isPushEndpoint(`https://evil.com/${host}`)).toBe(false);
+    expect(isPushEndpoint(`https://evil.com?https://${host}/`)).toBe(false);
   });
 
   it('브라우저들의 실제 주소 모양은 받는다', async () => {
@@ -485,6 +582,19 @@ describe('총무 링크 재발급', () => {
 });
 
 describe('발송', () => {
+  it('허용 목록이 생기기 전에 저장된 주소로는 보내지 않고 나머지에는 보낸다', async () => {
+    const { client, device } = await roomWithDevice();
+    const { p256dh, auth } = (await newDevice()).body;
+    await h.db
+      .prepare('INSERT INTO push_subscriptions VALUES (?, ?, ?, ?, ?, 1, 1)')
+      .bind(newId('sub'), client.roomId, 'https://push.example.com/old', p256dh, auth)
+      .run();
+    await client.requestAccount(1);
+    await settle();
+    expect(sent.map(({ url }) => url)).toEqual([device.body.endpoint]);
+    expect(logged).toEqual(['{"event":"push_error","code":"ENDPOINT_NOT_ALLOWED"}']);
+  });
+
   const PENDING: [
     PushKind,
     string,

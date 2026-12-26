@@ -15,6 +15,8 @@ permissions:
 
 jobs:
   deploy:
+    # Production D1 을 읽는 Worker 라 검증을 거쳐 병합된 main 만 배포한다.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       WRANGLER_SEND_METRICS: 'false'
@@ -28,6 +30,9 @@ jobs:
 
       - name: Secret and account pattern scan
         run: python3 -I scripts/scan_secrets.py
+
+      - name: Deploy preflight (infra and placeholder D1 check)
+        run: python3 scripts/check_infra.py --deploy
 
       - name: Install dependencies
         run: npm ci

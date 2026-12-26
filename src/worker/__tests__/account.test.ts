@@ -3,6 +3,7 @@ import { CLIENT_VERSION } from '../../lib/api';
 import worker from '../index';
 import { LOGIN_LIMITS, MAX_SESSIONS, MAX_USER_ROOMS, SESSION_TTL_MS } from '../limits';
 import { purgeExpired } from '../purge';
+import { EXPIRED_ATTEMPTS_PER_LOGIN } from '../routes/account';
 import { readAll, savePeople, saveSettings } from '../routes/account-data';
 import { createRawKey, deriveMaster, PASSWORD_ITERATIONS, seal } from '../vault';
 import { createHarness, FAKE_ACCOUNT, newId, RoomClient, send } from './harness';
@@ -358,6 +359,29 @@ describe('로그인 실패 제한', () => {
     };
     expect(await seed(LOGIN_LIMITS.username - 1)).toBe(200);
     expect(await seed(LOGIN_LIMITS.username)).toBe(429);
+  });
+
+  it('로그인 한 번은 지난 기록을 오래된 것부터 상한까지만 지우고, 남은 기록은 로그인을 막지 않는다', async () => {
+    const { username } = await member();
+    await h.db.exec('DELETE FROM login_attempts');
+    const EXTRA = 50;
+    await h.db
+      .prepare(
+        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+         INSERT INTO login_attempts SELECT 'old-' || printf('%04d', i), 99, i FROM s`,
+      )
+      .bind(EXPIRED_ATTEMPTS_PER_LOGIN + EXTRA)
+      .run();
+    const old = async (): Promise<unknown> =>
+      h.db
+        .prepare(
+          "SELECT COUNT(*) AS n, MIN(reset_at) AS first FROM login_attempts WHERE subject LIKE 'old-%'",
+        )
+        .first();
+    expect((await new Browser().signIn(username)).status).toBe(200);
+    expect(await old()).toEqual({ n: EXTRA, first: EXPIRED_ATTEMPTS_PER_LOGIN + 1 });
+    expect((await new Browser().signIn(username)).status).toBe(200);
+    expect(await old()).toEqual({ n: 0, first: null });
   });
 
   it('성공하면 조합의 기록이 지워진다', async () => {

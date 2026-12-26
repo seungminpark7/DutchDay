@@ -1,9 +1,16 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { applyRounding, calculateSettlement, createTransferPlan, splitExpense } from '../index';
-import type { NetBalance, RoundingMode, RoundingUnit } from '../index';
+import {
+  applyRounding,
+  calculateSettlement,
+  createTransferPlan,
+  MAX_TOTAL_KRW,
+  resolvePayers,
+  splitExpense,
+} from '../index';
+import type { NetBalance, RoundingMode, RoundingUnit, Split } from '../index';
 import { refundOf, settlementInput, smallBalances } from './arbitraries';
-import { settle } from './helpers';
+import { expectCode, settle } from './helpers';
 
 const RUNS = { numRuns: 1_000 };
 
@@ -189,6 +196,84 @@ describe('보조 속성', () => {
       RUNS,
     );
   });
+});
+
+describe('공개 함수의 입력 경계', () => {
+  /** 받을 돈의 합계가 credit 인 잔액. 채권자를 둘로 나눠 합계로 세는지 본다. */
+  const creditOf = (credit: number, first: number): NetBalance[] => [
+    { memberId: 'm0', net: first },
+    { memberId: 'm1', net: credit - first },
+    { memberId: 'm2', net: -credit },
+  ];
+
+  it('잔액의 총액 상한은 MAX_TOTAL_KRW 까지 받고 1원만 넘어도 거부한다', async () => {
+    const options = { unit: 1, mode: 'nearest', absorberId: 'm0' } as const;
+    await fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: MAX_TOTAL_KRW }),
+        fc.integer({ min: 1, max: Number.MAX_SAFE_INTEGER - MAX_TOTAL_KRW }),
+        (first, excess) => {
+          const atLimit = creditOf(MAX_TOTAL_KRW, first);
+          expect(applyRounding(atLimit, options).balances).toEqual(atLimit);
+          for (const mode of ['hub', 'min'] as const) {
+            const { transfers } = createTransferPlan(atLimit, 'm0', mode);
+            expect(settle(atLimit, transfers).every((net) => net === 0)).toBe(true);
+            for (const over of [1, excess]) {
+              const balances = creditOf(MAX_TOTAL_KRW + over, first);
+              expectCode(() => createTransferPlan(balances, 'm0', mode), 'TOTAL_OVERFLOW');
+              expectCode(() => applyRounding(balances, options), 'TOTAL_OVERFLOW');
+            }
+          }
+        },
+      ),
+      RUNS,
+    );
+  });
+
+  it.each([[''], [null], [undefined], [0], [1], [{}], [['m1']]])(
+    'member_id %o 는 어느 공개 함수에서도 MEMBER_ID_INVALID 다',
+    (value) => {
+      const bad = value as string;
+      const balances = [
+        { memberId: 'm0', net: 0 },
+        { memberId: bad, net: 0 },
+      ];
+      expectCode(() => createTransferPlan(balances, 'm0', 'hub'), 'MEMBER_ID_INVALID');
+      expectCode(
+        () => applyRounding(balances, { unit: 1, mode: 'floor', absorberId: 'm0' }),
+        'MEMBER_ID_INVALID',
+      );
+
+      const splits: Split[] = [
+        { method: 'equal', memberIds: ['m0', bad] },
+        {
+          method: 'exact',
+          shares: [
+            { memberId: 'm0', amountKrw: 60 },
+            { memberId: bad, amountKrw: 40 },
+          ],
+        },
+        {
+          method: 'weight',
+          weights: [
+            { memberId: 'm0', weight: 1 },
+            { memberId: bad, weight: 1 },
+          ],
+        },
+      ];
+      for (const split of splits) {
+        expectCode(() => splitExpense(100, split), 'MEMBER_ID_INVALID');
+      }
+
+      const payers = [
+        { memberId: 'm0', amountKrw: 60 },
+        { memberId: bad, amountKrw: 40 },
+      ];
+      expectCode(() => resolvePayers(100, bad), 'MEMBER_ID_INVALID');
+      expectCode(() => resolvePayers(100, 'm0', payers), 'MEMBER_ID_INVALID');
+      expectCode(() => resolvePayers(100, bad, payers), 'MEMBER_ID_INVALID');
+    },
+  );
 });
 
 function structuredCloneOf<T>(value: T): T {

@@ -1,5 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createHarness, newId, RoomClient, send, TEST_DATE } from './harness';
+import {
+  createHarness,
+  FAKE_ACCOUNT,
+  FAKE_ACCOUNT_2,
+  newId,
+  RoomClient,
+  send,
+  TEST_DATE,
+} from './harness';
 import type { Harness } from './harness';
 
 let h: Harness;
@@ -115,19 +123,21 @@ describe('버전 충돌', () => {
     expect(reply.body.error.code).toBe('VERSION_CONFLICT');
   });
 
-  it('DB 가 (entity_id, base_version) 중복과 guard ≠ 1 을 직접 막는다', async () => {
+  it('DB 가 방 안의 (entity_id, base_version) 중복과 guard ≠ 1 을 직접 막는다', async () => {
     const client = await RoomClient.create(h.env);
-    const insert = (entity: string, guard: number | null): Promise<unknown> =>
+    const other = await RoomClient.create(h.env);
+    const insert = (entity: string, guard: number | null, { roomId } = client): Promise<unknown> =>
       h.db
         .prepare(
           `INSERT INTO write_ops (op_id, room_id, entity_id, base_version, request_hash, guard, created_at)
            VALUES (?, ?, ?, 1, 'h', ?, 1)`,
         )
-        .bind(newId('op'), client.roomId, entity, guard)
+        .bind(newId('op'), roomId, entity, guard)
         .run();
     const entity = newId();
     await insert(entity, 1);
     await expect(insert(entity, 1)).rejects.toThrow(/UNIQUE/);
+    await insert(entity, 1, other);
     await expect(insert(newId(), 0)).rejects.toThrow(/write_guard/);
     await expect(insert(newId(), null)).rejects.toThrow(/NOT NULL/);
   });
@@ -151,6 +161,121 @@ describe('버전 충돌', () => {
     const reply = await b.call('DELETE', `/expenses/${expenseId}`, { version: 1 });
     expect(reply.status).toBe(404);
     expect((await a.view()).expenses).toHaveLength(1);
+  });
+});
+
+describe('다른 항목의 ID 를 먼저 차지해도 막히지 않는다', () => {
+  const VERSIONS = 6;
+
+  /** expense_id 를 고른 지출을 만들고 여러 번 고쳐 (그 ID, 0~VERSIONS) 를 모두 차지한다. */
+  async function occupy(client: RoomClient, id: string): Promise<void> {
+    const created = await client.call('POST', '/expenses', {
+      body: {
+        expense_id: id,
+        payer_id: client.members[0],
+        amount_krw: 3_000,
+        expense_date: TEST_DATE,
+        split: { type: 'equal', member_ids: client.members },
+      },
+    });
+    expect(created).toMatchObject({ status: 201, body: { entity_id: id } });
+    for (let version = 1; version <= VERSIONS; version += 1) {
+      const reply = await client.call('PATCH', `/expenses/${id}`, {
+        version,
+        body: { memo: `${version}` },
+      });
+      expect(reply.status).toBe(200);
+    }
+  }
+
+  /** 방 버전을 쓰는 모든 총무 작업. 하나라도 막히면 실패한다. */
+  async function expectHostWorks(client: RoomClient): Promise<void> {
+    const version = async (): Promise<number> => (await client.view()).room.version as number;
+    const patch = async (body: unknown): Promise<unknown> =>
+      (await client.call('PATCH', '', { key: 'host', version: await version(), body })).body;
+    expect(await patch({ title: '새 이름' })).toMatchObject({ entity_id: client.roomId });
+    expect(await patch({ host_member_id: client.members[1] })).toMatchObject({ replayed: false });
+
+    const [inviteKey, hostKey] = [newId('invite'), newId('host')];
+    const reissued = await client.call('POST', '/reissue-keys', {
+      key: 'host',
+      version: await version(),
+      body: { new_invite_key: inviteKey, new_host_key: hostKey },
+    });
+    expect(reissued.status).toBe(200);
+    Object.assign(client, { inviteKey, hostKey });
+
+    expect((await client.lock()).status).toBe(200);
+    expect((await client.unlock()).status).toBe(200);
+    expect((await client.view()).room).toMatchObject({ title: '새 이름', version: 6 });
+  }
+
+  it('다른 방이 피해 방의 room_id 를 지출 ID 로 써도 설정·키 재발급·확정이 된다', async () => {
+    const victim = await RoomClient.create(h.env);
+    await victim.addExpense(0, 30_000);
+    await occupy(await RoomClient.create(h.env), victim.roomId);
+    await expectHostWorks(victim);
+  });
+
+  it('다른 방이 피해 방의 멤버 ID 와 계좌 요청 ID 를 써도 멤버 수정과 승인이 된다', async () => {
+    const victim = await RoomClient.create(h.env);
+    const attacker = await RoomClient.create(h.env);
+    const { requestId } = await victim.requestAccount(1);
+    await occupy(attacker, victim.members[1] as string);
+    await occupy(attacker, requestId);
+    const approved = await victim.call('PATCH', `/account-requests/${requestId}`, {
+      key: 'host',
+      body: { member_version: 1 },
+    });
+    expect(approved.status).toBe(200);
+    expect((await victim.setAccount(1, FAKE_ACCOUNT_2, 2)).status).toBe(200);
+  });
+
+  it('같은 방의 참여자가 room_id 와 멤버 ID 를 지출 ID 로 써도 막히지 않는다', async () => {
+    const client = await RoomClient.create(h.env);
+    await occupy(client, client.roomId);
+    await occupy(client, client.members[2] as string);
+    expect((await client.setAccount(2, FAKE_ACCOUNT)).status).toBe(200);
+    await expectHostWorks(client);
+  });
+
+  it('종류를 붙여 저장하고, 응답과 재시도에는 원래 ID 를 돌려준다', async () => {
+    const client = await RoomClient.create(h.env);
+    const [memberId, opId] = [newId('member'), newId('op')];
+    const add = (): ReturnType<RoomClient['call']> =>
+      client.call('POST', '/members', {
+        key: 'host',
+        opId,
+        body: { member_id: memberId, name: '새 사람' },
+      });
+    expect((await add()).body).toMatchObject({ entity_id: memberId, replayed: false });
+    expect((await add()).body).toMatchObject({ entity_id: memberId, replayed: true });
+    const expenseId = await client.addExpense(0, 30_000);
+    const { requestId } = await client.requestAccount(1);
+    const { transferId } = await client.addTransfer(
+      client.members[1] as string,
+      client.members[0] as string,
+      1_000,
+    );
+    const { results } = await h.db
+      .prepare('SELECT entity_id FROM write_ops WHERE room_id = ?')
+      .bind(client.roomId)
+      .all();
+    expect(results.map((row) => row.entity_id).sort()).toEqual(
+      [
+        `room:${client.roomId}`,
+        `member:${memberId}`,
+        `expense:${expenseId}`,
+        `account_request:${requestId}`,
+        `transfer:${transferId}`,
+      ].sort(),
+    );
+    // 변경 이력에는 종류가 action 에 있으므로 무작위 ID 만 남는다.
+    const audit = await h.db
+      .prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE room_id = ? AND entity_id LIKE '%:%'")
+      .bind(client.roomId)
+      .first('n');
+    expect(audit).toBe(0);
   });
 });
 

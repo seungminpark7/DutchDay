@@ -176,34 +176,38 @@ export function asBase64Url(value: unknown, name: string, bytes: number): string
 }
 
 const MAX_ENDPOINT_LENGTH = 2048;
-/** 공개 DNS 에 없는 이름. */
-const PRIVATE_SUFFIX =
-  /(^|\.)(localhost|localdomain|local|internal|intranet|private|corp|lan|home|arpa|test|example|invalid|onion)$/;
+/**
+ * 브라우저가 쓰는 Web Push 서비스의 호스트. 이 밖의 주소에는 요청을 보내지 않는다.
+ * Chrome·Edge(Android)·Samsung·Opera 는 FCM, Firefox 는 Mozilla, Safari 는 Apple, Edge(Windows)는 WNS 다.
+ */
+const PUSH_HOSTS: ReadonlySet<string> = new Set(['fcm.googleapis.com', 'jmt17.google.com']);
+/** 앞에 이름표가 하나 이상 있어야 한다. push.apple.com 자체는 받지 않는다. */
+const PUSH_SUBDOMAINS =
+  /^([a-z0-9_-]+\.)+(push\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)$/;
 
 /**
- * 서버가 요청을 보낼 푸시 서비스 주소. 내부 주소로 요청을 보내게 하는 것(SSRF)을 막는다.
- *
- * 푸시 서비스는 모두 이름 있는 공개 호스트의 기본 포트를 쓰므로 IP 주소는 사설 대역이 아니어도 받지 않는다.
- * 16진수나 10진수로 적은 IP 는 URL 이 점 표기로 바꾸는데, 바뀐 값이 원문과 다르면 거부한다.
+ * 서버가 요청을 보낼 푸시 서비스 주소인지. 내부 주소로 요청을 보내게 하는 것(SSRF)과, 아무 서버로나
+ * 서명한 요청을 보내게 하는 것을 함께 막는다. 정규화하면 달라지는 주소는 고치지 않고 거부한다.
  */
-export function asPushEndpoint(value: unknown): string {
-  const invalid = badRequest(
-    'endpoint 는 공개된 푸시 서비스의 https 주소여야 합니다.',
-    'PUSH_ENDPOINT_INVALID',
-  );
+export function isPushEndpoint(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > MAX_ENDPOINT_LENGTH || !URL.canParse(value)) {
-    throw invalid;
+    return false;
   }
   const { href, protocol, username, password, port, hash, hostname } = new URL(value);
-  if (
-    href !== value ||
-    protocol !== 'https:' ||
-    `${username}${password}${port}${hash}` !== '' ||
-    // 마지막 이름표가 글자로 시작하는 도메인만. IPv4, [IPv6], 점 없는 이름, 끝의 점을 모두 거른다.
-    !/^([a-z0-9_-]+\.)+[a-z][a-z0-9-]+$/.test(hostname) ||
-    PRIVATE_SUFFIX.test(hostname)
-  ) {
-    throw invalid;
+  return (
+    href === value &&
+    protocol === 'https:' &&
+    `${username}${password}${port}${hash}` === '' &&
+    (PUSH_HOSTS.has(hostname) || PUSH_SUBDOMAINS.test(hostname))
+  );
+}
+
+export function asPushEndpoint(value: unknown): string {
+  if (!isPushEndpoint(value)) {
+    throw badRequest(
+      '이 브라우저의 알림 서비스는 지원하지 않아요. 다른 브라우저에서 켜 주세요.',
+      'PUSH_ENDPOINT_INVALID',
+    );
   }
   return value;
 }

@@ -21,12 +21,26 @@ SECRET_PATTERNS = {
         r"(?i)(client_secret|refresh_token|access_token|api[_-]?(key|token)|secret[_-]?key)"
         r"[\"']?\s*[=:]\s*[\"']?[A-Za-z0-9/_+=.-]{16,}"
     ),
+    # 32바이트의 base64url(43자). 잘리거나 패딩이 붙은 값도 잡는다.
+    "vapid-private-key": r"VAPID_PRIVATE_KEY[\"'`]?\s*[=:]\s*[\"'`]?[A-Za-z0-9_-]{32,}",
+    # 사람이 정하는 값이라 모양이 없다. 따옴표로 감싼 글, .env 한 줄, 숫자나 '-' 가 섞인 맨 값을 찾는다.
+    # 변수 이름, ${{ secrets.X }}, <코드>, test 로 시작하는 시험용 값은 통과한다.
+    "ocr-access-code": (
+        r"OCR_ACCESS_CODE[\"'`]?\s*(?:"
+        r"[=:]\s*([\"'`])\s*(?!test)[^\"'`$<]{6,}\1"
+        r"|=\s*(?!test)[^\s\"'`$<=>(]{6,}"
+        r"|:\s*(?!test)(?=[^\s,})]*[\d-])[^\s\"'`$<,(){}]{6,})"
+    ),
 }
 
-# 하이픈 구분 계좌(전화번호 포함)와, 계좌 관련 단어 뒤의 연속 숫자.
+# 하이픈 구분 계좌(전화번호 포함), 여러 토막으로 나눈 17~20자리, 계좌 관련 단어 뒤의 연속 숫자.
+# 앱이 받는 계좌는 20자리까지다(src/worker/validate.ts 의 asBankAccount).
 ACCOUNT_PATTERNS = {
     "account-hyphenated": r"(?<![\w-])(\d{2,6}-\d{2,6}-\d{4,8}(?:-\d{1,3})?)(?![\w-])",
-    "account-digits": r"(?i)(?:계좌|account|acct)[^\n\d]{0,20}(?<!\d)(\d{10,16})(?!\d)",
+    "account-long-hyphenated": (
+        r"(?<![\w-])(?=(?:\d-?){17,20}(?![\w-]))(\d{2,8}(?:-\d{2,8}){2,6})(?![\w-])"
+    ),
+    "account-digits": r"(?i)(?:계좌|account|acct)[^\n\d]{0,20}(?<!\d)(\d{10,20})(?!\d)",
 }
 
 FORBIDDEN_NAMES = re.compile(r"(^|/)(\.dev\.vars|\.env|rclone\.conf)(\..*)?$")

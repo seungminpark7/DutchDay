@@ -1,8 +1,8 @@
 /** 총무의 '승인 요청 알림' 켜기와 끄기. 설계는 docs/BACKEND_0C.md §14. */
 import type { Env } from '../env';
-import { badRequest, HttpError } from '../http';
+import { badRequest, errorCode, HttpError } from '../http';
 import { MAX_PUSH_SUBSCRIPTIONS } from '../limits';
-import { importSubscriptionKey, vapidOf } from '../push';
+import { importSubscriptionKey, logFailure, vapidOf, vapidSigningKey } from '../push';
 import { asBase64Url, asFields, asPushEndpoint } from '../validate';
 import { commitWrite } from '../write';
 import type { WriteContext } from '../write';
@@ -14,9 +14,14 @@ export async function putPushSubscription(
   env: Env,
 ): Promise<Response> {
   const { db, now, room } = context;
-  if (!vapidOf(env)) {
-    throw new HttpError(503, 'PUSH_DISABLED', '지금은 승인 요청 알림을 쓸 수 없어요.');
-  }
+  const disabled = new HttpError(503, 'PUSH_DISABLED', '지금은 승인 요청 알림을 쓸 수 없어요.');
+  const vapid = vapidOf(env);
+  if (!vapid) throw disabled;
+  // 모양만 맞고 쓸 수 없는 키면 켜진 것으로 보이는데 알림이 오지 않는다. 켜기 전에 거부한다.
+  await vapidSigningKey(vapid).catch((error: unknown) => {
+    logFailure(errorCode(error));
+    throw disabled;
+  });
   const fields = asFields(body, '본문', ['endpoint', 'p256dh', 'auth']);
   const endpoint = asPushEndpoint(fields.endpoint);
   const p256dh = asBase64Url(fields.p256dh, 'p256dh', 65);

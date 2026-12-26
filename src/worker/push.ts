@@ -9,6 +9,7 @@
 import { fromBase64Url, toBase64Url } from './crypto';
 import type { Env } from './env';
 import { errorCode } from './http';
+import { isPushEndpoint } from './validate';
 
 const encoder = new TextEncoder();
 
@@ -25,9 +26,10 @@ export function vapidOf(env: Env): Vapid | null {
   const publicKey = env.VAPID_PUBLIC_KEY?.trim() ?? '';
   const privateKey = env.VAPID_PRIVATE_KEY?.trim() ?? '';
   const subject = env.VAPID_SUBJECT?.trim() ?? '';
-  // 압축하지 않은 P-256 공개키(65바이트, 0x04 로 시작)와 개인키(32바이트).
+  // 압축하지 않은 P-256 공개키(65바이트)와 개인키(32바이트). 첫 바이트 0x04 는 base64url 로 'BA'~'BP' 다.
+  // 곡선 위의 점인지, 두 키가 한 쌍인지는 vapidSigningKey 가 확인한다.
   const valid =
-    /^B[A-Za-z0-9_-]{86}$/.test(publicKey) &&
+    /^B[A-P][A-Za-z0-9_-]{85}$/.test(publicKey) &&
     /^[A-Za-z0-9_-]{43}$/.test(privateKey) &&
     /^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/.test(subject);
   return valid ? { publicKey, privateKey, subject } : null;
@@ -83,6 +85,38 @@ function importVapidKey({ publicKey, privateKey }: Vapid): Promise<CryptoKey> {
   );
 }
 
+const ES256 = { name: 'ECDSA', hash: 'SHA-256' };
+
+/** 마지막으로 확인한 키. 요청 사이에 기다리는 일이 섞이지 않게 Promise 가 아니라 끝난 값만 둔다. */
+let verified:
+  { readonly publicKey: string; readonly privateKey: string; readonly key: CryptoKey } | undefined;
+
+/**
+ * 서명에 쓸 개인키. 두 키를 읽을 수 없거나 한 쌍이 아니면 DataError 를 낸다. 짝이 맞는지는 런타임마다
+ * importKey 의 검사가 달라 직접 서명해 확인한다. 같은 키는 한 번만 확인한다.
+ */
+export async function vapidSigningKey(vapid: Vapid): Promise<CryptoKey> {
+  const { publicKey, privateKey } = vapid;
+  if (verified?.publicKey === publicKey && verified.privateKey === privateKey) {
+    return verified.key;
+  }
+  const key = await importVapidKey(vapid);
+  const verifier = await crypto.subtle.importKey(
+    'raw',
+    fromBase64Url(publicKey),
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['verify'],
+  );
+  const probe = encoder.encode('vapid');
+  const signature = await crypto.subtle.sign(ES256, key, probe);
+  if (!(await crypto.subtle.verify(ES256, verifier, signature, probe))) {
+    throw new DOMException('VAPID 공개키와 개인키가 한 쌍이 아닙니다.', 'DataError');
+  }
+  verified = { publicKey, privateKey, key };
+  return key;
+}
+
 /** audience 는 푸시 서비스의 origin 이다. */
 export async function vapidAuthorization(
   vapid: Vapid,
@@ -95,11 +129,7 @@ export async function vapidAuthorization(
     exp: Math.floor(now / 1000) + JWT_TTL_SECONDS,
     sub: vapid.subject,
   })}`;
-  const signature = await crypto.subtle.sign(
-    { name: 'ECDSA', hash: 'SHA-256' },
-    key,
-    encoder.encode(unsigned),
-  );
+  const signature = await crypto.subtle.sign(ES256, key, encoder.encode(unsigned));
   return `vapid t=${unsigned}.${toBase64Url(new Uint8Array(signature))}, k=${vapid.publicKey}`;
 }
 
@@ -211,7 +241,7 @@ const SEND_TIMEOUT_MS = 10_000;
 const TTL_SECONDS = 24 * 60 * 60;
 
 /** 방 ID 나 구독 주소는 남기지 않는다. */
-const logFailure = (code: string): void =>
+export const logFailure = (code: string): void =>
   console.error(JSON.stringify({ event: 'push_error', code }));
 
 /**
@@ -234,10 +264,13 @@ export async function sendPush(
       )
       .bind(roomId, kind, entityId)
       .all<Subscription>();
-    if (results.length === 0) return;
+    // 허용 목록이 생기기 전에 저장된 주소로는 보내지 않는다. 행은 방과 함께 지워진다.
+    const subscriptions = results.filter(({ endpoint }) => isPushEndpoint(endpoint));
+    if (subscriptions.length < results.length) logFailure('ENDPOINT_NOT_ALLOWED');
+    if (subscriptions.length === 0) return;
 
     const text = JSON.stringify(messageFor(kind, roomId));
-    const key = await importVapidKey(vapid);
+    const key = await vapidSigningKey(vapid);
     const authorizations = new Map<string, Promise<string>>();
     const authorize = (origin: string): Promise<string> => {
       const value = authorizations.get(origin) ?? vapidAuthorization(vapid, key, origin, now);
@@ -272,7 +305,7 @@ export async function sendPush(
       }
       return [];
     };
-    const expired = (await Promise.all(results.map(send))).flat();
+    const expired = (await Promise.all(subscriptions.map(send))).flat();
     if (expired.length === 0) return;
     // 그사이 다시 켠 구독은 ID 가 바뀌어 있어 지워지지 않는다.
     await db
