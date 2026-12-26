@@ -268,6 +268,10 @@ test('빠른 정산: 저장한 계좌가 있으면 QR 을 보여 주고, 표와 
   const copyBox = await copy.boundingBox();
   expect(toggleBox!.y + toggleBox!.height).toBeLessThanOrEqual(copyBox!.y);
   await expect(toggle).toContainText('단톡방 메시지와 표(이미지)에 함께 넣어요.');
+  // '지출 항목 넣기'는 그 아래, 복사·표 버튼 위에 있다.
+  const itemsBox = await page.getByRole('switch', { name: /^지출 항목 넣기/ }).boundingBox();
+  expect(toggleBox!.y + toggleBox!.height).toBeLessThanOrEqual(itemsBox!.y);
+  expect(itemsBox!.y + itemsBox!.height).toBeLessThanOrEqual(copyBox!.y);
   const plain = await copyMessage(page, copy);
   expect(plain).toContain('민수 → 나');
   expect(plain).not.toContain(FAKE_ACCOUNT);

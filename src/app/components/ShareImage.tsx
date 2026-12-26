@@ -1,13 +1,12 @@
 /** '표(이미지)' 공유: 미리보기를 만들어 두고 OS 공유 시트로 보내거나 내려받는다. */
 import { Download, Image, Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
 import { cardFileName } from '../../lib/share-card';
 import type { ShareCardData } from '../../lib/share-card';
 import { downloadBlob } from '../download';
 import { canShareFile, renderShareImage } from '../share-image';
 import { Sheet } from './Sheet';
-import { Button, ErrorText, Switch } from './ui';
+import { Button, ErrorText } from './ui';
 
 interface Rendered {
   /** 어느 내용으로 그렸는지. */
@@ -18,24 +17,16 @@ interface Rendered {
 
 function Preview({
   build,
-  includeItems: fixedItems,
-  defaultIncludeItems,
   accounts,
   pending,
-  options,
 }: {
-  build: (includeItems: boolean) => ShareCardData;
-  includeItems: boolean | undefined;
-  defaultIncludeItems: boolean;
+  build: () => ShareCardData;
   accounts: boolean;
   pending: boolean;
-  options: ReactNode;
 }) {
-  const [chosenItems, setIncludeItems] = useState(defaultIncludeItems);
-  const includeItems = fixedItems ?? chosenItems;
   const [rendered, setRendered] = useState<Rendered | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const source = JSON.stringify(build(includeItems));
+  const source = JSON.stringify(build());
 
   // 누르는 순간 바로 공유할 수 있게 미리 그려 둔다. iOS 는 사용자 동작 직후에만 공유를 허용한다.
   useEffect(() => {
@@ -75,15 +66,6 @@ function Preview({
 
   return (
     <>
-      {fixedItems === undefined && (
-        <Switch
-          label="지출 항목 넣기"
-          description="항목별 금액을 표 아래에 적어요."
-          checked={includeItems}
-          onChange={setIncludeItems}
-        />
-      )}
-      {options}
       <p className="text-sm text-sub">
         {accounts ? '계좌번호가 들어간 표예요.' : '계좌번호는 넣지 않았어요.'}
       </p>
@@ -121,25 +103,17 @@ function Preview({
   );
 }
 
+/** 무엇을 넣을지는 바깥 카드의 토글로 정한다. 시트는 미리보기와 보내기만 한다. */
 export function ShareImageButton({
   build,
-  includeItems,
-  defaultIncludeItems = false,
   accounts,
   pending = false,
-  options,
 }: {
-  build: (includeItems: boolean) => ShareCardData;
-  /** 바깥에서 '지출 항목 넣기'를 정했으면 그 값을 쓰고 시트에는 토글을 내지 않는다. */
-  includeItems?: boolean;
-  /** 시트 안의 '지출 항목 넣기'의 처음 상태. 시트에서 바꾼 값은 닫으면 잊는다. */
-  defaultIncludeItems?: boolean;
+  build: () => ShareCardData;
   /** 계좌를 넣기로 했는지. */
   accounts: boolean;
   /** 넣을 계좌를 아직 받지 못했다. */
   pending?: boolean;
-  /** 시트에 더 놓는 옵션. */
-  options?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -154,14 +128,7 @@ export function ShareImageButton({
       </Button>
       {open && (
         <Sheet title="정산표 이미지" onClose={() => setOpen(false)}>
-          <Preview
-            build={build}
-            includeItems={includeItems}
-            defaultIncludeItems={defaultIncludeItems}
-            accounts={accounts}
-            pending={pending}
-            options={options}
-          />
+          <Preview build={build} accounts={accounts} pending={pending} />
         </Sheet>
       )}
     </>

@@ -250,6 +250,15 @@ describe('카톡 정산 요약', () => {
     expect(text).not.toContain('http');
   });
 
+  it('지출 항목 넣기를 끄면 총 지출은 남기고 지출 내역만 뺀다', () => {
+    const text = buildSummaryText({ ...input, includeItems: false, appliedUnit: 100 });
+    expect(text).toContain('총 지출 90,000원 · 3명');
+    expect(text).toContain('- 지영 → 나: 30,000원');
+    expect(text).not.toContain('■ 지출 내역');
+    expect(text).not.toContain('1차 저녁');
+    expect(text).toContain('100원 단위');
+  });
+
   it('보낼 돈이 없거나 단위를 맞춘 경우를 적는다', () => {
     const text = buildSummaryText({ ...input, transfers: [], appliedUnit: 100 });
     expect(text).toContain('보낼 돈이 없어요');

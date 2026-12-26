@@ -442,11 +442,15 @@ function ShareMessages({ session }: { session: RoomSession }) {
           단톡방 메시지 만들기
         </Button>
         <ShareImageButton
-          includeItems={withItems}
           accounts={withAccounts}
           pending={pending}
-          build={(includeItems) =>
-            roomShareCard(view, { includeItems, payInfo, today: localDate(new Date()), grouped })
+          build={() =>
+            roomShareCard(view, {
+              includeItems: withItems,
+              payInfo,
+              today: localDate(new Date()),
+              grouped,
+            })
           }
         />
       </Card>

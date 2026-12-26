@@ -14,6 +14,8 @@ export interface SummaryInput {
   }[];
   readonly transfers: readonly TransferRow[];
   readonly appliedUnit: number;
+  /** '지출 항목 넣기'. 꺼도 총 지출은 적는다. */
+  readonly includeItems?: boolean;
   /** 넣기로 한 때만 넘긴다. 받는 사람 이름과 계좌·카카오페이 줄. */
   readonly payment?: { readonly name: string; readonly lines: readonly string[] } | null;
 }
@@ -38,6 +40,7 @@ export function buildSummaryText({
   expenses,
   transfers,
   appliedUnit,
+  includeItems = true,
   payment = null,
 }: SummaryInput): string {
   const [first, ...rest] = payment?.lines ?? [];
@@ -51,9 +54,9 @@ export function buildSummaryText({
     ...(payment && first !== undefined
       ? ['', '■ 입금 안내', `- ${payment.name}: ${first}`, ...rest.map((line) => `  ${line}`)]
       : []),
-    '',
-    '■ 지출 내역',
-    ...expenses.map(expenseLine),
+    ...(includeItems && expenses.length > 0
+      ? ['', '■ 지출 내역', ...expenses.map(expenseLine)]
+      : []),
     ...(appliedUnit > 1 ? ['', `※ ${appliedUnit}원 단위로 맞췄어요`] : []),
   ].join('\n');
 }

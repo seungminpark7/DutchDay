@@ -22,7 +22,7 @@ export interface RoomDefaults {
   readonly myName: string;
   /** 전달 메시지의 '계좌번호 · 카카오페이 링크 넣기'와 빠른 정산의 '내 계좌번호 넣기'를 켠 채로 연다. */
   readonly includePayInfo: boolean;
-  /** 전달 메시지와 빠른 정산 표의 '지출 항목 넣기'를 켠 채로 연다. 방 설정은 아니다. */
+  /** 방의 전달 메시지와 빠른 정산의 '지출 항목 넣기'를 켠 채로 연다. 방 설정은 아니다. */
   readonly includeItems: boolean;
 }
 

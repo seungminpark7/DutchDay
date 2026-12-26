@@ -164,17 +164,28 @@ test('29명 빠른 정산: 인원 입력부터 정산표와 단톡방 메시지�
   const summary = '■ 보낼 돈\n- 나 제외 28명 → 나  각 34,480원\n\n';
   expect(await copyMessage(page, opener)).toContain(summary);
 
+  // 옵션은 바깥 카드에서만 고른다.
+  const result = page.locator('section', {
+    has: page.getByRole('heading', { name: '정산 결과' }),
+  });
+  const toggle = result.getByRole('switch', { name: /^같은 금액 묶어 보기/ });
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expectSwitchesApart(result);
+  await expectCleanLayout(page, '29명 · 정산 결과');
   const image = page.getByRole('dialog', { name: '정산표 이미지' });
   const preview = image.getByRole('img', { name: '정산표 이미지 미리보기' });
-  const toggle = image.getByRole('switch', { name: /^같은 금액 묶어 보기/ });
   await page.getByRole('button', { name: '표(이미지) 공유' }).click();
   await expect(preview).toBeVisible();
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(image.getByRole('switch')).toHaveCount(0);
   await expectCleanLayout(page, '29명 · 정산표');
   // 6. 참여자별 분담도 묶인다.
   expect(await cardSection(page)).toEqual(GROUPED);
   const short = await naturalHeight(preview);
+  await image.getByRole('button', { name: '닫기' }).click();
+  await expect(image).toBeHidden();
   await toggle.click();
+  await page.getByRole('button', { name: '표(이미지) 공유' }).click();
+  await expect(preview).toBeVisible();
   // 송금 28줄과 참여자 29명이 모두 펼쳐진다. 그림은 2배 해상도다.
   await expect.poll(() => naturalHeight(preview)).toBeGreaterThan(short + 3400);
   const full = await cardSection(page);
@@ -186,29 +197,28 @@ test('29명 빠른 정산: 인원 입력부터 정산표와 단톡방 메시지�
   const all = friends.map((name) => `- ${name} → 나: 34,480원`);
   expect(await copyMessage(page, opener)).toContain(`■ 보낼 돈\n${all.join('\n')}\n`);
 
-  // 7. 새로고침해도 끈 채로 열린다. 메시지 시트에서 켜면 정산표도 따른다.
+  // 7. 새로고침해도 끈 채로 열린다. 카드에서 켜면 메시지와 정산표가 함께 따른다.
   await page.reload();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await page.getByRole('button', { name: '표(이미지) 공유' }).click();
   await expect(preview).toBeVisible();
-  await expect(toggle).toHaveAttribute('aria-checked', 'false');
   expect(await cardSection(page)).toEqual(full);
   await image.getByRole('button', { name: '닫기' }).click();
   await expect(image).toBeHidden();
+  await toggle.click();
   await opener.click();
   const message = page.getByRole('dialog', { name: '단톡방 메시지' });
-  const messageToggle = message.getByRole('switch', { name: /^같은 금액 묶어 보기/ });
-  await expect(messageToggle).toHaveAttribute('aria-checked', 'false');
-  await expectCleanLayout(page, '29명 · 단톡방 메시지');
-  await messageToggle.click();
   await expect(message.getByRole('textbox', { name: '보낼 메시지' })).toHaveValue(
     /나 제외 28명 → 나 {2}각 34,480원/,
   );
+  await expect(message.getByRole('switch')).toHaveCount(0);
+  await expectCleanLayout(page, '29명 · 단톡방 메시지');
   await message.getByRole('button', { name: '닫기' }).click();
   await expect(message).toBeHidden();
   await page.reload();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: '표(이미지) 공유' }).click();
   await expect(preview).toBeVisible();
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
   expect(await cardSection(page)).toEqual(GROUPED);
   expect(errors).toEqual([]);
 });

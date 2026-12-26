@@ -59,7 +59,11 @@ export function quickSummary(draft: QuickDraft, title: string) {
   /** 표와 글에 적는 송금. grouped 면 같은 금액을 묶는다. */
   const rows = (grouped: boolean) => transferRows(entries, { memberIds, grouped });
   /** account 는 내 계좌를 넣기로 한 때만 넘긴다. */
-  const text = (account: SavedAccount | null = null, grouped = true): string =>
+  const text = ({
+    account = null,
+    includeItems = true,
+    grouped = true,
+  }: { account?: SavedAccount | null; includeItems?: boolean; grouped?: boolean } = {}): string =>
     buildSummaryText({
       title,
       memberCount: draft.members.length,
@@ -71,6 +75,7 @@ export function quickSummary(draft: QuickDraft, title: string) {
       })),
       transfers: rows(grouped),
       appliedUnit: rounding.appliedUnit,
+      includeItems,
       payment:
         account && draft.members[0]
           ? { name: draft.members[0].name, lines: accountLines(account) }
@@ -212,9 +217,11 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   // 처음 상태는 새 방 기본 설정의 '계좌·카카오페이 넣기'를 따른다.
   const [withAccount, setWithAccount] = useState(() => loadRoomDefaults(storage).includePayInfo);
   const [showQr, setShowQr] = useState(false);
+  // 방 정산처럼 손대기 전에는 새 방 기본 설정을 따르고, 여기서 바꾼 값은 저장하지 않는다.
+  const [chosenItems, setWithItems] = useState<boolean | null>(null);
+  const withItems = chosenItems ?? loadRoomDefaults(storage).includeItems;
   const [composing, setComposing] = useState(false);
   const [grouped, setGrouped] = useGrouped();
-  const groupSwitch = <GroupSwitch checked={grouped} onChange={setGrouped} />;
   // 송금을 묶을 수 없어도 정산표의 '참여자별 분담'은 묶일 수 있다.
   const cardGroupable = groupable || canGroupMembers(cardMembers(balances));
   const usable = account !== null && receiving;
@@ -310,6 +317,13 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
           onChange={setWithAccount}
         />
       )}
+      <Switch
+        label="지출 항목 넣기"
+        description="단톡방 글과 표(이미지)에 지출 목록을 함께 적어요."
+        checked={withItems}
+        onChange={setWithItems}
+      />
+      {cardGroupable && <GroupSwitch checked={grouped} onChange={setGrouped} />}
       <Button className="flex items-center justify-center gap-2" onClick={() => setComposing(true)}>
         <SquarePen aria-hidden size={16} />
         단톡방 메시지 만들기
@@ -317,19 +331,15 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
       {composing && (
         <MessageSheet
           title="단톡방 메시지"
-          text={text(shared, grouped)}
+          text={text({ account: shared, includeItems: withItems, grouped })}
           onClose={() => setComposing(false)}
-        >
-          {groupable && groupSwitch}
-        </MessageSheet>
+        />
       )}
       <ShareImageButton
-        defaultIncludeItems={loadRoomDefaults(storage).includeItems}
         accounts={usable && withAccount}
-        options={cardGroupable && groupSwitch}
-        build={(includeItems) =>
+        build={() =>
           quickShareCard(draft, title, summary, {
-            includeItems,
+            includeItems: withItems,
             account: shared,
             today: localDate(new Date()),
             grouped,

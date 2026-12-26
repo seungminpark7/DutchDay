@@ -240,93 +240,94 @@ describe('결제한 사람과 함께한 사람', () => {
 });
 
 describe('같은 금액 묶어 보기', () => {
-  const toggle = () =>
-    within(screen.getByRole('dialog')).queryByRole('switch', { name: /^같은 금액 묶어 보기/ });
+  /** 바깥 카드의 토글. 시트를 닫아 둔 채로 부른다. */
+  const toggle = () => screen.queryByRole('switch', { name: /^같은 금액 묶어 보기/ });
+  const checked = () => toggle()?.getAttribute('aria-checked');
   const message = () => box('보낼 메시지').value;
   const spend = (people: number) => {
     start(people);
     fireEvent.change(box('금액'), { target: { value: String(people * 1000) } });
     click('지출 추가');
   };
+  /** 시트를 연다. 옵션은 바깥에서 고르므로 안에는 토글이 없다. */
+  const openSheet = (name: string) => {
+    click(name);
+    expect(within(screen.getByRole('dialog')).queryAllByRole('switch')).toEqual([]);
+  };
   const close = async () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '닫기' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   };
-
-  it('빠른 정산: 기본으로 묶고, 끄면 메시지와 표가 함께 한 줄씩 적는다', async () => {
-    spend(12);
-    click('단톡방 메시지 만들기');
-    expect(toggle()?.getAttribute('aria-checked')).toBe('true');
-    expect(message()).toContain('- 나 제외 11명 → 나  각 1,000원');
-    fireEvent.click(toggle()!);
-    const names = Array.from({ length: 11 }, (_, index) => `친구 ${index + 1}`);
-    expect(message()).toContain(names.map((name) => `- ${name} → 나: 1,000원`).join('\n'));
-    await close();
-
-    click('표(이미지) 공유');
-    await waitFor(() => expect(drawn.at(-1)?.transfers).toHaveLength(11));
-    fireEvent.click(toggle()!);
-    await waitFor(() =>
-      expect(drawn.at(-1)?.transfers).toEqual([
-        { kind: 'everyone', toName: '나', amount: '1,000원', count: 11 },
-      ]),
-    );
-  });
-
-  const checked = () => toggle()?.getAttribute('aria-checked');
+  const names = Array.from({ length: 11 }, (_, index) => `친구 ${index + 1}`);
+  const everyone = [{ kind: 'everyone', toName: '나', amount: '1,000원', count: 11 }];
   const KEY = 'dutchday:group-amounts:v1';
 
-  it('마지막 선택을 저장해 두 시트와 새로 연 화면, 다른 정산이 함께 따른다', async () => {
+  it('빠른 정산: 기본으로 묶고, 카드에서 끄면 메시지와 표가 함께 한 줄씩 적는다', async () => {
+    spend(12);
+    expect(checked()).toBe('true');
+    openSheet('단톡방 메시지 만들기');
+    expect(message()).toContain('- 나 제외 11명 → 나  각 1,000원');
+    await close();
+    openSheet('표(이미지) 공유');
+    await waitFor(() => expect(drawn.at(-1)?.transfers).toEqual(everyone));
+    await close();
+
+    fireEvent.click(toggle()!);
+    openSheet('단톡방 메시지 만들기');
+    expect(message()).toContain(names.map((name) => `- ${name} → 나: 1,000원`).join('\n'));
+    await close();
+    drawn.length = 0;
+    openSheet('표(이미지) 공유');
+    await waitFor(() => expect(drawn.at(-1)?.transfers).toHaveLength(11));
+    expect(drawn.at(-1)?.groupMembers).toBe(false);
+  });
+
+  it('마지막 선택을 저장해 새로 연 화면의 카드와 다른 정산이 따른다', async () => {
     spend(12);
     expect(window.localStorage.getItem(KEY)).toBeNull();
-    click('표(이미지) 공유');
-    expect(checked()).toBe('true');
-    await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(true));
     fireEvent.click(toggle()!);
     expect(window.localStorage.getItem(KEY)).toBe('false');
-    await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(false));
-    await close();
-    click('단톡방 메시지 만들기');
-    expect(checked()).toBe('false');
-    await close();
 
     // 새로고침한 뒤의 다른 빠른 정산.
     cleanup();
     useQuickStore.getState().reset();
     spend(9);
-    click('단톡방 메시지 만들기');
     expect(checked()).toBe('false');
+    openSheet('단톡방 메시지 만들기');
     expect(message()).toContain('- 친구 8 → 나: 1,000원');
-    fireEvent.click(toggle()!);
     await close();
-    click('표(이미지) 공유');
-    expect(checked()).toBe('true');
+    fireEvent.click(toggle()!);
+    expect(window.localStorage.getItem(KEY)).toBe('true');
+    openSheet('표(이미지) 공유');
+    await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(true));
   });
 
-  it('저장소를 쓸 수 없어도 켠 채로 시작해 바꾼 값을 두 시트가 함께 쓴다', async () => {
+  it('저장소를 쓸 수 없어도 켠 채로 시작해 바꾼 값을 글과 표가 함께 쓴다', async () => {
     spend(12);
     const blocked = () => {
       throw new DOMException('blocked', 'SecurityError');
     };
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
-    click('단톡방 메시지 만들기');
     expect(checked()).toBe('true');
     fireEvent.click(toggle()!);
     expect(checked()).toBe('false');
+    openSheet('단톡방 메시지 만들기');
+    expect(message()).toContain('- 친구 11 → 나: 1,000원');
     await close();
-    click('표(이미지) 공유');
-    expect(checked()).toBe('false');
+    openSheet('표(이미지) 공유');
+    await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(false));
+    await close();
     // 다음 테스트에 값이 남지 않게 되돌린다.
     fireEvent.click(toggle()!);
     expect(checked()).toBe('true');
     vi.restoreAllMocks();
   });
 
-  it('묶을 것이 없으면 토글을 내지 않는다', () => {
+  it('묶을 것이 없으면 카드에 토글을 내지 않는다', () => {
     spend(4);
-    click('단톡방 메시지 만들기');
     expect(toggle()).toBeNull();
+    openSheet('단톡방 메시지 만들기');
     expect(message()).toContain('- 친구 3 → 나: 1,000원');
   });
 
@@ -449,15 +450,70 @@ describe('같은 금액 묶어 보기', () => {
     // 새로고침한 뒤의 정산 화면.
     cleanup();
     spend(12);
-    click('표(이미지) 공유');
     expect(checked()).toBe('false');
+    openSheet('표(이미지) 공유');
     await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(false));
-    fireEvent.click(toggle()!);
     await close();
+    fireEvent.click(toggle()!);
 
     cleanup();
     openDefaults();
     expect(setting().getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('방과 빠른 정산의 카드가 같은 선택을 함께 쓴다', () => {
+    spend(12);
+    fireEvent.click(toggle()!);
+    cleanup();
+
+    const view = sampleView();
+    const members = [
+      view.members[0]!,
+      ...['민수', '수진', '지훈', '유리'].map((name, index) => ({
+        ...view.members[0]!,
+        member_id: token(`m${index}`),
+        name,
+        is_host: false,
+      })),
+    ];
+    const shown = {
+      ...view,
+      members,
+      settlement: {
+        ...view.settlement,
+        transfers: members.slice(1).map((member) => ({
+          from_member_id: member.member_id,
+          to_member_id: HOST,
+          amount_krw: 10_000,
+          confirmed_krw: 0,
+          pending_krw: 0,
+          remaining_krw: 10_000,
+        })),
+      },
+    };
+    render(
+      <SettlementTab
+        session={{
+          roomId: view.room.room_id,
+          view: shown,
+          keys: { hostKey: 'h', inviteKey: 'i' },
+          isHost: true,
+          me: HOST,
+          refresh: vi.fn(() => Promise.resolve(shown)),
+          reload: vi.fn(),
+        }}
+        onSend={vi.fn()}
+        onPickName={vi.fn()}
+        onRecord={vi.fn()}
+      />,
+    );
+    expect(checked()).toBe('false');
+    fireEvent.click(toggle()!);
+
+    cleanup();
+    useQuickStore.getState().reset();
+    spend(12);
+    expect(checked()).toBe('true');
   });
 });
 

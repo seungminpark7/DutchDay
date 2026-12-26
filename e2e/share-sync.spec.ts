@@ -1,4 +1,4 @@
-/** 표(이미지)의 '지출 항목 넣기'가 바깥 설정을 따르는지, 삭제한 참여자와 방 복사 인원의 안내. */
+/** 방과 빠른 정산의 '지출 항목 넣기'를 글과 표(이미지)가 따르는지, 삭제한 참여자와 방 복사 인원의 안내. */
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { createToken } from '../src/lib/ids';
@@ -10,6 +10,7 @@ import {
   openQuick,
   openSettings,
   openTab,
+  sheetsSettled,
   VERSION_HEADER,
   watchErrors,
 } from './helpers';
@@ -22,52 +23,71 @@ const setDefault = (page: Page, includeItems: boolean) =>
     localStorage.setItem('dutchday:room-defaults:v1', JSON.stringify({ includeItems: value }));
   }, includeItems);
 
-/**
- * 표를 열어 시트 안 '지출 항목 넣기'의 처음 상태와 미리보기 높이를 재고 닫는다. 바깥에 토글이 있는
- * 방에서는 시트에 토글이 없어 null 이다.
- */
-async function openCard(page: Page): Promise<{ on: boolean | null; height: number }> {
+/** 표를 열어 시트에 토글이 없는지 보고, 미리보기 높이를 재고 닫는다. */
+async function cardHeight(page: Page): Promise<number> {
   await page.getByRole('button', { name: '표(이미지) 공유' }).click();
   const sheet = page.getByRole('dialog', { name: '정산표 이미지' });
   const preview = sheet.getByRole('img', { name: '정산표 이미지 미리보기' });
   await expect(preview).toBeVisible();
+  await expect(sheet.getByRole('switch')).toHaveCount(0);
   const height = await preview.evaluate(async (image: HTMLImageElement) => {
     await image.decode();
     return image.naturalHeight;
   });
-  const toggle = sheet.getByRole('switch', { name: '지출 항목 넣기' });
-  const on = (await toggle.count()) > 0 ? await toggle.isChecked() : null;
   await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(sheet).toBeHidden();
-  return { on, height };
+  return height;
+}
+
+/** 단톡방 메시지 시트에도 토글이 없다. 보낼 글을 돌려주고 닫는다. */
+async function message(page: Page): Promise<string> {
+  await page.getByRole('button', { name: '단톡방 메시지 만들기' }).click();
+  const sheet = page.getByRole('dialog', { name: '단톡방 메시지' });
+  const box = sheet.getByRole('textbox', { name: '보낼 메시지' });
+  await expect(box).toBeVisible();
+  await expect(sheet.getByRole('switch')).toHaveCount(0);
+  const text = await box.inputValue();
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await sheetsSettled(page);
+  return text;
+}
+
+/** 바깥 토글을 바꾸기 전과 뒤의 글과 표를 견준다. */
+async function expectFollows(page: Page, start: boolean): Promise<void> {
+  const outer = page.getByRole('switch', { name: /^지출 항목 넣기/ });
+  await expect(outer).toContainText('단톡방 글과 표(이미지)에 지출 목록을 함께 적어요.');
+  await expect(outer).toBeChecked({ checked: start });
+  const firstText = await message(page);
+  const firstHeight = await cardHeight(page);
+  await outer.click();
+  const secondText = await message(page);
+  const secondHeight = await cardHeight(page);
+  expect([firstText.includes('■ 지출 내역'), secondText.includes('■ 지출 내역')]).toEqual([
+    start,
+    !start,
+  ]);
+  const [withItems, without] = start ? [firstHeight, secondHeight] : [secondHeight, firstHeight];
+  expect(withItems).toBeGreaterThan(without);
 }
 
 for (const start of [true, false]) {
   const name = start ? '켬' : '끔';
 
-  test(`방: 기본값 ${name}으로 열고, 바깥 토글을 바꾸면 표의 처음 상태와 미리보기가 따른다`, async ({
-    page,
-  }) => {
+  test(`방: 기본값 ${name}으로 열고, 바깥 토글을 바꾸면 글과 표가 따른다`, async ({ page }) => {
     const errors = watchErrors(page);
     await setDefault(page, start);
     await createRoom(page);
     await addExpense(page, '30000', '저녁');
     await openTab(page, '정산 현황');
-    const outer = page.getByRole('switch', { name: /^지출 항목 넣기/ });
-    await expect(outer).toContainText('단톡방 글과 표(이미지)에 지출 목록을 함께 적어요.');
-    await expect(outer).toBeChecked({ checked: start });
     await expectCleanLayout(page, '정산 현황 · 전달 메시지');
-
-    const first = await openCard(page);
-    await outer.click();
-    const second = await openCard(page);
-    expect([first.on, second.on]).toEqual([null, null]);
-    const [withItems, without] = start ? [first, second] : [second, first];
-    expect(withItems.height).toBeGreaterThan(without.height);
+    await expectFollows(page, start);
     expect(errors).toEqual([]);
   });
 
-  test(`빠른 정산: 기본값 ${name}이면 표도 ${name}으로 연다`, async ({ page }) => {
+  test(`빠른 정산: 기본값 ${name}으로 열고, 바깥 토글을 바꾸면 글과 표가 따른다`, async ({
+    page,
+  }) => {
     const errors = watchErrors(page);
     await setDefault(page, start);
     await openQuick(page);
@@ -75,7 +95,8 @@ for (const start of [true, false]) {
     await page.getByLabel('사람 추가').press('Enter');
     await page.getByRole('textbox', { name: '금액' }).fill('20000');
     await page.getByRole('button', { name: '지출 추가' }).click();
-    expect((await openCard(page)).on).toBe(start);
+    await expectCleanLayout(page, '빠른 정산 · 정산 결과');
+    await expectFollows(page, start);
     expect(errors).toEqual([]);
   });
 }
