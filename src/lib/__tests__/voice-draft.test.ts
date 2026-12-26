@@ -6,6 +6,9 @@ import {
   fillSheetFromVoice,
   matchPerson,
   parseVoiceDraft,
+  parseVoiceDrafts,
+  unknownNames,
+  VOICE_MAX_DRAFTS,
 } from '../voice-draft';
 
 const people = [
@@ -80,6 +83,79 @@ describe('답 검사', () => {
     expect(draft.splitType).toBeNull();
     expect(draft.excludedNames).toEqual(['민수']);
     expect(parse({ title: '집', amountKrw: 2_000_000_000_000 }).amountKrw).toBeNull();
+  });
+});
+
+describe('여러 건', () => {
+  const meat = { title: '고기', roundLabel: '1차', amountKrw: 120_000, payerName: '철수' };
+  const cafe = { title: '카페', roundLabel: '2차', amountKrw: '2만 4천 원', payerName: '수진' };
+  const titles = (answer: unknown) => parseVoiceDrafts(answer).drafts.map(({ title }) => title);
+
+  it('말한 순서대로 건마다 따로 읽는다', () => {
+    const { drafts, dropped } = parseVoiceDrafts({
+      expenses: [meat, { ...cafe, excludedNames: ['민수'] }],
+    });
+    expect(dropped).toBe(0);
+    expect(drafts).toEqual([parse(meat), parse({ ...cafe, excludedNames: ['민수'] })]);
+    expect(drafts.map(({ amountKrw }) => amountKrw)).toEqual([120_000, 24_000]);
+    expect(drafts.map(({ excludedNames }) => excludedNames)).toEqual([[], ['민수']]);
+  });
+
+  it('예전처럼 바깥 칸에 온 한 건, 한 건짜리 목록, 빈 목록도 읽는다', () => {
+    for (const answer of [meat, { expenses: [meat] }, { ...meat, expenses: [] }, [meat]]) {
+      expect(parseVoiceDrafts(answer)).toEqual({ drafts: [parse(meat)], dropped: 0 });
+    }
+    for (const answer of [null, 'text', {}, { expenses: 'x' }, { expenses: [{}, null, 3] }]) {
+      expect(parseVoiceDrafts(answer)).toEqual({ drafts: [], dropped: 0 });
+    }
+  });
+
+  it('쓸 수 없는 건만 버리고 나머지는 살린다', () => {
+    expect(titles({ expenses: [meat, null, { splitType: 'equal' }, cafe] })).toEqual([
+      '고기',
+      '카페',
+    ]);
+  });
+
+  it('바깥 칸에 따로 온 지출은 잃지 않되, 합계와 이미 있는 건은 넣지 않는다', () => {
+    const taxi = { title: '택시', amountKrw: 9000 };
+    expect(titles({ ...taxi, expenses: [meat, cafe] })).toEqual(['택시', '고기', '카페']);
+    expect(titles({ ...meat, expenses: [meat, cafe] })).toEqual(['고기', '카페']);
+    const total = { title: '회식', amountKrw: 144_000 };
+    expect(titles({ ...total, expenses: [meat, cafe] })).toEqual(['고기', '카페']);
+    expect(titles({ payerName: '나', expenses: [meat, cafe] })).toEqual(['고기', '카페']);
+  });
+
+  it('20건까지만 받고 뺀 건수를 알린다', () => {
+    const expenses = Array.from({ length: 23 }, (_, i) => ({
+      title: `${i + 1}번`,
+      amountKrw: 1000,
+    }));
+    const { drafts, dropped } = parseVoiceDrafts({ expenses });
+    expect(drafts).toHaveLength(VOICE_MAX_DRAFTS);
+    expect(drafts.at(-1)?.title).toBe('20번');
+    expect(dropped).toBe(3);
+  });
+
+  it('건마다 계좌번호를 가리고 수식을 무력화한다', () => {
+    const { drafts } = parseVoiceDrafts({
+      expenses: [
+        { title: '=SUM(A1)', amountKrw: 1000 },
+        { title: '저녁 000-0000-0000-00', memo: '000-0000-0000-00', amountKrw: 1000 },
+      ],
+    });
+    expect(drafts[0]?.title).toBe("'=SUM(A1)");
+    expect(JSON.stringify(drafts)).not.toContain('000-0000');
+  });
+
+  it('참여자에 없는 이름을 모든 칸에서 한 번씩 찾는다', () => {
+    const draft = parse({
+      payers: [{ name: '철수' }, { name: '지영' }],
+      excludedNames: ['영희', '철수', '민수'],
+      payerName: '나',
+    });
+    expect(unknownNames(draft, context)).toEqual(['영희', '철수']);
+    expect(unknownNames(parse(meat), { people, meId: '' })).toEqual(['철수']);
   });
 });
 

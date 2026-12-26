@@ -2,7 +2,7 @@
 import { Mic } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../../lib/api';
-import { parseVoiceDraft, VOICE_MAX_MS } from '../../../lib/voice-draft';
+import { parseVoiceDrafts, VOICE_MAX_DRAFTS, VOICE_MAX_MS } from '../../../lib/voice-draft';
 import type { VoiceDraft } from '../../../lib/voice-draft';
 import { Button, ErrorText } from '../../components/ui';
 import { api, ocrCode, ownGeminiKey } from '../../services';
@@ -19,26 +19,36 @@ const MESSAGES: Record<Exclude<VoiceErrorCode, 'CANCELLED'>, string> = {
   NETWORK: '음성 인식에 연결하지 못했어요. 네트워크를 확인하고 다시 해 주세요.',
 };
 
-const clock = (ms: number): string => `0:${String(Math.floor(ms / 1000)).padStart(2, '0')}`;
+const clock = (ms: number): string => {
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+};
 
 type Phase = 'idle' | 'starting' | 'recording' | 'thinking';
 
 export function VoiceInput({
   names,
   requiresCode,
+  paused,
   onActive,
   onDisabled,
   onDraft,
+  onDrafts,
 }: {
   /** 이름을 알아듣는 데 쓰는 참여자 목록. */
   names: readonly string[];
   /** 영수증 인식과 같은 사용 코드가 필요한지. */
   requiresCode: boolean;
+  /** 사진 여러 장을 읽는 동안 버튼을 막는다. */
+  paused: boolean;
   /** 마이크를 쓰는 동안 true. */
   onActive: (active: boolean) => void;
   /** 서버가 그사이 기능을 껐다. */
   onDisabled: () => void;
+  /** 한 건을 말했다. */
   onDraft: (draft: VoiceDraft) => void;
+  /** 두 건 이상을 말했다. */
+  onDrafts: (drafts: readonly VoiceDraft[], notes: readonly string[]) => void;
 }) {
   const session = useRef<VoiceSession | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -85,9 +95,18 @@ export function VoiceInput({
     });
     session.current = current;
     try {
-      const draft = parseVoiceDraft(await current.result);
-      if (draft) onDraft(draft);
-      else setError(NOT_HEARD);
+      const { drafts, dropped } = parseVoiceDrafts(await current.result);
+      const [first, ...rest] = drafts;
+      if (!first) setError(NOT_HEARD);
+      else if (rest.length === 0) onDraft(first);
+      else {
+        onDrafts(
+          drafts,
+          dropped > 0
+            ? [`한 번에 ${VOICE_MAX_DRAFTS}건까지 넣을 수 있어요. 뒤의 ${dropped}건은 뺐어요.`]
+            : [],
+        );
+      }
     } catch (caught) {
       explain(caught);
     } finally {
@@ -110,7 +129,7 @@ export function VoiceInput({
         className="flex size-11 items-center justify-center px-0!"
         aria-label="말로 적기"
         title="말로 적기"
-        disabled={phase !== 'idle'}
+        disabled={phase !== 'idle' || paused}
         onClick={start}
       >
         <Mic aria-hidden size={20} className="shrink-0" />
@@ -141,7 +160,14 @@ export function VoiceInput({
             )}
           </div>
           {phase !== 'thinking' && (
-            <p className="text-sm text-sub">예: 1차 삼겹살 8만 4천 원, 내가 냈고 민수 빼고 균등</p>
+            <>
+              <p className="text-sm text-sub">
+                예: 1차 삼겹살 8만 4천 원, 내가 냈고 민수 빼고 균등
+              </p>
+              <p className="text-sm text-sub">
+                여러 건을 이어서 말해도 돼요. 예: 1차 고기 12만 원 철수, 2차 카페 2만 4천 원 영희
+              </p>
+            </>
           )}
           <div className="flex gap-2">
             <Button className="flex-1" onClick={() => session.current?.cancel()}>

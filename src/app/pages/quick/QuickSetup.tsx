@@ -1,19 +1,18 @@
 /** 첫 진입: 인원을 고르고 바로 시작하거나, 이름을 넣고 시작한다. */
-import { Minus, Plus } from 'lucide-react';
 import { useState } from 'react';
 import {
   clampHeadcount,
   DEFAULT_HEADCOUNT,
   fillSlots,
   friendSlots,
-  MIN_HEADCOUNT,
   startDraft,
 } from '../../../lib/quick-setup';
-import { DEFAULT_MY_NAME, MAX_MEMBERS } from '../../../lib/quick';
+import { DEFAULT_MY_NAME } from '../../../lib/quick';
 import { NAME_MAX } from '../../../lib/text';
 import { PeoplePicker } from '../../components/PeoplePicker';
 import { Button, Card, ErrorText, TextInput } from '../../components/ui';
 import { useQuickStore } from '../../stores/useQuickStore';
+import { HeadcountStepper } from './HeadcountStepper';
 
 export function QuickSetup({ onDone }: { onDone: () => void }) {
   const attempt = useQuickStore(({ attempt }) => attempt);
@@ -36,29 +35,7 @@ export function QuickSetup({ onDone }: { onDone: () => void }) {
     setHeadcount(clampHeadcount(next));
   };
 
-  const stepper = (
-    <div role="group" aria-label="인원" className="flex items-center justify-center gap-6 py-2">
-      <Button
-        aria-label="인원 줄이기"
-        className="flex size-14 items-center justify-center rounded-full!"
-        disabled={headcount <= MIN_HEADCOUNT}
-        onClick={() => count(headcount - 1)}
-      >
-        <Minus aria-hidden />
-      </Button>
-      <output aria-live="polite" className="min-w-24 text-center text-4xl font-extrabold">
-        {headcount}명
-      </output>
-      <Button
-        aria-label="인원 늘리기"
-        className="flex size-14 items-center justify-center rounded-full!"
-        disabled={headcount >= MAX_MEMBERS}
-        onClick={() => count(headcount + 1)}
-      >
-        <Plus aria-hidden />
-      </Button>
-    </div>
-  );
+  const stepper = <HeadcountStepper value={headcount} onChange={count} />;
 
   if (!naming) {
     return (

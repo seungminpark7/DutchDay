@@ -273,7 +273,7 @@ export function submitExpense(draft: QuickDraft, today: string): Result<QuickDra
     id: editing?.id ?? createToken(),
     amountKrw,
     title: form.title.trim(),
-    roundLabel: form.roundLabel.trim() || editing?.roundLabel || nextRoundLabel(draft),
+    roundLabel: form.roundLabel.trim() || (editing?.roundLabel ?? nextRoundLabel(draft)),
     payerId: paid?.value[0]?.memberId ?? (form.payerId || (members[0]?.id ?? '')),
     ...(paid && { payers: paid.value }),
     date: editing?.date ?? today,

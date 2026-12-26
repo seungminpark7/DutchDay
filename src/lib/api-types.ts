@@ -255,13 +255,27 @@ export interface VoiceToken {
   expiresAt: string;
 }
 
-/** POST /api/rooms/:roomId/receipt-ocr. 지출 폼을 채우는 초안일 뿐이며 저장하지 않는다. */
+/** POST /api/rooms/:roomId/receipt-ocr, /api/ocr/scan. */
+export interface ReceiptAnswer {
+  /** drafts 의 첫 번째. 사진 한 장에서 하나만 읽던 옛 화면이 쓴다. */
+  draft: ReceiptDraft;
+  /** 사진에 보이는 영수증마다 하나. 배포가 바뀌는 순간의 옛 서버는 보내지 않는다. */
+  drafts?: ReceiptDraft[];
+}
+
+/** 영수증 하나. 지출 폼을 채우는 초안일 뿐이며 저장하지 않는다. */
 export interface ReceiptDraft {
   total: string | null;
   /** ISO 4217. 지원하지 않는 통화일 수 있다. */
   currency: string | null;
   merchant: string | null;
   date: string | null;
+  /** 24시간 'HH:MM'. 여러 영수증을 구별하는 힌트로 보여 주기만 한다. */
+  time?: string | null;
+  /** 결제한 때. 'YYYY-MM-DD HH:mm', 날짜를 모르면 'HH:mm'. 여러 건을 시간순으로 놓는 데만 쓴다. */
+  paid_at?: string | null;
+  /** 글자가 흐리거나 잘려 금액을 잘못 읽었을 수 있다. */
+  uncertain?: boolean;
   items: ReceiptItem[];
 }
 

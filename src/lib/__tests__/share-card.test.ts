@@ -18,7 +18,7 @@ const DATA: ShareCardData = {
     { name: '지영', shareKrw: 15_000, netKrw: 15_000 },
     { name: '민수', shareKrw: 15_000, netKrw: -15_000 },
   ],
-  transfers: [{ fromName: '민수', toName: '지영', amount: '15,000원' }],
+  transfers: [{ kind: 'line', fromName: '민수', toName: '지영', amount: '15,000원' }],
   accounts: [],
   items: [],
   notes: [],
@@ -54,7 +54,7 @@ describe('layoutShareCard', () => {
       {
         ...DATA,
         title: `${long} ${long} ${long}`,
-        transfers: [{ fromName: long, toName: long, amount: '1,000,000,000,000원' }],
+        transfers: [{ kind: 'line', fromName: long, toName: long, amount: '1,000,000,000,000원' }],
         accounts: [
           { name: long, lines: ['카카오페이 https://qr.kakaopay.com/AbCdEfGh0123456789'] },
         ],

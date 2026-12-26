@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { addMember, addMembers, removeMember, renameMember } from '../../../lib/quick';
 import { NAME_MAX } from '../../../lib/text';
 import type { AddedPeople } from '../../../lib/people';
+import { FoldedList } from '../../components/ChipRow';
 import { NameAdder } from '../../components/NameAdder';
 import { PeoplePicker } from '../../components/PeoplePicker';
 import { Card, ErrorText, TextInput } from '../../components/ui';
@@ -46,8 +47,9 @@ export function MembersCard() {
         단톡방에 보내는 정산 글에 이 이름으로 표시돼요.
       </p>
       {others.length > 0 && (
-        <ul className="flex flex-wrap gap-2">
-          {others.map((member) => (
+        <FoldedList
+          total={members.length}
+          items={others.map((member) => (
             <FriendChip
               key={member.id}
               name={member.name}
@@ -60,14 +62,17 @@ export function MembersCard() {
               onRemove={() => setError(attempt((draft) => removeMember(draft, member.id)))}
             />
           ))}
-        </ul>
+        />
       )}
       <NameAdder
         label="사람 추가"
         placeholder="닉네임"
         value={input}
         error={null}
-        onChange={setInput}
+        onChange={(value) => {
+          setInput(value);
+          setError(null);
+        }}
         onAdd={add}
       />
       <PeoplePicker

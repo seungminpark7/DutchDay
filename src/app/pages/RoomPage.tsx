@@ -1,11 +1,13 @@
-import { ChevronLeft, ReceiptText, Settings, Wallet } from 'lucide-react';
+import { ReceiptText, Settings, Wallet } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import type { RoomKeys } from '../../lib/api';
+import type { AutoBatch } from '../../lib/expense-batch';
 import { createExpenseDrafts, NEW_EXPENSE } from '../../lib/expense-form';
 import { buildRoomLink } from '../../lib/links';
 import { activeMembers, hostId } from '../../lib/room-view';
 import { CopyButton } from '../components/CopyButton';
+import { HomeLink } from '../components/HomeLink';
 import { Toast } from '../components/Toast';
 import type { Notice } from '../components/Toast';
 import { Button, Card } from '../components/ui';
@@ -22,12 +24,14 @@ import type { RoomSession } from './room/session';
 import { SettingsSheet } from './room/SettingsSheet';
 import { SettlementTab } from './room/SettlementTab';
 import { TransferSheet } from './room/TransferSheet';
+import { RoomBatchSheet } from './room/RoomBatchSheet';
 import { useRoom } from './room/useRoom';
 
 type Tab = 'expenses' | 'settlement';
 
 type Overlay =
   | { type: 'expense'; target: string }
+  | { type: 'batch'; batch: AutoBatch }
   | { type: 'transfer'; from: string; to: string }
   | { type: 'settings' }
   | { type: 'name' }
@@ -145,9 +149,7 @@ function Room({ roomId }: { roomId: string }) {
     <>
       <main inert={session !== null && open !== null} className="flex flex-col gap-3 pb-40">
         <header className="flex items-center gap-1 py-2">
-          <Link to="/" aria-label="홈으로" className="flex size-11 items-center justify-center">
-            <ChevronLeft aria-hidden />
-          </Link>
+          <HomeLink />
           <h1 className="min-w-0 flex-1 text-xl font-bold">
             {session ? session.view.room.title : rooms.get(roomId)?.title || '공유 방'}
           </h1>
@@ -274,8 +276,12 @@ function Room({ roomId }: { roomId: string }) {
           session={session}
           target={open.target}
           onClose={close}
+          onBatch={(batch) => setOverlay({ type: 'batch', batch })}
           onNotice={notify}
         />
+      )}
+      {session && open?.type === 'batch' && (
+        <RoomBatchSheet session={session} batch={open.batch} onClose={close} onNotice={notify} />
       )}
       {session && open?.type === 'transfer' && canSend(session, open.from) && (
         <TransferSheet

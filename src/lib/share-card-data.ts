@@ -1,7 +1,7 @@
 /** 방의 조회 응답을 정산표 이미지에 넣을 값으로 바꾼다. 방 링크와 키는 넣지 않는다. */
 import type { RoomView } from './api-types';
 import { localDate } from './format';
-import { footer, lineAmount, openLines, payLines } from './messages';
+import { footer, openLines, payLines, roomTransferRows } from './messages';
 import type { PayInfo } from './messages';
 import { approvedOf, dateLabel, expenseLabel, isSettled, memberName, totalOf } from './room-view';
 import type { ShareCardData } from './share-card';
@@ -14,7 +14,8 @@ export function roomShareCard(
     includeItems,
     payInfo,
     today,
-  }: { includeItems: boolean; payInfo: PayInfo | null; today: string },
+    grouped = true,
+  }: { includeItems: boolean; payInfo: PayInfo | null; today: string; grouped?: boolean },
 ): ShareCardData {
   const { room, members, settlement } = view;
   const expenses = approvedOf(view.expenses);
@@ -46,11 +47,7 @@ export function roomShareCard(
           settled: room.is_locked && isSettled(settlement.transfers, member.member_id),
         })),
     ),
-    transfers: lines.map((line) => ({
-      fromName: name(line.from_member_id),
-      toName: name(line.to_member_id),
-      amount: lineAmount(line),
-    })),
+    transfers: roomTransferRows(view, grouped),
     accounts: payInfo
       ? recipients.map((id) => {
           const found = payLines(payInfo, id);

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { splitExpense } from '../../../core/calc';
 import { parseAmount } from '../../../lib/amount';
 import type { ReceiptDraft } from '../../../lib/api-types';
+import type { AutoBatch } from '../../../lib/expense-batch';
 import { localDate } from '../../../lib/format';
 import { isSubmitEnter } from '../../../lib/ime';
 import { NO_PAYERS } from '../../../lib/payers';
@@ -13,21 +14,16 @@ import { ROUND_LABEL_MAX, TITLE_MAX } from '../../../lib/text';
 import { fillQuickFromVoice, VOICE_NOTICE } from '../../../lib/voice-draft';
 import type { VoiceDraft } from '../../../lib/voice-draft';
 import { AmountInput } from '../../components/AmountInput';
+import { ParticipantPicker } from '../../components/ParticipantPicker';
 import { PayerPicker } from '../../components/PayerPicker';
-import {
-  Button,
-  Card,
-  Chip,
-  ErrorText,
-  Segmented,
-  TextInput,
-  Remainder,
-} from '../../components/ui';
+import { Button, Card, ErrorText, TextInput } from '../../components/ui';
 import { useAutoFill } from '../../hooks';
 import { api, ownGeminiKey } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
 import { AutoFill, FilledBanner } from '../room/AutoFill';
 import type { FilledNotice } from '../room/AutoFill';
+import { QuickBatchSheet } from './QuickBatchSheet';
+import { SplitFields } from './SplitFields';
 import { useOcrStatus } from './useOcrStatus';
 
 export function ExpenseFormCard() {
@@ -40,6 +36,9 @@ export function ExpenseFormCard() {
   const [filled, setFilled] = useState<FilledNotice | null>(null);
   /** 지출을 넣을 때마다 커진다. 그 전에 시작한 인식 결과가 다음 지출 칸을 채우지 않게 한다. */
   const [entry, setEntry] = useState(0);
+  /** 사진 여러 장을 읽는 중. 지출을 넣으면 읽던 것을 버리게 되므로 그동안 막는다. */
+  const [scanning, setScanning] = useState(false);
+  const [batch, setBatch] = useState<AutoBatch | null>(null);
   const { form, members } = draft;
   const payerId = form.payerId || (members[0]?.id ?? '');
   const participants = members.filter((member) => !form.excludedIds.includes(member.id));
@@ -66,6 +65,7 @@ export function ExpenseFormCard() {
     update((current) => ({ ...current, form: { ...current.form, ...patch } }));
   };
   const submit = (): void => {
+    if (scanning) return;
     const problem = attempt((current) => submitExpense(current, localDate(new Date())));
     setError(problem);
     if (problem !== null) return;
@@ -105,9 +105,12 @@ export function ExpenseFormCard() {
           names={members.map((member) => member.name)}
           onReceipt={applyReceipt}
           onVoice={applyVoice}
+          onScanning={setScanning}
+          onBatch={setBatch}
         />
       )}
       {!form.editingId && filled && <FilledBanner {...filled} />}
+      {batch && <QuickBatchSheet batch={batch} onClose={() => setBatch(null)} />}
       <div className="flex gap-2">
         <div className="w-24 shrink-0">
           <TextInput
@@ -143,63 +146,26 @@ export function ExpenseFormCard() {
         onChange={change}
         onEnter={submit}
       />
-      <div role="group" aria-label="함께한 사람" className="flex flex-col gap-2">
-        <span className="text-sm font-semibold text-sub">
-          함께한 사람 {participants.length}명 · 빠진 사람만 눌러 주세요
-        </span>
-        <div className="flex flex-wrap gap-2">
-          {members.map((member) => (
-            <Chip
-              key={member.id}
-              selected={!form.excludedIds.includes(member.id)}
-              onClick={() =>
-                change({
-                  excludedIds: form.excludedIds.includes(member.id)
-                    ? form.excludedIds.filter((id) => id !== member.id)
-                    : [...form.excludedIds, member.id],
-                })
-              }
-            >
-              {member.name}
-            </Chip>
-          ))}
-        </div>
+      <ParticipantPicker
+        people={members}
+        excludedIds={form.excludedIds}
+        onChange={(excludedIds) => change({ excludedIds })}
+      >
         {perPerson && (
           <p role="status" aria-label="1인당 금액" className="font-bold text-accent">
             {perPerson}
           </p>
         )}
-      </div>
-      <Segmented
-        label="나누기"
-        value={form.splitType}
-        options={[
-          { value: 'equal', label: '균등' },
-          { value: 'exact', label: '직접 지정' },
-        ]}
-        onChange={(splitType) => change({ splitType })}
+      </ParticipantPicker>
+      <SplitFields
+        form={form}
+        participants={participants}
+        remainder={remainder}
+        change={change}
+        onEnter={submit}
       />
-      {form.splitType === 'exact' && (
-        <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
-          {participants.map((member) => (
-            <AmountInput
-              key={member.id}
-              label={member.name}
-              value={form.exact[member.id] ?? ''}
-              onChange={(value) => change({ exact: { ...form.exact, [member.id]: value } })}
-              onEnter={submit}
-            />
-          ))}
-          <p
-            role="status"
-            className={`font-semibold ${remainder === 0 ? 'text-sub' : 'text-send'}`}
-          >
-            <Remainder remainder={remainder} />
-          </p>
-        </div>
-      )}
       <ErrorText>{error}</ErrorText>
-      <Button variant="primary" onClick={submit}>
+      <Button variant="primary" disabled={scanning} onClick={submit}>
         {form.editingId ? '수정 완료' : '지출 추가'}
       </Button>
       {form.editingId && (

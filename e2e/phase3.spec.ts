@@ -7,6 +7,7 @@ import {
   addExpense,
   allowClipboard,
   copied,
+  copyMessage,
   createRoom,
   expenseRow,
   FAKE_ACCOUNT,
@@ -38,16 +39,14 @@ test('단톡방 전체 메시지와 개인 메시지: 계좌는 켰을 때만 �
   page.on('request', (request) => {
     if (request.url().includes('/transfer-sheet')) sheetRequests.push(request.url());
   });
-  const group = page.getByRole('button', { name: '단톡방 전체 메시지 복사' });
-  const personal = page.getByRole('button', { name: '민수 개인 메시지 복사' });
+  const group = page.getByRole('button', { name: '단톡방 메시지 만들기' });
+  const personal = page.getByRole('button', { name: '민수 개인 메시지 만들기' });
 
-  await group.click();
-  await expect.poll(() => copied(page)).toContain('- 민수 → 지영: 10,000원');
+  expect(await copyMessage(page, group)).toContain('- 민수 → 지영: 10,000원');
   expect(await copied(page)).toContain('- 저녁 30,000원 (지영 결제, 3명)');
   for (const secret of [FAKE_ACCOUNT, LINK, 'key='])
     expect(await copied(page)).not.toContain(secret);
-  await personal.click();
-  await expect.poll(() => copied(page)).toContain('민수 님 정산 내역');
+  expect(await copyMessage(page, personal)).toContain('민수 님 정산 내역');
   expect(await copied(page)).toContain('→ 부담 10,000원 (지영 결제)');
   expect(await copied(page)).not.toContain(FAKE_ACCOUNT);
   expect(sheetRequests).toHaveLength(0);
@@ -55,13 +54,10 @@ test('단톡방 전체 메시지와 개인 메시지: 계좌는 켰을 때만 �
   const accounts = page.getByRole('switch', { name: /^계좌번호 · 카카오페이 링크 넣기/ });
   await expect(accounts).toHaveAttribute('aria-checked', 'false');
   await accounts.click();
-  await expect(group).toBeEnabled();
+  expect(await copyMessage(page, group)).toContain(`국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
   expect(sheetRequests).toHaveLength(1);
-  await group.click();
-  await expect.poll(() => copied(page)).toContain(`국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
   expect(await copied(page)).toContain(LINK);
-  await personal.click();
-  await expect.poll(() => copied(page)).toContain('민수 님 정산 내역');
+  expect(await copyMessage(page, personal)).toContain('민수 님 정산 내역');
   expect(await copied(page)).toContain(`국민 ${FAKE_ACCOUNT}`);
   // 복사한 글에만 있고 화면과 저장소에는 없다.
   await expect(page.locator('body')).not.toContainText(FAKE_ACCOUNT);
@@ -71,18 +67,22 @@ test('단톡방 전체 메시지와 개인 메시지: 계좌는 켰을 때만 �
   }
 
   await accounts.click();
-  await group.click();
-  await expect.poll(() => copied(page)).not.toContain(FAKE_ACCOUNT);
+  expect(await copyMessage(page, group)).not.toContain(FAKE_ACCOUNT);
 });
 
-test('클립보드가 막히면 직접 복사할 수 있게 내용을 보여 준다', async ({ page }) => {
+test('클립보드가 막히면 시트의 글을 직접 복사하라고 알린다', async ({ page }) => {
   await setUp(page);
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
     document.execCommand = () => false;
   });
-  await page.getByRole('button', { name: '민수 개인 메시지 복사' }).click();
-  await expect(page.getByLabel('민수 개인 메시지 복사 직접 복사')).toHaveValue(/민수 님 정산 내역/);
+  await page.getByRole('button', { name: '민수 개인 메시지 만들기' }).click();
+  const sheet = page.getByRole('dialog', { name: '민수에게 보낼 메시지' });
+  await sheet.getByRole('button', { name: '복사', exact: true }).click();
+  await expect(sheet).toContainText('복사하지 못했어요. 위 글을 길게 눌러 복사하세요.');
+  await expect(sheet.getByRole('textbox', { name: '보낼 메시지' })).toHaveValue(
+    /민수 님 정산 내역/,
+  );
 });
 
 test('엑셀 내려받기: 파일 이름, 3개 시트, 계좌는 고른 때에만', async ({ page }) => {
@@ -203,10 +203,8 @@ test('새 방 기본 설정에서 켜 두면 전달 메시지가 계좌를 넣�
   await setUp(page);
   const accounts = page.getByRole('switch', { name: /^계좌번호 · 카카오페이 링크 넣기/ });
   await expect(accounts).toHaveAttribute('aria-checked', 'true');
-  const group = page.getByRole('button', { name: '단톡방 전체 메시지 복사' });
-  await expect(group).toBeEnabled();
-  await group.click();
-  await expect.poll(() => copied(page)).toContain(`국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
+  const group = page.getByRole('button', { name: '단톡방 메시지 만들기' });
+  expect(await copyMessage(page, group)).toContain(`국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
   expect(await copied(page)).toContain(LINK);
 });
 
@@ -222,8 +220,8 @@ for (const includeItems of [true, false]) {
       'aria-checked',
       String(includeItems),
     );
-    await page.getByRole('button', { name: '단톡방 전체 메시지 복사' }).click();
-    await expect.poll(() => copied(page)).toContain('제주 여행');
+    const group = page.getByRole('button', { name: '단톡방 메시지 만들기' });
+    expect(await copyMessage(page, group)).toContain('제주 여행');
     expect((await copied(page)).includes('지출 내역')).toBe(includeItems);
   });
 }

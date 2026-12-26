@@ -229,7 +229,7 @@ describe('카톡 정산 요약', () => {
     title: '송년회',
     memberCount: 3,
     expenses: [{ label: '1차 저녁', amountKrw: 90000, payerName: '나', participantCount: 3 }],
-    transfers: [{ fromName: '지영', toName: '나', amountKrw: 30000 }],
+    transfers: [{ kind: 'line' as const, fromName: '지영', toName: '나', amount: '30,000원' }],
     appliedUnit: 1,
   };
 

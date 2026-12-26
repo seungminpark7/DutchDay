@@ -4,7 +4,6 @@ import type { KeyboardEvent } from 'react';
 import { ApiError } from '../../../lib/api';
 import type { ReceiptDraft, RoomExpense, RoomView } from '../../../lib/api-types';
 import {
-  amountOf,
   appliedOptions,
   buildExpenseBody,
   createExpenseDrafts,
@@ -13,95 +12,52 @@ import {
   markSent,
   NEW_EXPENSE,
   newDraft,
-  participantsOf,
   previewShares,
   resumeDraft,
   selectableMembers,
   splitPayBlocked,
 } from '../../../lib/expense-form';
 import type { ExpenseDraft, SheetForm } from '../../../lib/expense-form';
-import { formatForeign, parseForeign } from '../../../lib/currency';
 import { localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
+import type { AutoBatch } from '../../../lib/expense-batch';
 import { NO_PAYERS } from '../../../lib/payers';
 import { perPersonLabel } from '../../../lib/per-person';
 import { fillFromReceipt, RECEIPT_NOTICE } from '../../../lib/receipt-draft';
-import { activeMembers, canEditExpense, hostId, isPending, poolOf } from '../../../lib/room-view';
+import { activeMembers, canEditExpense, hostId, isPending } from '../../../lib/room-view';
 import { TITLE_MAX } from '../../../lib/text';
 import { fillSheetFromVoice, VOICE_NOTICE } from '../../../lib/voice-draft';
 import type { VoiceDraft } from '../../../lib/voice-draft';
 import { AmountInput } from '../../components/AmountInput';
 import { ConfirmButton } from '../../components/Confirm';
+import { ParticipantPicker } from '../../components/ParticipantPicker';
 import { PayerPicker } from '../../components/PayerPicker';
 import { Sheet } from '../../components/Sheet';
-import { Button, Chip, ErrorText, TextInput, Won } from '../../components/ui';
+import { Button, ErrorText, TextInput } from '../../components/ui';
 import { useAutoFill } from '../../hooks';
 import { api, ownGeminiKey, storage } from '../../services';
 import { AutoFill, FilledBanner } from './AutoFill';
 import type { FilledNotice } from './AutoFill';
 import { ExpenseOptions } from './ExpenseOptions';
+import { ForeignAmount } from './ForeignAmount';
+import { poolChoice } from './pool';
 import type { RoomSession } from './session';
 import { writeMessage } from './useRoom';
-
-/** 외화 지출의 금액 칸. 바로 아래에 원화로 얼마인지 보여 준다. */
-function ForeignAmount({
-  form,
-  change,
-  onMinus,
-  onKeyDown,
-}: {
-  form: SheetForm;
-  change: (patch: Partial<SheetForm>) => void;
-  onMinus: () => void;
-  onKeyDown: (event: KeyboardEvent) => void;
-}) {
-  const { currency } = form;
-  const krw = amountOf(form);
-  if (currency === '') return null;
-  return (
-    <>
-      <TextInput
-        label={`현지 금액 (${currency})`}
-        inputMode="decimal"
-        placeholder="0"
-        maxLength={20}
-        className="min-h-14 text-right text-2xl! font-bold!"
-        value={form.foreign}
-        onChange={(event) => {
-          const { value } = event.target;
-          change({ foreign: value.replace(/[^\d.,]/g, '') });
-          if (value.includes('-')) onMinus();
-        }}
-        onBlur={() => {
-          const minor = parseForeign(form.foreign, currency);
-          if (minor !== null) change({ foreign: formatForeign(minor, currency) });
-        }}
-        onKeyDown={onKeyDown}
-      />
-      <p role="status" className="text-right font-semibold">
-        {krw === null ? (
-          '환율을 적으면 원화로 바꿔 드려요.'
-        ) : (
-          <>
-            {form.billed === '' ? '환산 금액' : '카드 청구액'} <Won amount={krw} />
-          </>
-        )}
-      </p>
-    </>
-  );
-}
 
 /** target 은 NEW_EXPENSE 또는 고치는 지출의 ID. */
 export function ExpenseSheet({
   session: { roomId, view, keys, isHost, me, refresh },
   target,
   onClose,
+  onBatch,
   onNotice,
 }: {
   session: RoomSession;
   target: string;
   onClose: () => void;
+  /** 여러 건을 인식했다. 이 시트를 닫고 한 번에 확인하는 시트를 연다. */
+  onBatch: (batch: AutoBatch) => void;
   onNotice: (message: string, sticky?: boolean) => void;
 }) {
   const drafts = createExpenseDrafts(storage, roomId);
@@ -138,6 +94,8 @@ export function ExpenseSheet({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  /** 사진 여러 장을 읽는 중. 저장하면 시트가 닫혀 읽은 것을 잃으므로 그동안 막는다. */
+  const [scanning, setScanning] = useState(false);
   /** 금액에 '-' 를 적었다. 환불은 따로 켜야 한다. */
   const [minus, setMinus] = useState(false);
   /** 영수증이나 말한 내용으로 채웠으면 그 안내. */
@@ -159,11 +117,10 @@ export function ExpenseSheet({
   }
 
   const members = selectableMembers(view.members, expense);
+  const people = members.map((member) => ({ id: member.member_id, name: member.name }));
   const { form } = draft;
-  const participants = participantsOf(form, members);
   const applied = more ? [] : appliedOptions(form, members);
-  const hostMemberId = hostId(view.members);
-  const hostName = view.members.find((member) => member.member_id === hostMemberId)?.name ?? '?';
+  const pool = poolChoice(view, form, (patch) => change(patch));
   const shares = form.splitType === 'equal' ? previewShares(form, members) : null;
   const perPerson = shares && perPersonLabel([...shares.values()]);
   const locked = view.room.is_locked;
@@ -218,7 +175,7 @@ export function ExpenseSheet({
     setError(null);
     setDraft((current) => {
       const { patch, warnings } = fillSheetFromVoice(voice, {
-        people: members.map((member) => ({ id: member.member_id, name: member.name })),
+        people,
         meId: me,
       });
       const next = { ...current, form: { ...current.form, ...patch } };
@@ -276,7 +233,7 @@ export function ExpenseSheet({
   };
 
   const submit = (): void => {
-    if (running.current || !editable) return;
+    if (running.current || !editable || scanning) return;
     const built = buildExpenseBody(form, members);
     if (!built.ok) return setError(built.message);
     // 보내기 전에 op_id 를 저장한다. 응답을 잃거나 새로고침해도 같은 요청으로 다시 보낸다.
@@ -324,7 +281,7 @@ export function ExpenseSheet({
       footer={
         <>
           <ErrorText>{error}</ErrorText>
-          <Button variant="primary" disabled={busy || !editable} onClick={submit}>
+          <Button variant="primary" disabled={busy || !editable || scanning} onClick={submit}>
             {busy ? '저장 중…' : isNew ? '추가하기' : '저장하기'}
           </Button>
           {!isNew && editable && (
@@ -367,6 +324,14 @@ export function ExpenseSheet({
           onStart={() => drafts.put(target, draft)}
           onReceipt={applyReceipt}
           onVoice={applyVoice}
+          onScanning={setScanning}
+          onBatch={(batch) => {
+            // 저장하는 중이면 한 건을 채울 때처럼 버린다.
+            if (running.current) return;
+            // 적던 한 건은 남겨 두어 다음에 '지출 추가'를 누르면 이어서 적는다.
+            drafts.close(target, true);
+            onBatch(batch);
+          }}
         />
       )}
       {filled && <FilledBanner {...filled} />}
@@ -399,53 +364,27 @@ export function ExpenseSheet({
       />
       <PayerPicker
         form={form}
-        people={members.map((member) => ({ id: member.member_id, name: member.name }))}
+        people={people}
         payerId={form.payerId}
         refund={form.refund}
         blocked={splitPayBlocked(form)}
-        {...((form.fromPool || poolOf(view).deposited > 0) && {
-          pool: {
-            selected: form.fromPool,
-            note: `${form.refund ? '회비로 돌려받아요' : '회비에서 냈어요'}. 결제자는 총무(${hostName})로 기록돼요.`,
-            // 회비는 총무가 맡고 있으므로 결제자를 총무로 둔다.
-            onSelect: () => change({ fromPool: true, payerId: hostMemberId, ...NO_PAYERS }),
-          },
-        })}
+        pool={pool}
         // 사람을 고르면 총무라도 회비에서 낸 것이 아니다.
         onSingle={(payerId) => change({ payerId, fromPool: false, ...NO_PAYERS })}
         onChange={change}
         onEnter={submit}
       />
-      <div role="group" aria-label="함께한 사람" className="flex flex-col gap-2">
-        <span className="text-sm font-semibold text-sub">
-          함께한 사람 {participants.length}명 · 빠진 사람만 눌러 주세요
-        </span>
-        <div className="flex flex-wrap gap-2">
-          {members.map((member) => {
-            const excluded = form.excludedIds.includes(member.member_id);
-            return (
-              <Chip
-                key={member.member_id}
-                selected={!excluded}
-                onClick={() =>
-                  change({
-                    excludedIds: excluded
-                      ? form.excludedIds.filter((id) => id !== member.member_id)
-                      : [...form.excludedIds, member.member_id],
-                  })
-                }
-              >
-                {member.name}
-              </Chip>
-            );
-          })}
-        </div>
+      <ParticipantPicker
+        people={people}
+        excludedIds={form.excludedIds}
+        onChange={(excludedIds) => change({ excludedIds })}
+      >
         {perPerson && (
           <p role="status" aria-label="1인당 금액" className="font-bold text-accent">
             {perPerson}
           </p>
         )}
-      </div>
+      </ParticipantPicker>
       <button
         type="button"
         aria-expanded={more}

@@ -22,6 +22,7 @@ import { RoundingHint } from '../../components/RoundingHint';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, Segmented, Switch, TextInput } from '../../components/ui';
 import { useAccount, useRoomSave } from '../../hooks';
+import { useGoHome } from '../../go-home';
 import { leaveSheetHistory, replaceSheetUrl } from '../../sheet-history';
 import { api, appUrl, reissues, rooms, storage } from '../../services';
 import { showToast } from '../../toasts';
@@ -313,7 +314,7 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
 }
 
 function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) {
-  const navigate = useNavigate();
+  const goHome = useGoHome();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -334,8 +335,7 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
     reissues.remove(roomId);
     createExpenseDrafts(storage, roomId).clearAll();
     showToast('방을 삭제했어요.');
-    await leaveSheetHistory();
-    await navigate('/', { replace: true });
+    await goHome();
   };
 
   return (

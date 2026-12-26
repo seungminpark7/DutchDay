@@ -16,6 +16,8 @@ export const OCR_LIMITS = {
   room: { minute: 5, day: 30 },
   client: { minute: 5, day: 40 },
 } as const;
+/** 한 번 말해서 넣는 지출 수. 화면(src/lib/voice-draft.ts 의 VOICE_MAX_DRAFTS)과 같다. */
+export const MAX_VOICE_EXPENSES = 20;
 /** 로그인 유지 기간. 쓰지 않아도 이 날이 지나면 다시 로그인해야 한다. */
 export const SESSION_TTL_MS = 90 * DAY_MS;
 /** 한 계정의 로그인된 기기 수. 넘으면 오래된 것부터 로그아웃된다. */

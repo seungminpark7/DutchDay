@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { StrictMode, useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Sheet } from '../components/Sheet';
-import { leaveSheetHistory, replaceSheetUrl } from '../sheet-history';
+import { leaveSheetHistory, noteScreen, replaceSheetUrl } from '../sheet-history';
 
 /** jsdom 의 history.go 와 그 뒤의 정리는 다음 태스크에서 끝난다. */
 const settle = () => new Promise((done) => setTimeout(done, 30));
@@ -112,5 +112,34 @@ describe('시트와 뒤로가기', () => {
     await settle();
     expect(depth()).toBe(0);
     expect(window.location.hash).toBe('#/here');
+  });
+
+  it('새로고침 뒤 남은 시트 엔트리는 화면을 열 때 되돌린다', async () => {
+    window.history.pushState(null, '', '#/before');
+    window.history.pushState({ idx: 1 }, '', '#/here');
+    window.history.pushState({ idx: 1, dutchdaySheet: 1 }, '', '#/here');
+    noteScreen();
+    await settle();
+    expect(depth()).toBe(0);
+    await back();
+    expect(window.location.hash).toBe('#/before');
+  });
+
+  it('새로고침 뒤 다시 열린 시트도 뒤로가기 한 번에 닫힌다', async () => {
+    window.history.pushState({ idx: 1 }, '', '#/here');
+    window.history.pushState({ idx: 1, dutchdaySheet: 1 }, '', '#/here');
+    function Reopened() {
+      const [opened, setOpened] = useState(true);
+      return opened ? (
+        <Sheet title="지출 추가" onClose={() => setOpened(false)}>
+          내용
+        </Sheet>
+      ) : null;
+    }
+    render(<Reopened />);
+    await settle();
+    await back();
+    expect(dialog('지출 추가')).toBeNull();
+    expect(depth()).toBe(0);
   });
 });

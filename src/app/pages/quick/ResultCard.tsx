@@ -1,7 +1,7 @@
-import { QrCode } from 'lucide-react';
+import { QrCode, SquarePen } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { tossUrl } from '../../../lib/banks';
-import { formatWon, localDate } from '../../../lib/format';
+import { localDate } from '../../../lib/format';
 import { heroOf } from '../../../lib/hero';
 import { isKakaoPayLink } from '../../../lib/kakaopay';
 import { shortPayers } from '../../../lib/payers';
@@ -12,13 +12,16 @@ import { dateLabel } from '../../../lib/room-view';
 import type { SavedAccount } from '../../../lib/saved-account';
 import type { ShareCardData } from '../../../lib/share-card';
 import { buildSummaryText, payerLabel } from '../../../lib/summary';
-import { CopyButton } from '../../components/CopyButton';
+import { canGroup, orderTransfers, plainEntry, transferRows } from '../../../lib/transfer-rows';
+import { GroupSwitch } from '../../components/GroupSwitch';
 import { HeroAmount } from '../../components/Hero';
+import { MessageSheet } from '../../components/MessageSheet';
 import { PayersLine } from '../../components/PayerPicker';
 import { SettlementSummary } from '../../components/SettlementSummary';
 import { ShareImageButton } from '../../components/ShareImage';
 import { Sheet } from '../../components/Sheet';
-import { TossQr } from '../../components/TossQr';
+import { PayQr, qrMethod } from '../../components/PayQr';
+import type { QrMethod } from '../../components/PayQr';
 import { Button, Card, Chip, Switch, Won } from '../../components/ui';
 import { useAccount, usePresets } from '../../hooks';
 import { savedAccounts, storage } from '../../services';
@@ -42,15 +45,19 @@ export function quickSummary(draft: QuickDraft, title: string) {
       net: nets.get(member.id) ?? 0,
     };
   });
-  const transfers = plan.transfers.map((line) => ({
+  const memberIds = draft.members.map((member) => member.id);
+  const transfers = orderTransfers(plan.transfers, memberIds, (line) => line).map((line) => ({
     fromId: line.fromId,
     toId: line.toId,
     fromName: name(line.fromId),
     toName: name(line.toId),
     amountKrw: line.amountKrw,
   }));
+  const entries = transfers.map(plainEntry);
+  /** 표와 글에 적는 송금. grouped 면 같은 금액을 묶는다. */
+  const rows = (grouped: boolean) => transferRows(entries, { memberIds, grouped });
   /** account 는 내 계좌를 넣기로 한 때만 넘긴다. */
-  const text = (account: SavedAccount | null = null): string =>
+  const text = (account: SavedAccount | null = null, grouped = true): string =>
     buildSummaryText({
       title,
       memberCount: draft.members.length,
@@ -60,14 +67,23 @@ export function quickSummary(draft: QuickDraft, title: string) {
         payerName: payerName(expense),
         participantCount: expenseShares(expense).length,
       })),
-      transfers,
+      transfers: rows(grouped),
       appliedUnit: rounding.appliedUnit,
       payment:
         account && draft.members[0]
           ? { name: draft.members[0].name, lines: accountLines(account) }
           : null,
     });
-  return { balances, transfers, rounding, text, name, payerName };
+  return {
+    balances,
+    transfers,
+    rows,
+    groupable: canGroup(entries),
+    rounding,
+    text,
+    name,
+    payerName,
+  };
 }
 
 const accountLines = (account: SavedAccount): string[] => [
@@ -81,12 +97,13 @@ type QuickSummary = ReturnType<typeof quickSummary>;
 export function quickShareCard(
   draft: QuickDraft,
   title: string,
-  { balances, transfers, rounding, payerName }: QuickSummary,
+  { balances, transfers, rows, rounding, payerName }: QuickSummary,
   {
     includeItems,
     account,
     today,
-  }: { includeItems: boolean; account: SavedAccount | null; today: string },
+    grouped = true,
+  }: { includeItems: boolean; account: SavedAccount | null; today: string; grouped?: boolean },
 ): ShareCardData {
   const me = draft.members[0];
   return {
@@ -94,11 +111,7 @@ export function quickShareCard(
     dateLabel: dateLabel(today),
     totalKrw: draft.expenses.reduce((sum, expense) => sum + expense.amountKrw, 0),
     members: balances.map((row) => ({ name: row.name, shareKrw: row.share, netKrw: row.net })),
-    transfers: transfers.map((line) => ({
-      fromName: line.fromName,
-      toName: line.toName,
-      amount: formatWon(line.amountKrw),
-    })),
+    transfers: rows(grouped),
     accounts:
       account && me && transfers.some((line) => line.toId === me.id)
         ? [{ name: me.name, lines: accountLines(account) }]
@@ -131,6 +144,7 @@ function ReceiveQr({
   const line = incoming.find((item) => item.fromId === chosen) ?? incoming[0];
   const sender = balances.find((row) => row.id === line?.fromId);
   const url = line ? tossUrl(account.bank, account.accountNo, line.amountKrw) : null;
+  const [picked, setPicked] = useState<QrMethod | null>(null);
   return (
     <Sheet title="QR 보여주기" onClose={onClose}>
       {incoming.length > 1 && (
@@ -146,20 +160,33 @@ function ReceiveQr({
           ))}
         </div>
       )}
-      {line && url ? (
-        <TossQr url={url} amountKrw={line.amountKrw}>
-          <p className="font-semibold">
-            {line.fromName} → {line.toName}
-          </p>
-          <p className="text-sm">
-            {account.bank} · 예금주 {account.holder}
-          </p>
-          {sender && (
-            <p className="text-sm text-sub">
-              {sender.name}: 낸 돈 <Won amount={sender.paid} /> · 분담 <Won amount={sender.share} />
-            </p>
+      {line && qrMethod(url, account.kakaopayLink, picked) !== null ? (
+        <PayQr
+          tossLink={url}
+          kakaoLink={account.kakaopayLink}
+          picked={picked}
+          onPick={setPicked}
+          amountKrw={line.amountKrw}
+        >
+          {(shown) => (
+            <>
+              <p className="font-semibold">
+                {line.fromName} → {line.toName}
+              </p>
+              {shown === 'toss' && (
+                <p className="text-sm">
+                  {account.bank} · 예금주 {account.holder}
+                </p>
+              )}
+              {sender && (
+                <p className="text-sm text-sub">
+                  {sender.name}: 낸 돈 <Won amount={sender.paid} /> · 분담{' '}
+                  <Won amount={sender.share} />
+                </p>
+              )}
+            </>
           )}
-        </TossQr>
+        </PayQr>
       ) : (
         <p role="status">받을 돈이 없어요.</p>
       )}
@@ -171,7 +198,7 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   // 계정의 새 방 기본 설정이 늦게 와도 표의 처음 상태에 반영되게 다시 그린다.
   useAccount();
   const summary = quickSummary(draft, title);
-  const { balances, transfers, rounding, text, name } = summary;
+  const { balances, transfers, groupable, rounding, text, name } = summary;
   const meId = draft.members[0]?.id ?? '';
   // 빠른 정산에는 계좌를 적는 칸이 없다. 저장해 둔 대표 계좌가 있으면 내가 받을 때 쓴다.
   const account = usePresets(savedAccounts).value[0] ?? null;
@@ -179,10 +206,15 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
   // 처음 상태는 새 방 기본 설정의 '계좌·카카오페이 넣기'를 따른다.
   const [withAccount, setWithAccount] = useState(() => loadRoomDefaults(storage).includePayInfo);
   const [showQr, setShowQr] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const [grouped, setGrouped] = useState(true);
+  const groupSwitch = groupable && <GroupSwitch checked={grouped} onChange={setGrouped} />;
   const usable = account !== null && receiving;
   /** 요약 글과 표에 넣을 계좌. */
   const shared = usable && withAccount ? account : null;
-  const canQr = usable && tossUrl(account.bank, account.accountNo, 1) !== null;
+  const canQr =
+    usable &&
+    qrMethod(tossUrl(account.bank, account.accountNo, 1), account.kakaopayLink, null) !== null;
   const hero = heroOf(
     transfers.map((line) => ({
       fromId: line.fromId,
@@ -265,20 +297,34 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
       {usable && (
         <Switch
           label="내 계좌번호 넣기"
-          description="요약 복사와 표(이미지)에 함께 넣어요."
+          description="단톡방 메시지와 표(이미지)에 함께 넣어요."
           checked={withAccount}
           onChange={setWithAccount}
         />
       )}
-      <CopyButton label="카톡 정산 요약 복사" text={text(shared)} />
+      <Button className="flex items-center justify-center gap-2" onClick={() => setComposing(true)}>
+        <SquarePen aria-hidden size={16} />
+        단톡방 메시지 만들기
+      </Button>
+      {composing && (
+        <MessageSheet
+          title="단톡방 메시지"
+          text={text(shared, grouped)}
+          onClose={() => setComposing(false)}
+        >
+          {groupSwitch}
+        </MessageSheet>
+      )}
       <ShareImageButton
         defaultIncludeItems={loadRoomDefaults(storage).includeItems}
         accounts={usable && withAccount}
+        options={groupSwitch}
         build={(includeItems) =>
           quickShareCard(draft, title, summary, {
             includeItems,
             account: shared,
             today: localDate(new Date()),
+            grouped,
           })
         }
       />

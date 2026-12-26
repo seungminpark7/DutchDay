@@ -78,22 +78,26 @@ describe('내 계좌번호 넣기', () => {
     fill('금액', '10000');
     click('지출 추가');
   };
+  /** 시트를 열어 복사하고 닫는다. */
   const copy = async (): Promise<string> => {
-    click(/^카톡 정산 요약 복사|^복사/);
+    click('단톡방 메시지 만들기');
+    click('복사');
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     const text = writeText.mock.calls.at(-1)?.[0] ?? '';
     writeText.mockClear();
+    click('닫기');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     return text;
   };
 
-  it('켠 때에만 요약 복사에 계좌와 카카오페이 링크를 넣는다', async () => {
+  it('켠 때에만 단톡방 메시지에 계좌와 카카오페이 링크를 넣는다', async () => {
     await saveAccount();
     openQuick();
     const toggle = screen.getByRole('switch', { name: /내 계좌번호 넣기/ });
     // 새 방 기본 설정을 바꾸지 않았으면 끈 채로 시작한다.
     expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(toggle.textContent).toContain('요약 복사와 표(이미지)에 함께 넣어요.');
-    const button = screen.getByRole('button', { name: '카톡 정산 요약 복사' });
+    expect(toggle.textContent).toContain('단톡방 메시지와 표(이미지)에 함께 넣어요.');
+    const button = screen.getByRole('button', { name: '단톡방 메시지 만들기' });
     // 토글이 복사·표 버튼보다 위에 있다.
     expect(toggle.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 

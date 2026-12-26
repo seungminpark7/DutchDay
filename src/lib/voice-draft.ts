@@ -15,7 +15,11 @@ import { NAME_MAX, redactAccountNumbers, ROUND_LABEL_MAX } from './text';
 
 export const VOICE_NOTICE = '말한 내용으로 채웠어요. 금액과 사람을 확인해 주세요.';
 /** 최대 녹음 시간. 지나면 저절로 끝낸다. */
-export const VOICE_MAX_MS = 20_000;
+export const VOICE_MAX_MS = 60_000;
+/** 한 번 말해서 넣을 수 있는 지출 수. */
+export const VOICE_MAX_DRAFTS = 20;
+/** 이보다 긴 목록은 잘못된 답이라 뒤를 보지 않는다. */
+const MAX_ANSWERS = 200;
 
 /** 참여자 상한(50명)보다 긴 목록은 잘못된 답이다. */
 const MAX_PEOPLE = 50;
@@ -105,6 +109,38 @@ export function parseVoiceDraft(answer: unknown): VoiceDraft | null {
   return heard ? draft : null;
 }
 
+export interface VoiceDrafts {
+  /** 말한 순서. 지출 이야기가 아니면 비어 있다. */
+  readonly drafts: readonly VoiceDraft[];
+  /** 상한을 넘어 뺀 건수. */
+  readonly dropped: number;
+}
+
+/**
+ * 여러 건의 답. 한 건은 바깥 칸에, 두 건부터는 expenses 에 온다. 모델이 섞어 답해도 말한 지출을 잃지 않게,
+ * 바깥 칸에 내용과 금액이 다 있으면 한 건으로 본다. 다만 모든 건의 합계이거나 이미 있는 건이면 뺀다.
+ */
+export function parseVoiceDrafts(answer: unknown): VoiceDrafts {
+  const listed = isRecord(answer) ? answer.expenses : answer;
+  const items = (Array.isArray(listed) ? listed.slice(0, MAX_ANSWERS) : []).flatMap(
+    (item: unknown) => parseVoiceDraft(item) ?? [],
+  );
+  const outer = parseVoiceDraft(answer);
+  const total = items.reduce((sum, item) => sum + (item.amountKrw ?? 0), 0);
+  const missing =
+    outer !== null &&
+    (items.length === 0 ||
+      (outer.title !== '' &&
+        outer.amountKrw !== null &&
+        outer.amountKrw !== total &&
+        !items.some((item) => item.title === outer.title && item.amountKrw === outer.amountKrw)));
+  const all = missing ? [outer, ...items] : items;
+  return {
+    drafts: all.slice(0, VOICE_MAX_DRAFTS),
+    dropped: Math.max(0, all.length - VOICE_MAX_DRAFTS),
+  };
+}
+
 // ─── 이름 맞추기 ────────────────────────────────────────────
 
 export interface VoicePerson {
@@ -134,6 +170,20 @@ export function matchPerson(
   return [...bare].length < 2
     ? null
     : only((name) => name.endsWith(bare) || ([...name].length >= 2 && bare.endsWith(name)));
+}
+
+/** 말했지만 참여자 중에서 찾지 못한 이름. */
+export function unknownNames(
+  { payerName, payers, excludedNames, participantNames, exactShares }: VoiceDraft,
+  { people, meId }: { people: readonly VoicePerson[]; meId: string },
+): string[] {
+  const spoken = [
+    payerName,
+    ...excludedNames,
+    ...participantNames,
+    ...[...payers, ...exactShares].map((item) => item.name),
+  ];
+  return [...new Set(spoken)].filter((name) => name !== '' && !matchPerson(name, people, meId));
 }
 
 // ─── 폼 채우기 ──────────────────────────────────────────────

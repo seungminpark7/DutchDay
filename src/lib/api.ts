@@ -6,7 +6,7 @@ import type {
   PatchExpenseBody,
   PatchMemberBody,
   PatchRoomBody,
-  ReceiptDraft,
+  ReceiptAnswer,
   ReissueKeysBody,
   RoomView,
   SettingsPatch,
@@ -200,7 +200,7 @@ export function createApiClient(
     },
     /** 방 없이 인식한다. 사진은 요청 본문으로만 보내고 어디에도 저장하지 않는다. */
     scanQuickReceipt(image: Blob, code: string | null = null, ownKey = '') {
-      return request<{ draft: ReceiptDraft }>(
+      return request<ReceiptAnswer>(
         'POST',
         '/api/ocr/scan',
         aiHeaders(code, ownKey),
@@ -216,7 +216,7 @@ export function createApiClient(
       code: string | null = null,
       ownKey = '',
     ) {
-      return request<{ draft: ReceiptDraft }>(
+      return request<ReceiptAnswer>(
         'POST',
         `${roomPath(roomId)}/receipt-ocr`,
         { ...keyHeaders(keys), ...aiHeaders(code, ownKey) },

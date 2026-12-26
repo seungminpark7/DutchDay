@@ -16,8 +16,8 @@ const LIVE_URL =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 /** 연결하고 설정을 확인받는 시간. */
 const CONNECT_MS = 10_000;
-/** 말을 끝낸 뒤 답을 기다리는 시간. */
-const ANSWER_MS = 15_000;
+/** 말을 끝낸 뒤 답을 기다리는 시간. 여러 건을 말하면 답이 길어진다. */
+const ANSWER_MS = 30_000;
 /** 한 번에 보내는 소리(0.1초). */
 const CHUNK = VOICE_RATE / 10;
 
@@ -96,13 +96,21 @@ function parseMessage(data: unknown): Record<string, unknown> {
   }
 }
 
-/** toolCall 메시지에서 fill_expense 의 인자. 부르지 않았으면 undefined. */
+/**
+ * toolCall 메시지에서 fill_expense 의 인자. 부르지 않았으면 undefined. 한 번만 부르라고 했지만 지출마다
+ * 따로 불렀으면 한 목록으로 모은다.
+ */
 function expenseArgs({ toolCall }: Record<string, unknown>): unknown {
   const calls: unknown = isRecord(toolCall) ? toolCall.functionCalls : null;
-  const call: unknown = Array.isArray(calls)
-    ? calls.find((item: unknown) => isRecord(item) && item.name === 'fill_expense')
-    : undefined;
-  return isRecord(call) ? (call.args ?? {}) : undefined;
+  const found = (Array.isArray(calls) ? calls : []).flatMap((item: unknown) =>
+    isRecord(item) && item.name === 'fill_expense' ? [item.args ?? {}] : [],
+  );
+  if (found.length < 2) return found[0];
+  return {
+    expenses: found.flatMap((args: unknown) =>
+      isRecord(args) && Array.isArray(args.expenses) ? (args.expenses as unknown[]) : [args],
+    ),
+  };
 }
 
 export function startVoice({

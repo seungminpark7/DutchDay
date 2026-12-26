@@ -1,11 +1,10 @@
-import { ChevronLeft } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { defaultQuickTitle } from '../../lib/format';
 import { myDefaultName } from '../../lib/quick';
 import { isPristine } from '../../lib/quick-setup';
 import { loadRoomDefaults } from '../../lib/room-defaults';
 import { ConfirmPanel } from '../components/Confirm';
+import { HomeLink } from '../components/HomeLink';
 import { RoundingHint } from '../components/RoundingHint';
 import { Button, Card, Segmented, Switch } from '../components/ui';
 import { storage } from '../services';
@@ -29,9 +28,7 @@ export function QuickPage() {
   return (
     <main className="flex flex-col gap-3">
       <header className="flex items-center gap-1 py-2">
-        <Link to="/" aria-label="홈으로" className="flex size-11 items-center justify-center">
-          <ChevronLeft aria-hidden />
-        </Link>
+        <HomeLink />
         <h1 className="mr-auto text-xl font-bold">빠른 정산</h1>
         {!setup && (
           <Button

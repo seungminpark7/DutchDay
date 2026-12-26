@@ -2,7 +2,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import jsQR from 'jsqr';
 import { tossUrl } from '../src/lib/banks';
 import {
   addExpense,
@@ -14,32 +13,14 @@ import {
   openQuick,
   openTab,
   registerHostAccount,
+  scanQr as scan,
   watchErrors,
   allowClipboard,
-  copied,
+  copyMessage,
 } from './helpers';
 
 /** 390px 휴대폰에서 시트까지 잘리지 않는지 본다. */
 test.use({ viewport: { width: 390, height: 844 } });
-
-/** 화면의 QR 을 그림으로 옮겨 실제 판독기로 읽는다. */
-async function scan(code: Locator): Promise<string | undefined> {
-  // 강제 다크모드가 색을 바꾸지 못하게 SVG 가 아닌 PNG 여야 한다.
-  await expect(code).toHaveAttribute('src', /^data:image\/png;base64,/);
-  const image = await code.evaluate(async (element) => {
-    const picture = element as HTMLImageElement;
-    await picture.decode();
-    const size = picture.naturalWidth;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('canvas');
-    context.drawImage(picture, 0, 0);
-    return { size, data: Array.from(context.getImageData(0, 0, size, size).data) };
-  });
-  return jsQR(new Uint8ClampedArray(image.data), image.size, image.size)?.data;
-}
 
 const natural = (image: Locator): Promise<{ width: number; height: number }> =>
   image.evaluate((element: HTMLImageElement) => ({
@@ -277,17 +258,16 @@ test('빠른 정산: 저장한 계좌가 있으면 QR 을 보여 주고, 표와 
   const without = (await natural(preview)).height;
   await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   // 토글은 복사·표 버튼 위에 있고, 켠 때에만 요약 글에도 계좌가 들어간다.
-  const copy = page.getByRole('button', { name: /카톡 정산 요약 복사|복사했어요/ });
+  const copy = page.getByRole('button', { name: '단톡방 메시지 만들기' });
   const toggleBox = await toggle.boundingBox();
   const copyBox = await copy.boundingBox();
   expect(toggleBox!.y + toggleBox!.height).toBeLessThanOrEqual(copyBox!.y);
-  await expect(toggle).toContainText('요약 복사와 표(이미지)에 함께 넣어요.');
-  await copy.click();
-  await expect.poll(() => copied(page)).toContain('민수 → 나');
-  expect(await copied(page)).not.toContain(FAKE_ACCOUNT);
+  await expect(toggle).toContainText('단톡방 메시지와 표(이미지)에 함께 넣어요.');
+  const plain = await copyMessage(page, copy);
+  expect(plain).toContain('민수 → 나');
+  expect(plain).not.toContain(FAKE_ACCOUNT);
   await toggle.click();
-  await copy.click();
-  await expect.poll(() => copied(page)).toContain(`- 나: 국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
+  expect(await copyMessage(page, copy)).toContain(`- 나: 국민 ${FAKE_ACCOUNT} (예금주 김지영)`);
   await page.getByRole('button', { name: '표(이미지) 공유' }).click();
   await expect(sheet).toContainText('계좌번호가 들어간 표예요.');
   await expect.poll(async () => (await natural(preview)).height).toBeGreaterThan(without);

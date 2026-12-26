@@ -9,6 +9,10 @@ export const DEFAULT_HEADCOUNT = 4;
 export const clampHeadcount = (count: number): number =>
   Math.min(MAX_MEMBERS, Math.max(MIN_HEADCOUNT, count));
 
+/** 직접 적은 인원에서 첫 숫자만 남긴다. 붙여넣은 '29명', 전각 숫자도 읽는다. 숫자가 없으면 빈 값. */
+export const headcountDigits = (text: string): string =>
+  (/\d+/.exec(text.normalize('NFKC'))?.[0] ?? '').replace(/^0+(?=\d)/, '').slice(0, 3);
+
 /**
  * 이어서 할 것이 없는 새 계산인지. 저장한 것이 없는 첫 진입과 '초기화' 뒤가 그렇다.
  * myName 은 새 계산에 넣는 내 기본 이름이다.

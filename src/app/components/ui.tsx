@@ -77,7 +77,7 @@ export function TextInput({
   label,
   className = '',
   ...props
-}: InputHTMLAttributes<HTMLInputElement> & { label: string }) {
+}: InputHTMLAttributes<HTMLInputElement> & { label: string; ref?: Ref<HTMLInputElement> }) {
   return (
     <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-semibold text-sub">
       {label}
