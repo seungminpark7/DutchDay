@@ -1,13 +1,14 @@
 /** 홈에서 내 계좌 · 카카오페이를 더하고 고친다. 저장은 방 설정과 같은 savedAccounts 를 쓴다. */
 import { useState } from 'react';
-import { accountProblem, BANKS, HOLDER_MAX } from '../../lib/banks';
-import { isKakaoPayLink } from '../../lib/kakaopay';
+import { accountProblem } from '../../lib/banks';
+import { isKakaoPayLink, KAKAO_LINK_PROBLEM } from '../../lib/kakaopay';
 import { ALIAS_MAX } from '../../lib/preset-limits';
 import { aliasProblem, putAccount } from '../../lib/saved-account';
 import type { SavedAccount } from '../../lib/saved-account';
+import { AccountFields } from '../components/AccountFields';
 import { SavedAccountList } from '../components/SavedAccountList';
 import { Sheet } from '../components/Sheet';
-import { Button, Checkbox, ErrorText, SelectInput, TextInput } from '../components/ui';
+import { Button, Checkbox, ErrorText, TextInput } from '../components/ui';
 import { useAccount, usePresets, useTask } from '../hooks';
 import { savedAccounts } from '../services';
 import { showToast } from '../toasts';
@@ -47,7 +48,7 @@ export function MyAccountsSheet({ onClose }: { onClose: () => void }) {
   const save = (): void => {
     const next = { ...form, kakaopayLink: form.kakaopayLink.trim() };
     if (next.kakaopayLink !== '' && !isKakaoPayLink(next.kakaopayLink)) {
-      return setError('https://qr.kakaopay.com/ 으로 시작하는 링크만 넣을 수 있어요.');
+      return setError(KAKAO_LINK_PROBLEM);
     }
     const problem = accountProblem(next) ?? aliasProblem(next.alias);
     if (problem) return setError(problem);
@@ -78,39 +79,7 @@ export function MyAccountsSheet({ onClose }: { onClose: () => void }) {
       />
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2 rounded-xl bg-page p-3">
         <h3 className="font-bold">{editing === undefined ? '계좌 추가' : '계좌 수정'}</h3>
-        <SelectInput
-          label="은행"
-          value={form.bank}
-          onChange={(event) => change({ bank: event.target.value })}
-        >
-          <option value="">골라 주세요</option>
-          {BANKS.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </SelectInput>
-        <TextInput
-          label="계좌번호"
-          inputMode="numeric"
-          placeholder="숫자만 또는 하이픈 포함"
-          value={form.accountNo}
-          onChange={(event) => change({ accountNo: event.target.value })}
-        />
-        <TextInput
-          label="예금주"
-          maxLength={HOLDER_MAX}
-          value={form.holder}
-          onChange={(event) => change({ holder: event.target.value })}
-        />
-        <TextInput
-          label="카카오페이 송금 링크 (선택)"
-          type="url"
-          inputMode="url"
-          placeholder="https://qr.kakaopay.com/…"
-          value={form.kakaopayLink}
-          onChange={(event) => change({ kakaopayLink: event.target.value })}
-        />
+        <AccountFields value={form} onChange={change} />
         <TextInput
           label="계좌 별칭 (선택)"
           placeholder="모임통장"

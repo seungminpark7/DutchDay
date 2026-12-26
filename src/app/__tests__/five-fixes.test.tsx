@@ -49,6 +49,9 @@ afterEach(() => {
   savedAccounts.reset();
 });
 
+/** 계좌 요청은 account-requests.test.tsx 가 확인한다. */
+const NO_REQUEST = { onPickName: () => {}, onRequest: () => {} };
+
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const query = (name: string | RegExp) => screen.queryByRole('button', { name });
 const fill = (name: string | RegExp, value: string) =>
@@ -234,7 +237,7 @@ describe('방 설정의 대표 계좌 바로 넣기', () => {
     const patch = vi.spyOn(api, 'patchMember').mockResolvedValue(undefined as never);
     await saveAccount();
     const current = session();
-    render(<MemberSettings session={current} />);
+    render(<MemberSettings session={current} {...NO_REQUEST} />);
     expect(query(NAME)).toBeNull();
     click('지영 관리');
     expect(screen.getAllByRole('button', { name: NAME })).toHaveLength(1);
@@ -250,7 +253,7 @@ describe('방 설정의 대표 계좌 바로 넣기', () => {
   });
 
   it('계좌가 이미 있거나, 저장한 계좌가 없거나, 총무가 아니면 없다', async () => {
-    render(<MemberSettings session={session()} />);
+    render(<MemberSettings session={session()} {...NO_REQUEST} />);
     click('지영 관리');
     expect(query(NAME)).toBeNull();
     cleanup();
@@ -259,12 +262,15 @@ describe('방 설정의 대표 계좌 바로 넣기', () => {
     const [host, ...rest] = view.members;
     const bank = { bank_name: '국민', account_no_masked: '••••0000', account_holder: '김지영' };
     render(
-      <MemberSettings session={session({ ...view, members: [{ ...host!, bank }, ...rest] })} />,
+      <MemberSettings
+        session={session({ ...view, members: [{ ...host!, bank }, ...rest] })}
+        {...NO_REQUEST}
+      />,
     );
     click('지영 관리');
     expect(query(NAME)).toBeNull();
     cleanup();
-    render(<MemberSettings session={session(view, { isHost: false })} />);
+    render(<MemberSettings session={session(view, { isHost: false })} {...NO_REQUEST} />);
     expect(query(NAME)).toBeNull();
     expect(query(/ 관리$/)).toBeNull();
   });
@@ -279,7 +285,7 @@ describe('참여자 설정 아코디언', () => {
   it('닫힌 행에는 관리 버튼 하나만 있고, 한 번에 한 사람만 펼친다', () => {
     const view = sampleView();
     const [host, other] = view.members;
-    render(<MemberSettings session={session(view)} />);
+    render(<MemberSettings session={session(view)} {...NO_REQUEST} />);
     expect(rowButtons(host!.name)).toEqual(['관리']);
     expect(rowButtons(other!.name)).toEqual(['관리']);
 
@@ -306,6 +312,7 @@ describe('참여자 설정 아코디언', () => {
     const [, other] = view.members;
     render(
       <MemberSettings
+        {...NO_REQUEST}
         session={session({ ...view, room: { ...view.room, is_locked: true, locked_at: 1 } })}
       />,
     );

@@ -1,3 +1,5 @@
+import type { BankBody } from '../lib/api-types';
+import { BANKS } from '../lib/banks';
 import { isKakaoPayLink } from '../lib/kakaopay';
 import { badRequest } from './http';
 import { MAX_AMOUNT_KRW, MAX_DEFAULT_WEIGHT } from './limits';
@@ -131,6 +133,21 @@ export function asBankAccount(value: unknown): string {
     throw badRequest('account_no 는 숫자 7~20자리(하이픈 허용)여야 합니다.');
   }
   return value;
+}
+
+/**
+ * 계좌 세 값. 총무의 직접 입력과 참여자의 요청이 함께 쓴다. listed 면 화면의 은행 목록에 있는 이름만
+ * 받는다(요청은 총무가 눈으로 확인하므로 은행 이름 자리에 다른 글을 적지 못하게 한다).
+ */
+export function asBank(value: unknown, { listed = false } = {}): BankBody {
+  const bank = asFields(value, 'bank', ['bank_name', 'account_no', 'account_holder']);
+  return {
+    bank_name: listed
+      ? asOneOf(bank.bank_name, 'bank_name', BANKS)
+      : asText(bank.bank_name, 'bank_name', 20),
+    account_no: asBankAccount(bank.account_no),
+    account_holder: asText(bank.account_holder, 'account_holder', 30),
+  };
 }
 
 /** https://qr.kakaopay.com/ 링크만 받는다. 다른 주소는 고치지 않고 거부한다. */

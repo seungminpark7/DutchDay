@@ -208,6 +208,26 @@ export class RoomClient {
     });
   }
 
+  /** 참여자의 기기에서 계좌 요청을 보낸다. device 를 빼면 늘 새 기기다. */
+  async requestAccount(
+    member: number,
+    body: Record<string, unknown> = {
+      bank: { bank_name: '국민', account_no: FAKE_ACCOUNT, account_holder: `예금주${member}` },
+    },
+    {
+      device = newId('device'),
+      requestId = newId('request'),
+      ...options
+    }: CallOptions & { device?: string; requestId?: string } = {},
+  ): Promise<Reply & { requestId: string }> {
+    const reply = await this.call('POST', '/account-requests', {
+      ...options,
+      headers: { 'X-Author-Key': device },
+      body: { request_id: requestId, member_id: this.members[member], ...body },
+    });
+    return { ...reply, requestId };
+  }
+
   /** 확인 완료로 적는 것은 방장키로, 확인 대기는 초대키로 보낸다. */
   async addTransfer(
     from: string,

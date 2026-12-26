@@ -20,7 +20,7 @@ UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PLACEHOLDER_PREFIX = "00000000-0000-4000-8000-"
 # 운영 조회 SQL 에 나오면 안 되는 컬럼.
 PRIVATE_COLUMNS = (
-    "room_id member_id expense_id transfer_id snapshot_id op_id entity_id title name memo "
+    "room_id member_id expense_id transfer_id snapshot_id request_id op_id entity_id title name memo "
     "bank_name account_no account_holder account_updated_at round_label "
     "kakaopay_link kakaopay_updated_at "
     "invite_key_hash host_key_hash request_hash "

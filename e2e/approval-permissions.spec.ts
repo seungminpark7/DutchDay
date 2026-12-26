@@ -109,7 +109,9 @@ test('참여자 가드: 총무 이름은 고를 수 없고, 송금과 개인 메
   const settings = await openSettings(guest);
   // 계좌는 읽기만 한다.
   await expect(settings.getByRole('listitem', { name: '지영' })).toContainText('국민');
-  await expect(settings.getByRole('button', { name: /계좌 (등록|수정)/ })).toHaveCount(0);
+  await expect(
+    settings.getByRole('button', { name: /(카카오페이 (등록|수정)|관리)$/ }),
+  ).toHaveCount(0);
   await expect(settings.getByRole('switch', { name: /총무 승인/ })).toHaveCount(0);
   await settings.getByRole('button', { name: '내 이름 바꾸기' }).click();
   await expect(picker.getByRole('button', { name: '지영' })).toHaveCount(0);

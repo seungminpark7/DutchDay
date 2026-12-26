@@ -1,5 +1,7 @@
 import type {
+  AccountRequestsView,
   AccountView,
+  CreateAccountRequestBody,
   CreateExpenseBody,
   CreateRoomBody,
   CreateTransferBody,
@@ -262,6 +264,42 @@ export function createApiClient(
     },
     removeMember(roomId: string, memberId: string, keys: RoomKeys, options: WriteOptions) {
       return write('DELETE', `${roomPath(roomId)}/members/${memberId}`, keys, options);
+    },
+    /** 총무 전용. 전체 계좌번호가 있으므로 받은 값은 메모리에만 둔다. */
+    getAccountRequests(roomId: string, keys: RoomKeys) {
+      return request<AccountRequestsView>(
+        'GET',
+        `${roomPath(roomId)}/account-requests`,
+        keyHeaders(keys),
+      );
+    },
+    createAccountRequest(
+      roomId: string,
+      keys: RoomKeys,
+      opId: string,
+      body: CreateAccountRequestBody,
+    ) {
+      return write('POST', `${roomPath(roomId)}/account-requests`, keys, { opId }, body);
+    },
+    /** memberVersion 은 총무가 본 원문(getAccountRequests)의 것이다. 계좌는 서버의 요청에서 복사한다. */
+    approveAccountRequest(
+      roomId: string,
+      requestId: string,
+      keys: RoomKeys,
+      opId: string,
+      memberVersion: number,
+    ) {
+      return write(
+        'PATCH',
+        `${roomPath(roomId)}/account-requests/${requestId}`,
+        keys,
+        { opId },
+        { member_version: memberVersion },
+      );
+    },
+    /** 총무면 거절, 요청한 기기면 취소다. */
+    removeAccountRequest(roomId: string, requestId: string, keys: RoomKeys, opId: string) {
+      return write('DELETE', `${roomPath(roomId)}/account-requests/${requestId}`, keys, { opId });
     },
     createExpense(roomId: string, keys: RoomKeys, opId: string, body: CreateExpenseBody) {
       return write('POST', `${roomPath(roomId)}/expenses`, keys, { opId }, body);

@@ -1,4 +1,5 @@
 import type {
+  AccountRequestRow,
   ExpenseRow,
   MemberRow,
   PayerRow,
@@ -17,13 +18,15 @@ export interface RoomState {
   /** 여러 명이 낸 지출의 사람별 금액. 한 명이 낸 지출은 행이 없다. */
   readonly payers: readonly PayerRow[];
   readonly transfers: readonly TransferRow[];
+  /** 총무의 승인을 기다리는 계좌 요청. 원문이 들어 있다. */
+  readonly accountRequests: readonly AccountRequestRow[];
   /** 잠긴 방의 유효 스냅샷. */
   readonly snapshot: SnapshotRow | null;
 }
 
 /** batch 는 하나의 트랜잭션이므로 여러 테이블을 같은 시점으로 읽는다. 방이 없으면 null. */
 export async function loadState(db: D1Database, roomId: string): Promise<RoomState | null> {
-  const [room, members, expenses, shares, payers, transfers, snapshot] = await db.batch<unknown>([
+  const results = await db.batch<unknown>([
     db.prepare('SELECT * FROM rooms WHERE room_id = ?').bind(roomId),
     db
       .prepare(
@@ -63,6 +66,13 @@ export async function loadState(db: D1Database, roomId: string): Promise<RoomSta
       .bind(roomId),
     db
       .prepare(
+        `SELECT request_id, member_id, bank_name, account_no, account_holder, kakaopay_link,
+                author_key_hash, created_at
+         FROM member_account_requests WHERE room_id = ? ORDER BY created_at, request_id`,
+      )
+      .bind(roomId),
+    db
+      .prepare(
         `SELECT s.snapshot_id, s.rules_version, s.base_revision, s.algorithm, s.applied_unit,
                 s.fallback_applied, s.balances_json, s.plan_json, s.created_at
          FROM rooms r JOIN settlement_snapshots s
@@ -71,6 +81,7 @@ export async function loadState(db: D1Database, roomId: string): Promise<RoomSta
       )
       .bind(roomId),
   ]);
+  const [room, members, expenses, shares, payers, transfers, accountRequests, snapshot] = results;
   const roomRow = room?.results[0] as RoomRow | undefined;
   if (!roomRow) return null;
   return {
@@ -80,6 +91,7 @@ export async function loadState(db: D1Database, roomId: string): Promise<RoomSta
     shares: shares?.results as ShareRow[],
     payers: payers?.results as PayerRow[],
     transfers: transfers?.results as TransferRow[],
+    accountRequests: accountRequests?.results as AccountRequestRow[],
     snapshot: (snapshot?.results[0] as SnapshotRow | undefined) ?? null,
   };
 }

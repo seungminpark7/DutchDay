@@ -23,6 +23,7 @@ const CHILD_TABLES = [
   'expense_shares',
   'expense_payers',
   'transfers',
+  'member_account_requests',
   'settlement_snapshots',
   'audit_logs',
   'write_ops',
@@ -75,6 +76,14 @@ async function fill(client: RoomClient, expenses: number, ops: number): Promise<
       .bind(roomId),
     h.db
       .prepare(
+        `INSERT INTO member_account_requests (request_id, room_id, member_id, kakaopay_link,
+           author_key_hash, created_at)
+         SELECT member_id || '-q', room_id, member_id, 'https://qr.kakaopay.com/TestLink0000', ?, 1
+         FROM members WHERE room_id = ?`,
+      )
+      .bind('a'.repeat(64), roomId),
+    h.db
+      .prepare(
         `${series(ops)} INSERT INTO write_ops (op_id, room_id, entity_id, base_version,
            request_hash, guard, created_at)
          SELECT ?1 || '-o' || i, ?1, ?1 || '-x' || i, 0, 'h', 1, 1 FROM s`,
@@ -87,10 +96,12 @@ it('만료된 방만 하위 데이터까지 지우고 살아 있는 방은 그�
   const now = Date.now();
   const expired = await RoomClient.create(h.env);
   await expired.addExpense(0, 30_000);
+  expect((await expired.requestAccount(1)).status).toBe(201);
   await expired.lock();
   await expired.addTransfer(expired.members[1] as string, expired.members[0] as string, 10_000);
   const alive = await RoomClient.create(h.env);
   await alive.addExpense(0, 30_000);
+  expect((await alive.requestAccount(1)).status).toBe(201);
   const before = await alive.view();
   await expire(expired, now - PURGE_GRACE_MS);
 
@@ -99,6 +110,8 @@ it('만료된 방만 하위 데이터까지 지우고 살아 있는 방은 그�
   expect(result).toMatchObject({ acquired: true, deletedRooms: 1 });
   expect(expected - (await totalRows())).toBe(result.deletedRows);
   expect(await alive.view()).toEqual(before);
+  expect(before.account_requests).toHaveLength(0); // 보낸 기기가 아니면 보이지 않는다
+  expect(await count('member_account_requests')).toBe(1);
   expect(await count('rooms')).toBe(1);
 });
 

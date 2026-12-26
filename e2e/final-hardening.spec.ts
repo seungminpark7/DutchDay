@@ -143,7 +143,9 @@ test('참여자 시점: 승인 전에는 정산에 없고 확정도 막히며, �
   const own = guest.getByRole('button', { name: '민수 개인 메시지 만들기' });
   expect(await copyMessage(guest, own)).toContain('민수 님 정산 내역');
   const guestSettings = await openSettings(guest);
-  await expect(guestSettings.getByRole('button', { name: /계좌 (등록|수정)/ })).toHaveCount(0);
+  await expect(
+    guestSettings.getByRole('button', { name: /(카카오페이 (등록|수정)|관리)$/ }),
+  ).toHaveCount(0);
   await expect(guestSettings.getByLabel('참여자 추가')).toHaveCount(0);
   await context.close();
 });

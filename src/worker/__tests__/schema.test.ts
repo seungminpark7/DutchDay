@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createHarness, newId, RoomClient } from './harness';
+import { createHarness, FAKE_ACCOUNT, newId, RoomClient } from './harness';
 import type { Harness } from './harness';
 
 let h: Harness;
@@ -172,6 +172,41 @@ describe('지출 날짜와 계좌 제약', () => {
   });
 });
 
+describe('계좌 요청의 제약', () => {
+  it('빈 요청, 일부만 적은 계좌, 다른 주소의 링크, 해시가 아닌 키, 남의 방 멤버를 거부한다', async () => {
+    const client = await RoomClient.create(h.env);
+    const other = await RoomClient.create(h.env);
+    const good = {
+      room: client.roomId,
+      member: client.members[1],
+      bank: '국민' as string | null,
+      no: FAKE_ACCOUNT as string | null,
+      holder: '예금주' as string | null,
+      link: null as string | null,
+      hash: HASH,
+    };
+    const insert = (patch: Partial<typeof good>): Promise<unknown> => {
+      const row = { ...good, ...patch };
+      return h.db
+        .prepare('INSERT INTO member_account_requests VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)')
+        .bind(newId('q'), row.room, row.member, row.bank, row.no, row.holder, row.link, row.hash)
+        .run();
+    };
+    const empty = { bank: null, no: null, holder: null };
+    await expect(insert(empty)).rejects.toThrow(/request_not_empty/);
+    await expect(insert({ holder: null })).rejects.toThrow(/request_account_all_or_none/);
+    await expect(insert({ ...empty, holder: 'x' })).rejects.toThrow(/CHECK/);
+    for (const link of ['https://qr.kakaopay.com/', 'https://evil.test/qr.kakaopay.com/x']) {
+      await expect(insert({ link }), link).rejects.toThrow(/CHECK/);
+    }
+    await expect(insert({ hash: 'a' })).rejects.toThrow(/CHECK/);
+    await expect(insert({ member: other.members[1] })).rejects.toThrow(/FOREIGN KEY/);
+    await insert(good);
+    await expect(insert(good)).rejects.toThrow(/UNIQUE/);
+    await insert({ ...empty, link: 'https://qr.kakaopay.com/TestLink0000', hash: 'b'.repeat(64) });
+  });
+});
+
 describe('방 경계와 삭제', () => {
   it('다른 방의 멤버를 결제자로 쓸 수 없다', async () => {
     const a = await RoomClient.create(h.env);
@@ -192,11 +227,24 @@ describe('방 경계와 삭제', () => {
     },
   );
 
+  it('계좌 요청: (room_id, member_id) 인덱스가 있고 실제로 쓰인다', async () => {
+    const plan = await h.db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT * FROM member_account_requests
+         WHERE room_id = ? AND member_id = ?`,
+      )
+      .bind('x', 'y')
+      .all<{ detail: string }>();
+    expect(plan.results[0]?.detail).toContain('idx_member_account_requests_member');
+  });
+
   it('방을 지우면 모든 하위 행이 함께 지워진다', async () => {
     const client = await RoomClient.create(h.env);
     await client.addExpense(0, 30_000);
     await client.addSplitExpense([20_000, 10_000]);
     expect(await countRows('expense_payers', client.roomId)).toBe(2);
+    await client.requestAccount(1);
+    expect(await countRows('member_account_requests', client.roomId)).toBe(1);
     await client.lock();
     await client.addTransfer(client.members[1] as string, client.members[0] as string, 10_000);
     const reply = await client.call('DELETE', '', { key: 'host' });
@@ -208,6 +256,7 @@ describe('방 경계와 삭제', () => {
       'expense_shares',
       'expense_payers',
       'transfers',
+      'member_account_requests',
       'settlement_snapshots',
       'write_ops',
       'audit_logs',

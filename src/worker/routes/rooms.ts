@@ -1,12 +1,12 @@
 import type { MemberAmount } from '../../lib/api-types';
 import { HOST_KEY_HEADER, INVITE_KEY_HEADER } from '../auth';
+import type { ReadInput } from '../auth';
 import { constantTimeEqual, sha256Hex } from '../crypto';
 import type { Env } from '../env';
 import { badRequest, HttpError, json, parseJson, readBody } from '../http';
 import { ACTIVE_TTL_MS, DEFAULT_WEIGHT, MAX_ACTIVE_MEMBERS } from '../limits';
 import type { ExpenseRow, MemberRow, RoomRow, WriteOpRow } from '../rows';
 import { buildSettlement } from '../settlement';
-import type { RoomState } from '../state';
 import {
   asArray,
   asBoolean,
@@ -29,6 +29,7 @@ import {
   unlocked,
 } from '../write';
 import type { Condition, WriteContext } from '../write';
+import { toAccountRequestViews } from './account-requests';
 import { ocrRequiresCode } from './receipt';
 
 const MODES = ['quick', 'trip'] as const;
@@ -187,8 +188,7 @@ function toMemberView(member: MemberRow): Record<string, unknown> {
 }
 
 /** 방 전체 조회. 계좌는 끝 4자리만, 키 해시는 아예 내보내지 않는다. */
-/** author 는 요청한 기기의 지출 확인용 키 해시다. */
-export function getRoom(state: RoomState, env: Env, author: string | null): Response {
+export function getRoom({ state, env, author, credential }: ReadInput): Response {
   const { room, members, expenses, shares, payers, transfers } = state;
   const sharesByExpense = Map.groupBy(shares, (share) => share.expense_id);
   const payersByExpense = Map.groupBy(payers, (payer) => payer.expense_id);
@@ -239,6 +239,7 @@ export function getRoom(state: RoomState, env: Env, author: string | null): Resp
       ),
     })),
     transfers,
+    account_requests: toAccountRequestViews(state, credential, author),
     settlement: buildSettlement(state),
     // 화면은 false 면 영수증 촬영과 '말로 적기' 버튼을 숨긴다. 키 자체는 내보내지 않는다.
     ocr_enabled: Boolean(env.GEMINI_API_KEY),
@@ -248,10 +249,10 @@ export function getRoom(state: RoomState, env: Env, author: string | null): Resp
 }
 
 /**
- * 송금 시트 전용. 전체 계좌번호와 카카오페이 링크를 돌려주는 유일한 API 이며, 송금 계획의 받는 사람
- * 것만 담는다.
+ * 송금 시트 전용. 초대키로 전체 계좌번호와 카카오페이 링크를 받는 유일한 API 이며, 송금 계획의 받는
+ * 사람 것만 담는다. 총무 전용 계좌 요청 조회는 account-requests.ts 에 있다.
  */
-export function getTransferSheet(state: RoomState): Response {
+export function getTransferSheet({ state }: ReadInput): Response {
   const { room, members } = state;
   const { basis, transfers } = buildSettlement(state);
   const recipients = new Set(transfers.map((line) => line.to_member_id));
@@ -386,7 +387,7 @@ export async function deleteRoom({ db, room, credential }: WriteContext): Promis
 
 /** 초대키·방장키 재발급. 새 키는 클라이언트가 만들고 서버는 해시만 바꾼다. */
 export async function reissueKeys(context: WriteContext, body: unknown): Promise<Response> {
-  const { room, headers } = context;
+  const { db, room, headers } = context;
   const fields = asFields(body, '본문', ['new_invite_key', 'new_host_key']);
   const baseVersion = readCounter(headers, BASE_VERSION_HEADER);
   const inviteHash =
@@ -410,6 +411,10 @@ export async function reissueKeys(context: WriteContext, body: unknown): Promise
       set: 'version = version + 1, invite_key_hash = ?, host_key_hash = ?',
       params: [inviteHash, hostHash],
     },
-    statements: [],
+    // 샌 초대 링크로 들어온 계좌 요청이 새 링크의 방에 남지 않게 한다. 총무 링크만 바꾸면 그대로다.
+    statements:
+      inviteHash === room.invite_key_hash
+        ? []
+        : [db.prepare('DELETE FROM member_account_requests WHERE room_id = ?').bind(room.room_id)],
   });
 }

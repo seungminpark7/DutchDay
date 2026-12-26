@@ -51,7 +51,11 @@ export type AuditAction =
   | 'expense.approve'
   | 'transfer.create'
   | 'transfer.confirm'
-  | 'transfer.cancel';
+  | 'transfer.cancel'
+  | 'account_request.create'
+  | 'account_request.approve'
+  | 'account_request.reject'
+  | 'account_request.cancel';
 
 export interface WritePlan {
   readonly action: AuditAction;

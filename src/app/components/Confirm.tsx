@@ -63,21 +63,31 @@ export function ConfirmPanel({
 export function ConfirmButton({
   question,
   confirmLabel,
+  cancelLabel,
   danger = true,
   onConfirm,
   disabled = false,
   before,
+  onAsking,
   ...button
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & {
   variant?: 'secondary' | 'plain' | 'danger';
   question: ReactNode;
   confirmLabel: string;
+  /** 물러나는 버튼의 글. 하려는 일이 '취소'일 때 헷갈리지 않게 바꾼다. */
+  cancelLabel?: string;
   danger?: boolean;
   onConfirm: () => void;
   /** 같은 줄의 다른 버튼. 묻는 동안에는 함께 숨겨 물음이 그 줄을 대신한다. */
   before?: ReactNode;
+  /** 묻기 시작하거나 끝낼 때 알린다. 나란히 둔 다른 버튼을 숨길 때 쓴다. */
+  onAsking?: (asking: boolean) => void;
 }) {
-  const [asking, setAsking] = useState(false);
+  const [asking, setAskingState] = useState(false);
+  const setAsking = (next: boolean): void => {
+    setAskingState(next);
+    onAsking?.(next);
+  };
   const trigger = useRef<HTMLSpanElement>(null);
   const returning = useRef(false);
   useEffect(() => {
@@ -100,6 +110,7 @@ export function ConfirmButton({
     <ConfirmPanel
       question={question}
       confirmLabel={confirmLabel}
+      cancelLabel={cancelLabel}
       danger={danger}
       disabled={disabled}
       onCancel={() => {

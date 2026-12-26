@@ -2,14 +2,7 @@ import { badRequest, HttpError } from '../http';
 import { MAX_ACTIVE_MEMBERS, MAX_MEMBER_ROWS } from '../limits';
 import { calculateLive } from '../settlement';
 import type { RoomState } from '../state';
-import {
-  asBankAccount,
-  asDefaultWeight,
-  asFields,
-  asKakaoPayLink,
-  asText,
-  asToken,
-} from '../validate';
+import { asBank, asDefaultWeight, asFields, asKakaoPayLink, asText, asToken } from '../validate';
 import {
   BASE_VERSION_HEADER,
   commitWrite,
@@ -75,19 +68,12 @@ export async function patchMember(
     params.push(asText(fields.name, 'name', 20));
   }
   if ('bank' in fields) {
-    const bank =
-      fields.bank === null
-        ? null
-        : asFields(fields.bank, 'bank', ['bank_name', 'account_no', 'account_holder']);
+    const bank = fields.bank === null ? null : asBank(fields.bank);
     sets.push('bank_name = ?', 'account_no = ?', 'account_holder = ?', 'account_updated_at = ?');
     params.push(
-      ...(bank
-        ? [
-            asText(bank.bank_name, 'bank_name', 20),
-            asBankAccount(bank.account_no),
-            asText(bank.account_holder, 'account_holder', 30),
-          ]
-        : [null, null, null]),
+      bank?.bank_name ?? null,
+      bank?.account_no ?? null,
+      bank?.account_holder ?? null,
       now,
     );
   }
@@ -185,6 +171,10 @@ export async function removeMember(
            WHERE room_id = ? AND member_id = ?`,
         )
         .bind(now, room.room_id, memberId),
+      // 기다리던 계좌 요청은 삭제를 막지 않고 함께 사라진다.
+      db
+        .prepare('DELETE FROM member_account_requests WHERE room_id = ? AND member_id = ?')
+        .bind(room.room_id, memberId),
     ],
   });
 }
