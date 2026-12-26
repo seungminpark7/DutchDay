@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { ErrorText, Switch } from '../../components/ui';
 import { PUSH_BLOCKED, pushBlocked, pushSupported } from '../../push';
 import type { PushRoom } from '../../push';
+import { usePushToggle } from '../../push-hooks';
 import { push } from '../../services';
 import { useWrite } from './session';
 import type { RoomSession } from './session';
@@ -17,11 +18,10 @@ function PushSwitch({
   publicKey: string;
 }) {
   const { roomId, keys } = session;
-  const { busy, error, setError, run } = useWrite(session);
+  const writer = useWrite(session);
+  const { locked, toggle } = usePushToggle(writer);
   /** null 은 브라우저에 확인하는 중. */
   const [on, setOn] = useState<boolean | null>(null);
-  const [asking, setAsking] = useState(false);
-  const [blocked, setBlocked] = useState(pushBlocked);
   const room: PushRoom = { roomId, keys: { ...keys, hostKey } };
 
   useEffect(() => {
@@ -34,30 +34,21 @@ function PushSwitch({
     };
   }, [roomId, hostKey, publicKey]);
 
-  const turnOn = async (): Promise<void> => {
-    setAsking(true);
-    setError(null);
-    const subscription = await push.subscribe(publicKey);
-    setAsking(false);
-    setBlocked(pushBlocked());
-    if (typeof subscription === 'string') return setError(subscription);
-    if (await run(() => push.turnOn(room, subscription))) setOn(true);
-  };
-  const turnOff = async (): Promise<void> => {
-    if (await run(() => push.turnOff(room))) setOn(false);
-  };
-
   return (
     <>
-      <fieldset disabled={busy || asking || on === null} className="min-w-0">
+      <fieldset disabled={locked || on === null} className="min-w-0">
         <Switch
           label="이 기기로 알림 받기"
           description="지출이나 계좌 승인 요청, 확인할 송금이 생기면 알려 드려요. 이름, 금액, 계좌는 알림에 나오지 않아요."
           checked={on === true}
-          onChange={(next) => void (next ? turnOn() : turnOff())}
+          onChange={(next) =>
+            void toggle(room, publicKey, next).then((done) => {
+              if (done) setOn(next);
+            })
+          }
         />
       </fieldset>
-      <ErrorText>{error ?? (blocked ? PUSH_BLOCKED : null)}</ErrorText>
+      <ErrorText>{writer.error ?? (pushBlocked() ? PUSH_BLOCKED : null)}</ErrorText>
     </>
   );
 }

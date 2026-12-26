@@ -1,4 +1,5 @@
 /** 총무 기기의 승인 요청 알림(Web Push). 받아서 띄우는 쪽은 public/push-sw.js 다. */
+import { ApiError } from '../lib/api';
 import type { ApiClient, RoomKeys } from '../lib/api';
 import type { PushSubscriptionBody } from '../lib/api-types';
 import { createToken } from '../lib/ids';
@@ -14,6 +15,15 @@ export const pushSupported = (): boolean =>
   'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
 export const pushBlocked = (): boolean => Notification.permission === 'denied';
+
+/** 이 브라우저의 알림 상태. 방과 상관없다. */
+export type PushPermission = 'unsupported' | 'blocked' | 'ask' | 'allowed';
+
+export function pushPermission(): PushPermission {
+  if (!pushSupported()) return 'unsupported';
+  if (pushBlocked()) return 'blocked';
+  return isAllowed(Notification.permission) ? 'allowed' : 'ask';
+}
 
 const toBytes = (text: string): Uint8Array<ArrayBuffer> =>
   Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (char) =>
@@ -73,35 +83,243 @@ export interface PushRoom {
   readonly keys: RoomKeys & { readonly hostKey: string };
 }
 
+/** 서버에 물어본, 이 방에서 지금 알림을 쓸 수 있는지. */
+export type PushCheck =
+  | { readonly status: 'ready'; readonly publicKey: string }
+  /** 서버가 알림을 보낼 수 없다(VAPID 시크릿이 없다). */
+  | { readonly status: 'off' }
+  /** 총무 키가 더는 맞지 않거나 방이 없다. */
+  | { readonly status: 'denied' }
+  /** 연결이 없는 등 확인하지 못했다. */
+  | { readonly status: 'unknown' };
+
+const DENIED_STATUS = new Set([401, 403, 404, 410]);
+/** 확인한 결과를 다시 묻지 않고 쓰는 시간. */
+export const CHECK_TTL_MS = 60_000;
+/** 방 확인을 한 번에 보내는 수. 총무인 방이 많아도 요청 상한(분당 120회)에 몰리지 않게 한다. */
+const CHECKS_AT_ONCE = 3;
+
+/** 방 카드에 그릴 벨. publicKey 가 없으면 서버에 확인하지 못한 것이라 끄기만 할 수 있다. */
+export interface Bell {
+  readonly on: boolean;
+  readonly publicKey?: string;
+}
+
+export interface PushTarget extends PushRoom {
+  readonly publicKey?: string;
+}
+
+export interface PushChange {
+  /** 바꾸지 못한 방의 수. */
+  readonly failed: number;
+  /** 화면에 보일 까닭. 다 바꿨으면 null. */
+  readonly message: string | null;
+}
+
 export function createPushControl(api: ApiClient, marks: PushMarks) {
-  /** 이 방의 표시를 지운다. 알림을 켠 방이 더 없으면 브라우저의 구독도 끝낸다. */
-  const forget = async (roomId: string): Promise<void> => {
-    if (marks.has(roomId) && !marks.remove(roomId)) await (await current())?.unsubscribe();
+  /** 확인한 결과는 서버 응답이므로 메모리에만 둔다. at 이 오래됐으면 화면에는 쓰되 다시 묻는다. */
+  const cache = new Map<string, { hostKey: string; result: PushCheck; at: number }>();
+  const inflight = new Map<string, { hostKey: string; result: Promise<PushCheck> }>();
+  const listeners = new Set<() => void>();
+  let version = 0;
+  /** 지금 켜거나 끄는 방. 화면을 옮겨도 남아야 겹쳐 실행되지 않는다. */
+  let working: ReadonlySet<string> = new Set();
+  const changed = (): void => {
+    version += 1;
+    for (const listener of listeners) listener();
+  };
+  /** 다음 확인 때 다시 묻는다. 가고 있던 확인의 응답은 적지 않는다. */
+  const invalidate = (roomId: string): void => {
+    inflight.delete(roomId);
+    const found = cache.get(roomId);
+    if (found) found.at = -Infinity;
   };
 
-  return {
-    /** 이 기기가 지금 이 방의 알림을 받는지. */
-    async isOn({ roomId, keys }: PushRoom, publicKey: string): Promise<boolean> {
-      if (!marks.has(roomId) || !isAllowed(Notification.permission)) return false;
-      const subscription = await current().catch(() => null);
-      return (
-        subscription !== null &&
-        madeWith(subscription, publicKey) &&
-        marks.matches(roomId, await markOf(keys.hostKey, subscription.endpoint))
-      );
-    },
-    subscribe,
-    /** 서버가 받아들인 뒤에만 켠 것으로 적는다. */
-    async turnOn({ roomId, keys }: PushRoom, subscription: PushSubscription): Promise<void> {
+  const peek = ({ roomId, keys }: PushRoom): PushCheck | undefined => {
+    const found = cache.get(roomId);
+    return found?.hostKey === keys.hostKey ? found.result : undefined;
+  };
+
+  /** 총무 키만 보낸다. 초대 키가 섞이면 틀린 총무 키로도 방이 열린다. */
+  const ask = async ({ roomId, keys }: PushRoom): Promise<PushCheck> => {
+    try {
+      const view = await api.getRoom(roomId, { hostKey: keys.hostKey });
+      return view.push?.enabled
+        ? { status: 'ready', publicKey: view.push.public_key }
+        : { status: 'off' };
+    } catch (error) {
+      const denied = error instanceof ApiError && DENIED_STATUS.has(error.status);
+      return { status: denied ? 'denied' : 'unknown' };
+    }
+  };
+
+  /** 60초 안에 확인한 방은 다시 묻지 않고, 같은 방을 동시에 물으면 요청은 하나다. */
+  const check = (room: PushRoom): Promise<PushCheck> => {
+    const { roomId, keys } = room;
+    const found = cache.get(roomId);
+    // 총무 키가 바뀌었으면 옛 결과는 화면에도 쓰지 않는다.
+    if (found && found.hostKey !== keys.hostKey) cache.delete(roomId);
+    else if (found && found.result.status !== 'unknown' && Date.now() - found.at < CHECK_TTL_MS) {
+      return Promise.resolve(found.result);
+    }
+    const running = inflight.get(roomId);
+    if (running?.hostKey === keys.hostKey) return running.result;
+    const result: Promise<PushCheck> = ask(room).then((value) => {
+      if (inflight.get(roomId)?.result !== result) return value;
+      inflight.delete(roomId);
+      const before = peek(room);
+      // 확인하지 못했으면 전에 확인한 것을 남긴다.
+      if (value.status === 'unknown' && before) return value;
+      cache.set(roomId, { hostKey: keys.hostKey, result: value, at: Date.now() });
+      if (JSON.stringify(before) !== JSON.stringify(value)) changed();
+      return value;
+    });
+    inflight.set(roomId, { hostKey: keys.hostKey, result });
+    return result;
+  };
+
+  /** 이 방의 표시를 지운다. 알림을 켠 방이 더 없으면 브라우저의 구독도 끝낸다. */
+  const forget = async (roomId: string): Promise<void> => {
+    invalidate(roomId);
+    if (!marks.has(roomId)) return;
+    const left = marks.remove(roomId);
+    changed();
+    if (!left) await (await current())?.unsubscribe();
+  };
+
+  /** 이 기기가 지금 이 방의 알림을 받는지. 서버의 키를 모르면 키가 바뀌었는지는 보지 않는다. */
+  const isOn = async ({ roomId, keys }: PushRoom, publicKey?: string): Promise<boolean> => {
+    if (!marks.has(roomId) || pushPermission() !== 'allowed') return false;
+    const subscription = await current().catch(() => null);
+    return (
+      subscription !== null &&
+      (publicKey === undefined || madeWith(subscription, publicKey)) &&
+      marks.matches(roomId, await markOf(keys.hostKey, subscription.endpoint))
+    );
+  };
+
+  /** 누른 직후에 불러야 한다. 허용 상태가 바뀌었을 수 있어 끝나면 알린다. */
+  const allow = async (publicKey: string): Promise<PushSubscription | string> => {
+    const result = await subscribe(publicKey);
+    changed();
+    return result;
+  };
+
+  /** 서버가 받아들인 뒤에만 켠 것으로 적는다. */
+  const turnOn = async (
+    { roomId, keys }: PushRoom,
+    subscription: PushSubscription,
+  ): Promise<void> => {
+    try {
       await api.putPushSubscription(roomId, keys, createToken(), bodyOf(subscription));
       marks.put(roomId, await markOf(keys.hostKey, subscription.endpoint));
-    },
-    async turnOff({ roomId, keys }: PushRoom): Promise<void> {
+    } finally {
+      invalidate(roomId);
+      changed();
+    }
+  };
+
+  const turnOff = async ({ roomId, keys }: PushRoom): Promise<void> => {
+    try {
       const subscription = await current();
       if (subscription) {
         await api.deletePushSubscription(roomId, keys, createToken(), subscription.endpoint);
       }
       await forget(roomId).catch(() => {});
+    } finally {
+      invalidate(roomId);
+      changed();
+    }
+  };
+
+  /** 방을 하나씩 바꾼다. 연결이 없거나 요청이 너무 많으면 나머지는 보내지 않는다. */
+  const each = async (
+    targets: readonly PushTarget[],
+    change: (room: PushTarget) => Promise<void>,
+  ): Promise<PushChange> => {
+    let failed = 0;
+    let message: string | null = null;
+    for (const [index, room] of targets.entries()) {
+      working = new Set(targets.slice(index).map((target) => target.roomId));
+      changed();
+      try {
+        await change(room);
+      } catch (error) {
+        message = error instanceof ApiError ? error.message : '알림을 바꾸지 못했어요.';
+        if (error instanceof ApiError && (error.status === 0 || error.status === 429)) {
+          return { failed: failed + targets.length - index, message };
+        }
+        failed += 1;
+        // 총무 키가 바뀌었거나 서버가 알림을 끈 것이면 벨을 거둔다.
+        void check(room);
+      }
+    }
+    return { failed, message };
+  };
+
+  return {
+    isOn,
+    subscribe: allow,
+    turnOn,
+    turnOff,
+    check,
+    peek,
+    /** 알림 상태가 바뀔 때마다 알린다. */
+    watch(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    version: (): number => version,
+    working: (): ReadonlySet<string> => working,
+    async checkAll(rooms: readonly PushRoom[]): Promise<void> {
+      const queue = [...rooms];
+      const next = async (): Promise<void> => {
+        for (let room = queue.shift(); room; room = queue.shift()) await check(room);
+      };
+      await Promise.all(Array.from({ length: CHECKS_AT_ONCE }, next));
+    },
+    /**
+     * 벨을 그릴 방. 알림을 쓸 수 없다고 확인한 방과 아직 확인하는 중인 방은 뺀다. 확인하지 못한
+     * 방(오프라인)은 이 기기에 켜 둔 것만 그린다.
+     */
+    async bells(rooms: readonly PushRoom[]): Promise<ReadonlyMap<string, Bell>> {
+      const found = await Promise.all(
+        rooms.map(async (room): Promise<[string, Bell] | null> => {
+          const result = peek(room);
+          if (result?.status === 'ready') {
+            const { publicKey } = result;
+            return [room.roomId, { on: await isOn(room, publicKey), publicKey }];
+          }
+          if (result?.status !== 'unknown' || !(await isOn(room))) return null;
+          return [room.roomId, { on: true }];
+        }),
+      );
+      return new Map(found.filter((entry) => entry !== null));
+    },
+    /**
+     * 홈의 벨과 일괄 버튼이 쓴다. 누른 직후에 불러야 한다. 브라우저의 구독을 방들이 함께 쓰므로 한 번에
+     * 하나의 작업만 하며, 이미 하는 중이면 null 이다.
+     */
+    async setRooms(targets: readonly PushTarget[], on: boolean): Promise<PushChange | null> {
+      if (working.size > 0 || targets.length === 0) return null;
+      working = new Set(targets.map((target) => target.roomId));
+      changed();
+      try {
+        if (!on) return await each(targets, turnOff);
+        const publicKey = targets.find((target) => target.publicKey)?.publicKey;
+        if (publicKey === undefined) {
+          return { failed: targets.length, message: '방을 확인하지 못했어요.' };
+        }
+        // 서버의 공개키는 하나라 구독 하나를 모든 방에 보낸다.
+        const subscription = await allow(publicKey);
+        if (typeof subscription === 'string') {
+          return { failed: targets.length, message: subscription };
+        }
+        return await each(targets, (room) => turnOn(room, subscription));
+      } finally {
+        working = new Set();
+        changed();
+      }
     },
     /** 방이 이미 지워졌다. 서버의 구독은 방과 함께 사라졌다. */
     async roomDeleted(roomId: string): Promise<void> {
@@ -121,9 +339,12 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
     /** 이 기기의 데이터를 지운다. 구독을 끝내면 서버는 다음 발송 때 410 을 받고 행을 지운다. */
     async forgetDevice(): Promise<void> {
       if (!pushSupported()) return;
+      cache.clear();
+      inflight.clear();
       await current()
         .then((subscription) => subscription?.unsubscribe())
         .catch(() => {});
+      changed();
     },
   };
 }

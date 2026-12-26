@@ -10,11 +10,18 @@ import { SettingsSheet } from '../pages/room/SettingsSheet';
 import type { RoomSession } from '../pages/room/session';
 import { followNotifications, PUSH_BLOCKED } from '../push';
 import { api, push, storage } from '../services';
+import {
+  fake,
+  listeners,
+  OTHER_KEY,
+  PUBLIC_KEY,
+  pushManager,
+  removeBrowser,
+  resetBrowser,
+  support,
+} from './push-fakes';
 
 const GUIDE = '홈 화면에 앱을 추가하면 승인 요청 알림을 받을 수 있어요.';
-/** 65바이트와 16바이트의 base64url. */
-const PUBLIC_KEY = `B${'A'.repeat(86)}`;
-const OTHER_KEY = `B${'Q'.repeat(86)}`;
 const DONE: WriteResult = {
   op_id: 'op',
   replayed: false,
@@ -24,76 +31,14 @@ const DONE: WriteResult = {
   revision: 4,
 };
 
-const bytes = (text: string): ArrayBuffer =>
-  Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))
-    .buffer;
-
-let permission: NotificationPermission;
-let answer: NotificationPermission;
-let registered: boolean;
-let browser: { endpoint: string; key: string } | null;
-let counter: number;
-const listeners = new Set<(event: { data: unknown }) => void>();
-
-const subscriptionOf = ({ endpoint, key }: { endpoint: string; key: string }) => ({
-  endpoint,
-  options: { applicationServerKey: bytes(key) },
-  getKey: (name: string) => (name === 'auth' ? new ArrayBuffer(16) : new ArrayBuffer(65)),
-  unsubscribe: () => {
-    browser = null;
-    return Promise.resolve(true);
-  },
-});
-const pushManager = {
-  getSubscription: () => Promise.resolve(browser && subscriptionOf(browser)),
-  subscribe: vi.fn(({ applicationServerKey }: { applicationServerKey: Uint8Array }) => {
-    counter += 1;
-    const key = btoa(String.fromCharCode(...applicationServerKey))
-      .replaceAll('+', '-')
-      .replaceAll('/', '_')
-      .replaceAll('=', '');
-    browser = { endpoint: `https://push.example.com/${counter}`, key };
-    return Promise.resolve(subscriptionOf(browser));
-  }),
-};
-
-function support(): void {
-  vi.stubGlobal('PushManager', class {});
-  vi.stubGlobal('Notification', {
-    get permission() {
-      return permission;
-    },
-    requestPermission: vi.fn(() => {
-      permission = answer;
-      return Promise.resolve(answer);
-    }),
-  });
-  const registration = { pushManager };
-  Object.defineProperty(navigator, 'serviceWorker', {
-    configurable: true,
-    value: {
-      getRegistration: () => Promise.resolve(registered ? registration : undefined),
-      ready: Promise.resolve(registration),
-      addEventListener: (_: string, listener: (event: { data: unknown }) => void) =>
-        listeners.add(listener),
-    },
-  });
-}
-
 beforeEach(() => {
-  permission = 'default';
-  answer = 'granted';
-  registered = true;
-  browser = null;
-  counter = 0;
-  pushManager.subscribe.mockClear();
+  resetBrowser();
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  Reflect.deleteProperty(navigator, 'serviceWorker');
-  listeners.clear();
+  removeBrowser();
   storage.clear();
 });
 
@@ -190,7 +135,7 @@ describe('켜기와 끄기', () => {
       expect.any(String),
       'https://push.example.com/1',
     );
-    expect(browser).toBeNull();
+    expect(fake.browser).toBeNull();
     expect(window.localStorage.getItem('dutchday:push:v1')).toBeNull();
   });
 
@@ -213,8 +158,8 @@ describe('켜기와 끄기', () => {
 
   it('브라우저에 구독이 있어도 이 방에서 켜지 않았으면 꺼져 있다', async () => {
     support();
-    permission = 'granted';
-    browser = { endpoint: 'https://push.example.com/9', key: PUBLIC_KEY };
+    fake.permission = 'granted';
+    fake.browser = { endpoint: 'https://push.example.com/9', key: PUBLIC_KEY };
     show();
     await ready();
     expect(isOn()).toBe(false);
@@ -234,9 +179,9 @@ describe('켜기와 끄기', () => {
     expect(isOn()).toBe(false);
     // 다시 켜면 새 키로 구독을 만든다.
     await turnOn();
-    expect(browser).toEqual({ endpoint: 'https://push.example.com/2', key: OTHER_KEY });
+    expect(fake.browser).toEqual({ endpoint: 'https://push.example.com/2', key: OTHER_KEY });
 
-    browser = { endpoint: 'https://push.example.com/rotated', key: OTHER_KEY };
+    fake.browser = { endpoint: 'https://push.example.com/rotated', key: OTHER_KEY };
     show(viewWith(OTHER_KEY));
     await ready();
     expect(isOn()).toBe(false);
@@ -245,7 +190,7 @@ describe('켜기와 끄기', () => {
   it('차단하면 브라우저 설정에서 허용하라고 안내하고 켜지 않는다', async () => {
     support();
     const put = saved();
-    answer = 'denied';
+    fake.answer = 'denied';
     show();
     await ready();
     expect(screen.queryByText(PUSH_BLOCKED)).toBeNull();
@@ -260,8 +205,8 @@ describe('켜기와 끄기', () => {
   });
 
   it.each([
-    ['허용 창을 그냥 닫음', () => (answer = 'default'), '알림을 허용해야 켤 수 있어요'],
-    ['서비스 워커 없음', () => (registered = false), '알림을 켜지 못했어요'],
+    ['허용 창을 그냥 닫음', () => (fake.answer = 'default'), '알림을 허용해야 켤 수 있어요'],
+    ['서비스 워커 없음', () => (fake.registered = false), '알림을 켜지 못했어요'],
     [
       '구독 실패',
       () => pushManager.subscribe.mockRejectedValueOnce(new Error('x')),
@@ -312,11 +257,11 @@ it('목록에서 지우거나 기기 데이터를 지우면 구독을 끝낸다.
   await turnOn();
   await push.leave(roomId, 'host-1');
   expect(remove).toHaveBeenCalledTimes(1);
-  expect(browser).toBeNull();
+  expect(fake.browser).toBeNull();
 
-  browser = { endpoint: 'https://push.example.com/9', key: PUBLIC_KEY };
+  fake.browser = { endpoint: 'https://push.example.com/9', key: PUBLIC_KEY };
   await push.forgetDevice();
-  expect(browser).toBeNull();
+  expect(fake.browser).toBeNull();
 });
 
 it('알림을 눌러 온 탭이 다른 화면이면 그 방으로 옮긴다', () => {

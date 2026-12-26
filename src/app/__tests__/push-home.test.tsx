@@ -1,0 +1,491 @@
+// @vitest-environment jsdom
+/** 홈의 알림 버튼·일괄 모달과 방 목록의 벨. 브라우저의 푸시 기능은 가짜로 바꾼다. */
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../lib/api';
+import type { RoomView, WriteResult } from '../../lib/api-types';
+import { sampleView } from '../../lib/__tests__/view-fixture';
+import { createToken } from '../../lib/ids';
+import { HomePage } from '../pages/HomePage';
+import { CHECK_TTL_MS, PUSH_BLOCKED } from '../push';
+import { api, push, rooms, storage } from '../services';
+import { toasts } from '../toasts';
+import {
+  fake,
+  OTHER_KEY,
+  PUBLIC_KEY,
+  pushManager,
+  removeBrowser,
+  resetBrowser,
+  support,
+} from './push-fakes';
+
+const DONE: WriteResult = {
+  op_id: 'op',
+  replayed: false,
+  entity_id: 'id',
+  entity_version: 1,
+  room_version: 1,
+  revision: 4,
+};
+
+/** 방마다 서버가 어떻게 답할지. */
+type Answer = 'ready' | 'off' | 'denied' | 'offline' | 'rotated';
+const answers = new Map<string, Answer>();
+
+beforeEach(() => {
+  resetBrowser();
+  answers.clear();
+  vi.spyOn(api, 'getRoom').mockImplementation((roomId) => {
+    const answer = answers.get(roomId) ?? 'ready';
+    if (answer === 'denied') return Promise.reject(new ApiError(403, 'HOST_KEY_REQUIRED', 'x'));
+    if (answer === 'offline') return Promise.reject(new ApiError(0, 'NETWORK', 'x'));
+    const view: RoomView = {
+      ...sampleView(),
+      ...(answer !== 'off' && {
+        push: { enabled: true, public_key: answer === 'rotated' ? OTHER_KEY : PUBLIC_KEY },
+      }),
+    };
+    return Promise.resolve(view);
+  });
+  vi.spyOn(api, 'putPushSubscription').mockResolvedValue(DONE);
+  vi.spyOn(api, 'deletePushSubscription').mockResolvedValue(DONE);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  removeBrowser();
+  storage.clear();
+  toasts.close();
+});
+
+/** 최근 목록의 방. 총무 키가 없으면 참여한 방이다. */
+function addRoom(title: string, { host = true } = {}) {
+  const roomId = createToken();
+  const hostKey = createToken();
+  rooms.remember({
+    roomId,
+    title,
+    inviteKey: createToken(),
+    ...(host && { hostKey }),
+  });
+  return { roomId, keys: { hostKey } };
+}
+
+/** 방 안에서 켠 것과 같다. */
+async function turnOn(room: ReturnType<typeof addRoom>): Promise<void> {
+  fake.permission = 'granted';
+  const subscription = await push.subscribe(PUBLIC_KEY);
+  if (typeof subscription === 'string') throw new Error(subscription);
+  await push.turnOn(room, subscription);
+}
+
+const open = () => {
+  cleanup();
+  return render(
+    <MemoryRouter>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/room/:roomId" element={<p>방 화면</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+};
+const entry = () => screen.queryByRole('button', { name: /^알림 설정/ });
+const bell = (title: string) =>
+  screen.queryByRole<HTMLButtonElement>('button', { name: `${title} 알림` });
+const findBell = (title: string) =>
+  screen.findByRole<HTMLButtonElement>('button', { name: `${title} 알림` });
+const pressed = (title: string) => bell(title)?.getAttribute('aria-pressed');
+const openSheet = () => {
+  const button = entry();
+  if (!button) throw new Error('entry');
+  fireEvent.click(button);
+  return screen.getByRole('dialog', { name: '알림 설정' });
+};
+const inSheet = (sheet: HTMLElement, name: string) =>
+  within(sheet).queryByRole<HTMLButtonElement>('button', { name });
+const press = (sheet: HTMLElement, name: string) =>
+  fireEvent.click(within(sheet).getByRole('button', { name }));
+const lookups = (roomId: string) =>
+  vi.mocked(api.getRoom).mock.calls.filter(([id]) => id === roomId).length;
+
+describe('헤더 버튼', () => {
+  it('총무인 방이 없으면 그리지 않고 아무것도 조회하지 않는다', () => {
+    support();
+    addRoom('남의 방', { host: false });
+    open();
+    expect(entry()).toBeNull();
+    expect(bell('남의 방')).toBeNull();
+    expect(api.getRoom).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['미지원', () => {}],
+    ['미설정', () => support()],
+    [
+      '차단됨',
+      () => {
+        support();
+        fake.permission = 'denied';
+      },
+    ],
+    [
+      '꺼짐',
+      () => {
+        support();
+        fake.permission = 'granted';
+      },
+    ],
+  ])('%s: 벨은 꺼진 채로 남긴다', async (word, prepare) => {
+    prepare();
+    addRoom('제주 여행');
+    open();
+    await findBell('제주 여행');
+    expect(entry()?.textContent).toBe(word);
+    expect(entry()?.getAttribute('aria-label')).toBe(`알림 설정, ${word}`);
+    expect(pressed('제주 여행')).not.toBe('true');
+  });
+});
+
+describe('방 카드의 벨', () => {
+  it('한 번 눌러 켜고 끄며, 방으로 들어가지 않는다. 총무 키만 보내 확인한다', async () => {
+    support();
+    const room = addRoom('제주 여행');
+    addRoom('남의 방', { host: false });
+    open();
+    await findBell('제주 여행');
+    expect(bell('남의 방')).toBeNull();
+    expect(pressed('제주 여행')).toBe('false');
+    expect(api.getRoom).toHaveBeenCalledExactlyOnceWith(room.roomId, room.keys);
+    // 벨은 지우기 버튼 바로 앞에 있다.
+    expect(bell('제주 여행')?.nextElementSibling?.getAttribute('aria-label')).toBe(
+      '제주 여행 목록에서 지우기',
+    );
+
+    fireEvent.click(bell('제주 여행')!);
+    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
+    expect(api.putPushSubscription).toHaveBeenCalledExactlyOnceWith(
+      room.roomId,
+      room.keys,
+      expect.any(String),
+      expect.objectContaining({ endpoint: 'https://push.example.com/1' }),
+    );
+    expect(toasts.get()?.message).toBe('알림을 켰어요.');
+    expect(entry()?.textContent).toBe('켜짐');
+
+    fireEvent.click(bell('제주 여행')!);
+    await waitFor(() => expect(pressed('제주 여행')).toBe('false'));
+    expect(api.deletePushSubscription).toHaveBeenCalledTimes(1);
+    expect(toasts.get()?.message).toBe('알림을 껐어요.');
+    expect(fake.browser).toBeNull();
+    expect(screen.queryByText('방 화면')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('처리하는 동안에는 모든 벨을 잠근다. 화면을 다시 열어도 겹쳐 보내지 않는다', async () => {
+    support();
+    addRoom('제주 여행');
+    addRoom('동창회');
+    let finish: (result: WriteResult) => void = () => {};
+    vi.mocked(api.putPushSubscription).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    open();
+    await findBell('제주 여행');
+    await findBell('동창회');
+    fireEvent.click(bell('제주 여행')!);
+    await waitFor(() => expect(api.putPushSubscription).toHaveBeenCalled());
+    expect(bell('제주 여행')?.disabled).toBe(true);
+    expect(bell('제주 여행')?.getAttribute('aria-busy')).toBe('true');
+    expect(bell('동창회')?.disabled).toBe(true);
+
+    open();
+    await findBell('동창회');
+    expect(bell('동창회')?.disabled).toBe(true);
+    expect(await push.setRooms([addRoom('셋째')], false)).toBeNull();
+    finish(DONE);
+    await waitFor(() => expect(bell('동창회')?.disabled).toBe(false));
+    expect(api.putPushSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, Answer]>([
+    ['서버가 알림을 끔', 'off'],
+    ['총무 링크가 바뀜', 'denied'],
+  ])('%s: 켠 적이 있어도 벨을 그리지 않는다', async (_, answer) => {
+    support();
+    const room = addRoom('제주 여행');
+    addRoom('동창회');
+    await turnOn(room);
+    answers.set(room.roomId, answer);
+    open();
+    await findBell('동창회');
+    expect(bell('제주 여행')).toBeNull();
+    // 서버의 응답은 이 기기에 적지 않는다.
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain(PUBLIC_KEY);
+  });
+
+  it('서버의 키가 바뀌었으면 꺼진 벨로 보인다', async () => {
+    support();
+    const room = addRoom('제주 여행');
+    await turnOn(room);
+    answers.set(room.roomId, 'rotated');
+    open();
+    await findBell('제주 여행');
+    expect(pressed('제주 여행')).toBe('false');
+  });
+
+  it('확인하지 못하면 켜 둔 방만 그리고, 권한을 거두면 돌아올 때 꺼진 벨이 된다', async () => {
+    support();
+    const on = addRoom('제주 여행');
+    const never = addRoom('동창회');
+    await turnOn(on);
+    answers.set(on.roomId, 'offline');
+    answers.set(never.roomId, 'offline');
+    open();
+    await findBell('제주 여행');
+    expect(pressed('제주 여행')).toBe('true');
+    expect(bell('동창회')).toBeNull();
+    fake.permission = 'denied';
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(bell('제주 여행')).toBeNull());
+    expect(entry()?.textContent).toBe('차단됨');
+  });
+
+  it('서버가 거절하면 까닭을 알리고 방을 다시 확인한다', async () => {
+    support();
+    const room = addRoom('제주 여행');
+    vi.mocked(api.putPushSubscription).mockImplementationOnce(() => {
+      answers.set(room.roomId, 'off');
+      return Promise.reject(new ApiError(503, 'PUSH_DISABLED', '지금은 쓸 수 없어요.'));
+    });
+    open();
+    await findBell('제주 여행');
+    fireEvent.click(bell('제주 여행')!);
+    await waitFor(() => expect(bell('제주 여행')).toBeNull());
+    expect(toasts.get()?.message).toBe('지금은 쓸 수 없어요.');
+    expect(lookups(room.roomId)).toBe(2);
+  });
+
+  it('차단했거나 지원하지 않으면 누를 때 해결 방법을 연다', async () => {
+    addRoom('제주 여행');
+    support();
+    fake.permission = 'denied';
+    open();
+    fireEvent.click(await findBell('제주 여행'));
+    let sheet = screen.getByRole('dialog', { name: '알림 설정' });
+    expect(sheet.textContent).toContain(PUSH_BLOCKED);
+    expect(inSheet(sheet, '전체 켜기')).toBeNull();
+
+    vi.unstubAllGlobals();
+    removeBrowser();
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone)');
+    open();
+    fireEvent.click(await findBell('제주 여행'));
+    sheet = screen.getByRole('dialog', { name: '알림 설정' });
+    expect(sheet.textContent).toContain('홈 화면에 추가한 앱으로 열어야');
+    expect(api.putPushSubscription).not.toHaveBeenCalled();
+  });
+
+  it('허용 창에서 차단하면 바로 해결 방법을 연다', async () => {
+    support();
+    fake.answer = 'denied';
+    addRoom('제주 여행');
+    open();
+    fireEvent.click(await findBell('제주 여행'));
+    const sheet = await screen.findByRole('dialog', { name: '알림 설정' });
+    expect(sheet.textContent).toContain(PUSH_BLOCKED);
+    expect(api.putPushSubscription).not.toHaveBeenCalled();
+  });
+});
+
+describe('일괄 모달', () => {
+  it('모두 꺼져 있으면 전체 켜기만, 모두 켜지면 전체 끄기만 있다', async () => {
+    support();
+    addRoom('제주 여행');
+    addRoom('동창회');
+    addRoom('남의 방', { host: false });
+    open();
+    await findBell('동창회');
+    let sheet = openSheet();
+    expect(sheet.textContent).toContain('전체 방 알림을 켤까요?');
+    expect(within(sheet).queryByRole('switch')).toBeNull();
+    expect(inSheet(sheet, '전체 끄기')).toBeNull();
+    press(sheet, '전체 켜기');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.putPushSubscription).toHaveBeenCalledTimes(2);
+    // 서버의 공개키가 하나라 구독도 하나다.
+    expect(pushManager.subscribe).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(pressed('동창회')).toBe('true'));
+    expect(pressed('제주 여행')).toBe('true');
+    expect(toasts.get()?.message).toBe('전체 방 알림을 켰어요.');
+
+    sheet = openSheet();
+    expect(sheet.textContent).toContain('전체 방 알림을 끌까요?');
+    expect(inSheet(sheet, '전체 켜기')).toBeNull();
+    press(sheet, '전체 끄기');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.deletePushSubscription).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(pressed('동창회')).toBe('false'));
+    expect(fake.browser).toBeNull();
+  });
+
+  it('섞여 있으면 둘 다 있고, 전체 켜기는 꺼진 방만 순서대로 보낸다', async () => {
+    support();
+    const on = addRoom('제주 여행');
+    addRoom('동창회');
+    addRoom('등산');
+    await turnOn(on);
+    vi.mocked(api.putPushSubscription).mockClear();
+    let running = 0;
+    let most = 0;
+    vi.mocked(api.putPushSubscription).mockImplementation(async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      return DONE;
+    });
+    open();
+    await findBell('등산');
+    await findBell('제주 여행');
+    const sheet = openSheet();
+    await waitFor(() => expect(sheet.textContent).toContain('3개 방 중 1개 방의 알림이'));
+    expect(inSheet(sheet, '전체 끄기')).not.toBeNull();
+    press(sheet, '전체 켜기');
+    // 하는 동안에는 다시 누를 수 없다.
+    await waitFor(() => expect(inSheet(sheet, '전체 끄기')?.disabled).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.putPushSubscription).toHaveBeenCalledTimes(2);
+    expect(most).toBe(1);
+  });
+
+  it('일부가 실패하면 남은 수와 까닭을 알리고, 요청이 너무 많으면 멈춘다', async () => {
+    support();
+    addRoom('제주 여행');
+    addRoom('동창회');
+    addRoom('등산');
+    vi.mocked(api.putPushSubscription).mockRejectedValueOnce(
+      new ApiError(409, 'PUSH_SUBSCRIPTION_LIMIT', '기기 5대까지'),
+    );
+    open();
+    await findBell('제주 여행');
+    await findBell('등산');
+    const sheet = openSheet();
+    press(sheet, '전체 켜기');
+    await within(sheet).findByText('1개 방은 바꾸지 못했어요. 기기 5대까지');
+    expect(api.putPushSubscription).toHaveBeenCalledTimes(3);
+
+    vi.mocked(api.putPushSubscription).mockClear();
+    vi.mocked(api.deletePushSubscription).mockRejectedValue(
+      new ApiError(429, 'RATE_LIMITED', '잠시 뒤에 다시 해 주세요.'),
+    );
+    await waitFor(() => expect(inSheet(sheet, '전체 끄기')?.disabled).toBe(false));
+    press(sheet, '전체 끄기');
+    await within(sheet).findByText('잠시 뒤에 다시 해 주세요.');
+    expect(api.deletePushSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('서버가 알림을 보낼 수 없으면 버튼 없이 알린다', async () => {
+    support();
+    const room = addRoom('제주 여행');
+    answers.set(room.roomId, 'off');
+    open();
+    const sheet = openSheet();
+    await within(sheet).findByText('지금은 서버에서 알림을 쓸 수 없어요.');
+    expect(inSheet(sheet, '전체 켜기')).toBeNull();
+    expect(bell('제주 여행')).toBeNull();
+  });
+
+  it('확인하지 못한 방은 다시 확인할 수 있다', async () => {
+    support();
+    const room = addRoom('제주 여행');
+    answers.set(room.roomId, 'offline');
+    open();
+    const sheet = openSheet();
+    await within(sheet).findByText('확인하지 못한 방이 있어요. 연결을 확인해 주세요.');
+    answers.set(room.roomId, 'ready');
+    press(sheet, '다시 확인');
+    await within(sheet).findByRole('button', { name: '전체 켜기' });
+  });
+});
+
+describe('서버 확인의 캐시', () => {
+  const room = () => ({ roomId: createToken(), keys: { hostKey: createToken() } });
+  const clock = () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    return (ms: number) => (now += ms);
+  };
+
+  it('동시에 물으면 요청은 하나이고, 60초 동안 다시 묻지 않는다', async () => {
+    const pass = clock();
+    const target = room();
+    const [first, second] = await Promise.all([push.check(target), push.check(target)]);
+    expect(first).toEqual(second);
+    expect(lookups(target.roomId)).toBe(1);
+    pass(CHECK_TTL_MS - 1);
+    await push.check(target);
+    expect(lookups(target.roomId)).toBe(1);
+    pass(1);
+    await push.check(target);
+    expect(lookups(target.roomId)).toBe(2);
+  });
+
+  it('켜거나 끄면, 그리고 총무 키가 바뀌면 곧바로 다시 묻는다', async () => {
+    support();
+    const target = room();
+    await push.check(target);
+    await turnOn(target);
+    await push.check(target);
+    expect(lookups(target.roomId)).toBe(2);
+    await push.turnOff(target);
+    await push.check(target);
+    expect(lookups(target.roomId)).toBe(3);
+    const reissued = { roomId: target.roomId, keys: { hostKey: createToken() } };
+    expect(push.peek(reissued)).toBeUndefined();
+    await push.check(reissued);
+    expect(lookups(target.roomId)).toBe(4);
+    expect(push.peek(target)).toBeUndefined();
+  });
+
+  it('가는 중에 무효화한 응답은 남기지 않고, 확인하지 못한 것은 다시 묻는다', async () => {
+    const target = room();
+    let answer: (view: RoomView) => void = () => {};
+    vi.mocked(api.getRoom).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const late = push.check(target);
+    await push.roomDeleted(target.roomId);
+    await push.turnOff(target).catch(() => {});
+    answer(sampleView());
+    await late;
+    expect(push.peek(target)).toBeUndefined();
+
+    answers.set(target.roomId, 'offline');
+    await push.check(target);
+    await push.check(target);
+    expect(lookups(target.roomId)).toBe(3);
+  });
+
+  it('한 번에 3개까지만 묻는다', async () => {
+    let running = 0;
+    let most = 0;
+    vi.mocked(api.getRoom).mockImplementation(async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      running -= 1;
+      return sampleView();
+    });
+    await push.checkAll(Array.from({ length: 10 }, room));
+    expect(api.getRoom).toHaveBeenCalledTimes(10);
+    expect(most).toBe(3);
+  });
+});
