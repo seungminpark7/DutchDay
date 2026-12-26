@@ -288,6 +288,10 @@ export async function expectCleanLayout(page: Page, screen: string): Promise<voi
   expect.soft(found.small, `${screen}: 44px 미만 터치 영역`).toEqual([]);
 }
 
+/** 영수증·말로 적기 버튼 아래의 접힌 안내를 펼친다. */
+export const openGuide = (scope: Page | Locator): Promise<void> =>
+  scope.getByRole('button', { name: /결제내역 캡처.*안내$/ }).click();
+
 /** 영수증 인식과 말로 적기를 켠 서버처럼 답하게 한다. */
 export const quickStatus = (page: Page, requiresCode: boolean) =>
   page.route('**/api/ocr/status', (route) =>

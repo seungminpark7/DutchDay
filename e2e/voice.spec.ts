@@ -14,6 +14,7 @@ import {
   roomStatus,
   VERSION_HEADER,
   watchErrors,
+  openGuide,
 } from './helpers';
 import { fakeLive, fakeMicrophone, fakeToken, micStopped, speak } from './voice-fakes';
 
@@ -53,6 +54,7 @@ test('정산 방: 말한 내용으로 분할 결제와 빠진 사람을 채우�
   await page.reload();
   await page.getByRole('button', { name: '지출 추가' }).click();
   const sheet = page.getByRole('dialog', { name: '지출 추가' });
+  await openGuide(sheet);
   await expect(sheet.getByText(PRIVACY)).toBeVisible();
   await expectCleanLayout(page, '지출 추가 · 말로 적기');
 
@@ -127,6 +129,7 @@ test('빠른 정산: 사용 코드를 확인한 뒤 말한 내용으로 채운�
     }),
   );
   await openQuick(page);
+  await openGuide(page);
   await expect(page.getByText(PRIVACY)).toBeVisible();
   await expectCleanLayout(page, '빠른 정산 · 말로 적기');
 

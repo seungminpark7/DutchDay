@@ -1,5 +1,6 @@
 /** 지출 폼을 대신 채워 주는 버튼들: 영수증 인식과 말로 적기. 둘은 같은 키(내 키 또는 사용 코드)를 쓴다. */
-import { useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+import { useId, useState } from 'react';
 import type { ReceiptAnswer, ReceiptDraft } from '../../../lib/api-types';
 import type { AutoBatch } from '../../../lib/expense-batch';
 import { MAX_RECEIPTS } from '../../../lib/receipt-image';
@@ -58,6 +59,8 @@ export function AutoFill({
   const [disabled, setDisabled] = useState(false);
   const [listening, setListening] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const guideId = useId();
   const ownKey = usePresets(geminiKey).value !== '';
   if (disabled && !ownKey) return null;
   return (
@@ -94,15 +97,35 @@ export function AutoFill({
           />
         )}
       </div>
-      <p className="text-sm leading-relaxed text-sub">
-        영수증 사진이나 카드·은행 결제내역 캡처를 올리면 자동으로 나눠서 읽어요. 사진은{' '}
-        {MAX_RECEIPTS}장까지 한 번에 고를 수 있고, 영수증은 겹치지 않게 2~3장을 나란히 찍어도 돼요.
-        모임 외 항목은 확인 화면에서 뺄 수 있어요.
-      </p>
-      <p className="text-xs leading-relaxed text-sub">
-        사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요. 촬영 시 카드번호
-        등 개인정보는 가려 주세요.
-      </p>
+      <button
+        type="button"
+        aria-expanded={guideOpen}
+        aria-controls={guideId}
+        onClick={() => setGuideOpen(!guideOpen)}
+        className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-xs text-sub"
+      >
+        <span>{`사진 최대 ${MAX_RECEIPTS}장·결제내역 캡처${voice ? '·음성' : ''} 지원`}</span>
+        <span className="flex shrink-0 items-center gap-1 font-semibold">
+          {guideOpen ? '접기' : '안내'}
+          {guideOpen ? <ChevronUp aria-hidden size={16} /> : <ChevronDown aria-hidden size={16} />}
+        </span>
+      </button>
+      {/* 접어도 aria-controls 가 가리킬 수 있게 남겨 두고 숨긴다. */}
+      <div
+        id={guideId}
+        hidden={!guideOpen}
+        className="flex flex-col gap-1.5 rounded-xl bg-page p-3"
+      >
+        <p className="text-sm leading-relaxed text-sub">
+          영수증 사진이나 카드·은행 결제내역 캡처를 올리면 자동으로 나눠서 읽어요. 사진은{' '}
+          {MAX_RECEIPTS}장까지 한 번에 고를 수 있고, 영수증은 겹치지 않게 2~3장을 나란히 찍어도
+          돼요. 모임 외 항목은 확인 화면에서 뺄 수 있어요.
+        </p>
+        <p className="text-xs leading-relaxed text-sub">
+          사진·음성은 인식을 위해 Google AI로 전송되며, DutchDay에는 저장되지 않아요. 촬영 시
+          카드번호 등 개인정보는 가려 주세요.
+        </p>
+      </div>
     </div>
   );
 }
