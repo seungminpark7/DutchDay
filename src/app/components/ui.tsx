@@ -192,7 +192,7 @@ export function Switch({
       className="flex min-h-11 w-full items-center justify-between gap-3 text-left"
       onClick={() => onChange(!checked)}
     >
-      <span>
+      <span className="min-w-0 break-words">
         <span className="block font-semibold">{label}</span>
         <span className="text-sm text-sub">{description}</span>
       </span>

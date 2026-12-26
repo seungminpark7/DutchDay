@@ -1,4 +1,13 @@
-import { CalendarDays, ChevronRight, CircleUserRound, Trash2, X, Zap } from 'lucide-react';
+import {
+  BellOff,
+  BellRing,
+  CalendarDays,
+  ChevronRight,
+  CircleUserRound,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -29,15 +38,19 @@ import { MyAccountCheckbox } from '../components/MyAccountCheckbox';
 import { NameAdder } from '../components/NameAdder';
 import { PeoplePicker } from '../components/PeoplePicker';
 import { Sheet } from '../components/Sheet';
-import { Button, Card, ErrorText, INPUT_CLASS, TextInput } from '../components/ui';
+import { Button, Card, ErrorText, INPUT_CLASS, PRESS, TextInput } from '../components/ui';
 import { useAccount, useMainAccount } from '../hooks';
 import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../messages';
+import { pushPermission } from '../push';
+import { useRoomAlerts } from '../push-hooks';
+import type { RoomAlerts } from '../push-hooks';
 import { leaveSheetHistory } from '../sheet-history';
 import { account, api, pendingLinks, push, rooms, storage, tabStorage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 import { showToast } from '../toasts';
 import { AccountSheet } from './AccountSheet';
 import { InstallGuide } from './InstallGuide';
+import { PushButton, PushSheet, pushUnavailable } from './PushSheet';
 
 /** 닉네임이 '나' 그대로면 '나' 를 두 번 적지 않는다. */
 const hostLabel = (name: string): string =>
@@ -201,6 +214,51 @@ function PasteLink() {
   );
 }
 
+/** 누르면 바로 이 방의 알림을 켜고 끈다. 켤 수 없는 브라우저에서는 해결 방법을 연다. */
+function RoomBell({
+  room,
+  alerts,
+  onGuide,
+}: {
+  room: RecentRoom;
+  alerts: RoomAlerts;
+  onGuide: () => void;
+}) {
+  const bell = alerts.bells.get(room.roomId);
+  const target = alerts.rooms.find((item) => item.roomId === room.roomId);
+  if (!bell || !target) return null;
+  const unavailable = pushUnavailable(alerts.permission);
+  const working = alerts.working.has(room.roomId);
+
+  const toggle = async (): Promise<void> => {
+    if (unavailable) return onGuide();
+    // iOS 는 누른 직후에만 허용을 묻는다. 앞에서 다른 일을 기다리지 않는다.
+    const result = await push.setRooms([{ ...target, ...bell }], !bell.on);
+    if (!result) return;
+    if (pushPermission() === 'blocked') return onGuide();
+    showToast(result.message ?? (bell.on ? '알림을 껐어요.' : '알림을 켰어요.'));
+  };
+
+  return (
+    <button
+      type="button"
+      aria-label={`${room.title || '방'} 알림`}
+      {...(unavailable ? { 'aria-haspopup': 'dialog' } : { 'aria-pressed': bell.on })}
+      aria-busy={working}
+      disabled={alerts.working.size > 0}
+      className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${PRESS} ${
+        bell.on ? 'text-accent' : 'text-sub'
+      } ${working ? 'animate-pulse' : ''}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        void toggle();
+      }}
+    >
+      {bell.on ? <BellRing aria-hidden size={20} /> : <BellOff aria-hidden size={20} />}
+    </button>
+  );
+}
+
 /** 목록에서 지우면 무엇을 잃는지. 계정에 합치지 않은 방은 이 기기에서만 지워진다. */
 function removeQuestion(room: RecentRoom): string {
   const state = account.roomState(room.roomId);
@@ -212,7 +270,17 @@ function removeQuestion(room: RecentRoom): string {
     : `계정과 이 기기의 목록에서 지울까요? 방은 남지만, ${lost}`;
 }
 
-function RecentRoomList({ list, onRemove }: { list: readonly RecentRoom[]; onRemove: () => void }) {
+function RecentRoomList({
+  list,
+  alerts,
+  onGuide,
+  onRemove,
+}: {
+  list: readonly RecentRoom[];
+  alerts: RoomAlerts;
+  onGuide: () => void;
+  onRemove: () => void;
+}) {
   const [asking, setAsking] = useState<string | null>(null);
   if (list.length === 0) return null;
   const visits = visitLabels(list);
@@ -223,27 +291,35 @@ function RecentRoomList({ list, onRemove }: { list: readonly RecentRoom[]; onRem
           <li key={room.roomId} className="flex flex-wrap items-center gap-x-2">
             <Link
               to={`/room/${room.roomId}`}
-              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 font-semibold"
+              className="flex min-h-11 min-w-0 flex-1 flex-col justify-center font-semibold"
             >
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate">{room.title || '이름을 아직 못 불러온 방'}</span>
-                {visits.has(room.roomId) && (
-                  <span className="text-xs font-normal text-sub">{visits.get(room.roomId)}</span>
-                )}
-              </span>
-              {room.hostKey && (
-                <span className="shrink-0 rounded-full bg-page px-2 py-1 text-xs text-accent">
-                  총무
+              <span className="truncate">{room.title || '이름을 아직 못 불러온 방'}</span>
+              {/* 총무 표시는 날짜 줄에 둬 방 이름이 첫 줄을 다 쓰게 한다. */}
+              {(visits.has(room.roomId) || room.hostKey) && (
+                <span className="flex min-w-0 items-center gap-1.5 text-xs font-normal text-sub">
+                  {visits.has(room.roomId) && (
+                    <span className="truncate">{visits.get(room.roomId)}</span>
+                  )}
+                  {room.hostKey && (
+                    <span className="shrink-0 rounded-full bg-page px-2 py-0.5 font-semibold text-accent">
+                      총무
+                    </span>
+                  )}
                 </span>
               )}
             </Link>
-            <Button
-              variant="plain"
-              aria-label={`${room.title || '방'} 목록에서 지우기`}
-              onClick={() => setAsking(asking === room.roomId ? null : room.roomId)}
-            >
-              <Trash2 aria-hidden size={18} />
-            </Button>
+            {/* 카드 오른쪽 끝에 붙이되, 벨을 누르려다 지우기를 누르지 않게 사이를 띄운다. */}
+            <div className="-mr-3 flex shrink-0 items-center gap-2.5">
+              <RoomBell room={room} alerts={alerts} onGuide={onGuide} />
+              <button
+                type="button"
+                aria-label={`${room.title || '방'} 목록에서 지우기`}
+                className={`flex size-11 shrink-0 items-center justify-center rounded-xl text-sub ${PRESS}`}
+                onClick={() => setAsking(asking === room.roomId ? null : room.roomId)}
+              >
+                <Trash2 aria-hidden size={18} />
+              </button>
+            </div>
             {asking === room.roomId && (
               <ConfirmPanel
                 question={removeQuestion(room)}
@@ -367,6 +443,8 @@ export function HomePage() {
   const [, redraw] = useState(0);
   const recent = rooms.list();
   const [accountOpen, setAccountOpen] = useState(false);
+  const alerts = useRoomAlerts(recent);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   return (
     <main className="flex flex-col gap-3">
       <header className="py-5">
@@ -381,16 +459,21 @@ export function HomePage() {
               className="h-9 w-auto"
             />
           </h1>
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            aria-label={signedIn.username === null ? '로그인' : `내 계정 ${signedIn.username}`}
-            className="flex min-h-11 min-w-0 items-center gap-1.5 text-sm font-semibold text-sub"
-            onClick={() => setAccountOpen(true)}
-          >
-            <CircleUserRound aria-hidden size={20} className="shrink-0" />
-            <span className="truncate">{signedIn.username ?? '로그인'}</span>
-          </button>
+          <div className="flex min-w-0 items-center gap-3">
+            {alerts.rooms.length > 0 && (
+              <PushButton alerts={alerts} onClick={() => setAlertsOpen(true)} />
+            )}
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={signedIn.username === null ? '로그인' : `내 계정 ${signedIn.username}`}
+              className="flex min-h-11 min-w-0 items-center gap-1.5 text-sm font-semibold text-sub"
+              onClick={() => setAccountOpen(true)}
+            >
+              <CircleUserRound aria-hidden size={20} className="shrink-0" />
+              <span className="truncate">{signedIn.username ?? '로그인'}</span>
+            </button>
+          </div>
         </div>
         <p className="mt-2 text-sm text-sub">모임·여행 정산을 가볍게</p>
       </header>
@@ -426,9 +509,15 @@ export function HomePage() {
         )}
       </div>
       <PasteLink />
-      <RecentRoomList list={recent} onRemove={() => redraw((count) => count + 1)} />
+      <RecentRoomList
+        list={recent}
+        alerts={alerts}
+        onGuide={() => setAlertsOpen(true)}
+        onRemove={() => redraw((count) => count + 1)}
+      />
       <InstallGuide />
       {resuming && <ResumeQuickSheet onClose={() => setResuming(false)} />}
+      {alertsOpen && <PushSheet alerts={alerts} onClose={() => setAlertsOpen(false)} />}
       {accountOpen && <AccountSheet account={signedIn} onClose={() => setAccountOpen(false)} />}
     </main>
   );
