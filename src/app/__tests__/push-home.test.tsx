@@ -109,6 +109,26 @@ const inSheet = (sheet: HTMLElement, name: string) =>
   within(sheet).queryByRole<HTMLButtonElement>('button', { name });
 const press = (sheet: HTMLElement, name: string) =>
   fireEvent.click(within(sheet).getByRole('button', { name }));
+/** nth 번째 요청부터는 release 할 때까지 답하지 않는다. */
+function holdFrom(
+  request: { mockImplementation: (fn: () => Promise<WriteResult>) => unknown },
+  nth: number,
+) {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  request.mockImplementation(async () => {
+    calls += 1;
+    if (calls >= nth) await gate;
+    return DONE;
+  });
+  return { release };
+}
+/** 켜거나 끄기가 끝난 벨의 수. */
+const flipped = (on: boolean) =>
+  document.querySelectorAll(`button[aria-label$=" 알림"][aria-pressed="${on}"]`).length;
 const lookups = (roomId: string) =>
   vi.mocked(api.getRoom).mock.calls.filter(([id]) => id === roomId).length;
 
@@ -357,11 +377,68 @@ describe('일괄 모달', () => {
     await waitFor(() => expect(sheet.textContent).toContain('3개 방 중 1개 방의 알림이'));
     expect(inSheet(sheet, '전체 끄기')).not.toBeNull();
     press(sheet, '전체 켜기');
-    // 하는 동안에는 다시 누를 수 없다.
-    await waitFor(() => expect(inSheet(sheet, '전체 끄기')?.disabled).toBe(true));
+    // 하는 동안에는 다시 누를 수 없고, 누른 쪽의 버튼만 남는다.
+    await waitFor(() => expect(inSheet(sheet, '전체 켜기')?.disabled).toBe(true));
+    expect(inSheet(sheet, '전체 끄기')).toBeNull();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(api.putPushSubscription).toHaveBeenCalledTimes(2);
     expect(most).toBe(1);
+  });
+
+  it.each([
+    { name: '전체 켜기', other: '전체 끄기', title: '켤까요?', doing: '켜는 중…', on: true },
+    { name: '전체 끄기', other: '전체 켜기', title: '끌까요?', doing: '끄는 중…', on: false },
+  ])(
+    '$name: 첫 방만 끝난 중간에도 부분 개수나 반대편 버튼이 나오지 않는다',
+    async ({ name, other, title, doing, on }) => {
+      support();
+      const added = [addRoom('제주 여행'), addRoom('동창회'), addRoom('등산')];
+      if (!on) for (const room of added) await turnOn(room);
+      const request = on
+        ? vi.mocked(api.putPushSubscription)
+        : vi.mocked(api.deletePushSubscription);
+      request.mockClear();
+      const { release } = holdFrom(request, 2);
+      open();
+      for (const room of ['제주 여행', '동창회', '등산']) await findBell(room);
+      const sheet = openSheet();
+      press(sheet, name);
+      // 첫 방의 벨이 바뀌고 둘째 방의 요청이 가고 있는 때다.
+      await waitFor(() => expect(flipped(on)).toBe(1));
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(sheet.textContent).toContain(`전체 방 알림을 ${title}`);
+      expect(sheet.textContent).not.toContain('개 방 중');
+      expect(inSheet(sheet, name)?.disabled).toBe(true);
+      expect(inSheet(sheet, other)).toBeNull();
+      expect(within(sheet).getByRole('status').textContent).toBe(`전체 방 알림을 ${doing}`);
+      release();
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(request).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('벨을 누른 직후에 연 시트는 끝날 때까지 그대로이고, 끝나면 최신 개수가 된다', async () => {
+    support();
+    addRoom('제주 여행');
+    addRoom('동창회');
+    await turnOn(addRoom('등산'));
+    const request = vi.mocked(api.putPushSubscription);
+    request.mockClear();
+    const { release } = holdFrom(request, 1);
+    open();
+    await findBell('제주 여행');
+    await waitFor(() => expect(entry()?.textContent).toBe('켜짐'));
+    fireEvent.click(bell('제주 여행')!);
+    await waitFor(() => expect(request).toHaveBeenCalled());
+    const sheet = openSheet();
+    expect(sheet.textContent).toContain('3개 방 중 1개 방의 알림이');
+    expect(within(sheet).getByRole('status').textContent).toBe('바꾸는 중…');
+    expect(inSheet(sheet, '전체 켜기')?.disabled).toBe(true);
+    expect(inSheet(sheet, '전체 끄기')?.disabled).toBe(true);
+    release();
+    await waitFor(() => expect(sheet.textContent).toContain('3개 방 중 2개 방의 알림이'));
+    expect(within(sheet).queryByRole('status')).toBeNull();
+    expect(inSheet(sheet, '전체 끄기')?.disabled).toBe(false);
   });
 
   it('일부가 실패하면 남은 수와 까닭을 알리고, 요청이 너무 많으면 멈춘다', async () => {
@@ -378,6 +455,7 @@ describe('일괄 모달', () => {
     const sheet = openSheet();
     press(sheet, '전체 켜기');
     await within(sheet).findByText('1개 방은 바꾸지 못했어요. 기기 5대까지');
+    await within(sheet).findByText('3개 방 중 2개 방의 알림이 켜져 있어요.');
     expect(api.putPushSubscription).toHaveBeenCalledTimes(3);
 
     vi.mocked(api.putPushSubscription).mockClear();

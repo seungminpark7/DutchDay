@@ -5,7 +5,7 @@ import { Sheet } from '../components/Sheet';
 import { Button, ErrorText } from '../components/ui';
 import { isIos } from '../install';
 import { PUSH_BLOCKED, pushPermission } from '../push';
-import type { PushPermission, PushTarget } from '../push';
+import type { PushChange, PushPermission, PushTarget } from '../push';
 import type { RoomAlerts } from '../push-hooks';
 import { install, push } from '../services';
 import { showToast } from '../toasts';
@@ -77,7 +77,18 @@ function BulkControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => voi
   const on = targets.filter((target) => target.on);
   const off = targets.filter((target) => !target.on);
   const statuses = rooms.map((room) => push.peek(room)?.status);
-  const busy = working.size > 0;
+  /** 이 시트에서 시작한 일괄 작업. true 는 켜기, false 는 끄기. */
+  const [running, setRunning] = useState<boolean | null>(null);
+  const busy = working.size > 0 || running !== null;
+  // 방이 하나씩 바뀌는 동안에는 시작할 때의 개수로 그려, 문구와 버튼이 중간에 달라지지 않게 한다.
+  const [held, setHeld] = useState({ on: on.length, off: off.length });
+  if (!busy && (held.on !== on.length || held.off !== off.length)) {
+    setHeld({ on: on.length, off: off.length });
+  }
+  const count = busy ? held : { on: on.length, off: off.length };
+  // 여기서 시작했으면 누른 쪽의 버튼만 남긴다.
+  const offerOn = running ?? count.off > 0;
+  const offerOff = running === null ? count.on > 0 : !running;
   // 켜고 끈 방은 여기서 다시 확인한다. 60초 안에 확인한 나머지 방은 요청하지 않는다.
   useEffect(() => {
     void push.checkAll(rooms);
@@ -85,13 +96,21 @@ function BulkControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => voi
 
   const change = async (list: readonly PushTarget[], next: boolean): Promise<void> => {
     setError(null);
-    const result = await push.setRooms(list, next);
+    setRunning(next);
+    try {
+      report(await push.setRooms(list, next), list.length, next);
+    } finally {
+      setRunning(null);
+    }
+  };
+
+  const report = (result: PushChange | null, total: number, next: boolean): void => {
     if (!result) return;
     // 허용 창에서 차단하면 이 시트가 곧바로 푸는 방법으로 바뀐다.
     if (pushPermission() === 'blocked') return;
     if (result.message !== null) {
       return setError(
-        result.failed < list.length
+        result.failed < total
           ? `${result.failed}개 방은 바꾸지 못했어요. ${result.message}`
           : result.message,
       );
@@ -114,25 +133,25 @@ function BulkControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => voi
   const unchecked = !busy && statuses.includes('unknown');
   return (
     <>
-      {targets.length > 0 && (
+      {(offerOn || offerOff) && (
         <>
           <p className="font-semibold">
-            {on.length === 0
+            {!offerOff
               ? '전체 방 알림을 켤까요?'
-              : off.length === 0
+              : !offerOn
                 ? '전체 방 알림을 끌까요?'
-                : `${targets.length}개 방 중 ${on.length}개 방의 알림이 켜져 있어요.`}
+                : `${count.on + count.off}개 방 중 ${count.on}개 방의 알림이 켜져 있어요.`}
           </p>
           <p className="text-sm text-sub">
             총무인 방에 승인 요청이나 확인할 송금이 생기면 알려 드려요. 이름, 금액, 계좌는 알림에
             나오지 않아요.
           </p>
-          {off.length > 0 && (
+          {offerOn && (
             <Button variant="primary" disabled={busy} onClick={() => void change(off, true)}>
               전체 켜기
             </Button>
           )}
-          {on.length > 0 && (
+          {offerOff && (
             <Button disabled={busy} onClick={() => void change(on, false)}>
               전체 끄기
             </Button>
@@ -141,7 +160,11 @@ function BulkControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => voi
       )}
       {busy && (
         <p role="status" className="text-sm text-sub">
-          바꾸는 중…
+          {running === null
+            ? '바꾸는 중…'
+            : running
+              ? '전체 방 알림을 켜는 중…'
+              : '전체 방 알림을 끄는 중…'}
         </p>
       )}
       <ErrorText>{error}</ErrorText>
