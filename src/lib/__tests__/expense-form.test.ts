@@ -9,6 +9,8 @@ import {
   formFromExpense,
   markSent,
   newDraft,
+  portionLabel,
+  PORTIONS,
   previewShares,
   remainderOf,
   resumeDraft,
@@ -221,6 +223,20 @@ describe('지출 입력', () => {
         },
       },
     });
+  });
+
+  it('0.5인분은 가중치 5 이고, 새 지출의 기본 인분으로도 쓴다', () => {
+    expect(PORTIONS[0]).toEqual({ value: 5, label: '0.5인분' });
+    expect(portionLabel(5)).toBe('0.5인분');
+    const child = active.map((item, index) => ({ ...item, default_weight: index ? 10 : 5 }));
+    const start = { ...emptySheetForm('2026-12-22', a, child), amount: '10,000' };
+    expect(start.splitType).toBe('weight');
+    expect(previewShares(start, child)).toEqual(
+      new Map([
+        [a, 3333],
+        [b, 6667],
+      ]),
+    );
   });
 
   it('혼자 먹은 것은 참여자 것만 보내고, 지출보다 크면 거부한다', () => {

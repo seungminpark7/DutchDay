@@ -255,7 +255,7 @@ describe('선차감·가중치·환불', () => {
     ]);
   });
 
-  it('2인분·반인분을 가중치로 나누고 가중치를 저장한다', async () => {
+  it('2인분·0.5인분을 가중치로 나누고 가중치를 저장한다', async () => {
     const client = await RoomClient.create(h.env, 3);
     const weights = client.members.map((member_id, index) => ({
       member_id,
@@ -267,6 +267,39 @@ describe('선차감·가중치·환불', () => {
       [10_000, 0, 10],
       [5000, 0, 5],
     ]);
+  });
+
+  const byWeight = (client: RoomClient, values: unknown[], extra: Body = {}): Body => ({
+    type: 'weight',
+    weights: client.members.map((member_id, index) => ({ member_id, weight: values[index] })),
+    ...extra,
+  });
+
+  it('0.5인분이 섞인 지출과 환불은 1원까지 상쇄된다', async () => {
+    const client = await RoomClient.create(h.env, 3);
+    const [host] = client.members as [string];
+    const split = (sign: number): Body =>
+      byWeight(client, [5, 5, 10], { deductions: [{ member_id: host, amount_krw: sign * 3000 }] });
+    expect((await postExpense(client, { amount_krw: 13_001, split: split(1) })).status).toBe(201);
+    expect(await sharesOf(client)).toEqual([
+      [5500, 3000, 5],
+      [2500, 0, 5],
+      [5001, 0, 10],
+    ]);
+    expect((await postExpense(client, { amount_krw: -13_001, split: split(-1) })).status).toBe(201);
+    expect(await nets(client)).toEqual([0, 0, 0]);
+  });
+
+  it('소수 가중치는 0.5 도 거부하고 아무것도 저장하지 않는다', async () => {
+    const client = await RoomClient.create(h.env, 2);
+    for (const bad of [0.3, 0.5, 1.5, 1.7, '5']) {
+      const reply = await postExpense(client, {
+        amount_krw: 10_000,
+        split: byWeight(client, [bad, 10]),
+      });
+      expect(reply.status).toBe(400);
+    }
+    expect((await client.view()).expenses).toEqual([]);
   });
 
   it('환불은 같은 지출의 분담을 정확히 되돌린다', async () => {
@@ -304,9 +337,13 @@ describe('선차감·가중치·환불', () => {
         body: { default_weight },
       });
     expect((await patch(1, 20, 'invite')).status).toBe(403);
-    for (const bad of [0, 101, 1.5, '20', null]) expect((await patch(1, bad)).status).toBe(400);
+    for (const bad of [0, 101, 0.3, 0.5, 1.5, '20', null])
+      expect((await patch(1, bad)).status).toBe(400);
     expect((await patch(1, 20)).status).toBe(200);
     expect((await client.view()).members[1].default_weight).toBe(20);
+    // 0.5인분은 5 로 저장한다.
+    expect((await patch(2, 5)).status).toBe(200);
+    expect((await client.view()).members[1].default_weight).toBe(5);
   });
 });
 

@@ -538,9 +538,10 @@ export function MemberSettings({
               {handled === member.member_id && <ErrorText>{requestWrite.error}</ErrorText>}
               {expanded && (
                 <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
+                  {/* 아래 폼들은 형제라 key 가 겹치면 칸이 두 벌로 남는다. */}
                   {!locked && (
                     <NameForm
-                      key={member.version}
+                      key={`name-${member.version}`}
                       session={session}
                       member={member}
                       write={nameWrite}
@@ -576,7 +577,7 @@ export function MemberSettings({
                   {member.member_id === me && <ErrorText>{quickFill.error}</ErrorText>}
                   {form === 'account' && (
                     <AccountForm
-                      key={member.version}
+                      key={`account-${member.version}`}
                       session={session}
                       member={member}
                       write={account}
@@ -588,7 +589,7 @@ export function MemberSettings({
                   </Button>
                   {form === 'ratio' && (
                     <RatioForm
-                      key={member.version}
+                      key={`ratio-${member.version}`}
                       session={session}
                       member={member}
                       write={ratio}

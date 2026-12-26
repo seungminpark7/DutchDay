@@ -486,7 +486,7 @@ describe('6. Phase 2: 회비·선차감·인분·환불', () => {
     expect(amounts(10_000, split(10_000))).toEqual([0, 10_000, 0]);
   });
 
-  it('인분: 2인분 20, 1인분 10, 반인분 5. 배율은 결과에 영향을 주지 않는다', () => {
+  it('인분: 2인분 20, 1인분 10, 0.5인분 5. 배율은 결과에 영향을 주지 않는다', () => {
     const split = (scale: number): Split => ({
       method: 'weight',
       weights: [
@@ -498,6 +498,46 @@ describe('6. Phase 2: 회비·선차감·인분·환불', () => {
     // 10000 × 4/7 = 5714.28…, 2857.14…, 1428.57… → 남은 1원은 C
     expect(amounts(10_000, split(5))).toEqual([5_714, 2_857, 1_429]);
     expect(amounts(10_000, split(1))).toEqual(amounts(10_000, split(5)));
+  });
+
+  const portions = (...weights: number[]): Split => ({
+    method: 'weight',
+    weights: weights.map((weight, index) => ({ memberId: ABC[index] as string, weight })),
+  });
+
+  it.each([
+    // 0.5 : 1 → 3333.33… / 6666.66… → 남은 1원은 나머지가 큰 B
+    [10_000, [5, 10], [3_333, 6_667]],
+    // 0.5 : 0.5 : 1 → 2500.25 / 2500.25 / 5000.5 → 남은 1원은 C
+    [10_001, [5, 5, 10], [2_500, 2_500, 5_001]],
+    // 나머지가 같으면 member_id 가 앞선 사람부터
+    [10_002, [5, 5, 10], [2_501, 2_500, 5_001]],
+    [1, [5, 5, 10], [0, 0, 1]],
+  ])('0.5인분: %i원을 가중치 %j 로 나눈다', (amount, weights, expected) => {
+    expect(amounts(amount, portions(...weights))).toEqual(expected);
+    // 환불은 1원까지 뒤집힌다.
+    expect(amounts(-amount, portions(...weights))).toEqual(
+      expected.map((value) => (value === 0 ? 0 : -value)),
+    );
+  });
+
+  it('0.5인분 + 선차감 + 환불은 합계가 맞고 서로 상쇄된다', () => {
+    const split = (sign: number): Split => ({
+      ...(portions(5, 5, 10) as Extract<Split, { method: 'weight' }>),
+      deductions: [{ memberId: 'A', amountKrw: sign * 3_000 }],
+    });
+    // 13001 - 3000 = 10001 → 2500 / 2500 / 5001, A 는 3000 을 더 낸다.
+    expect(amounts(13_001, split(1))).toEqual([5_500, 2_500, 5_001]);
+    expect(amounts(-13_001, split(-1))).toEqual([-5_500, -2_500, -5_001]);
+    const { rawBalances } = calculateSettlement({
+      members: membersOf(...ABC),
+      expenses: [
+        { payerId: 'A', amountKrw: 13_001, split: split(1) },
+        { payerId: 'A', amountKrw: -13_001, split: split(-1) },
+      ],
+      transfers: [],
+    });
+    expect(toRecord(rawBalances)).toEqual({ A: 0, B: 0, C: 0 });
   });
 
   it('인분 + 선차감', () => {
@@ -772,7 +812,10 @@ describe('7. 도메인 에러', () => {
     expectCode(exact(500, 250, 250), 'SPLIT_MEMBER_DUPLICATED');
     expectCode(exact(), 'SPLIT_EMPTY');
     expectCode(weight(1, -1), 'SPLIT_WEIGHT_INVALID');
-    expectCode(weight(0.5, 0.5), 'SPLIT_WEIGHT_INVALID');
+    // 0.5인분은 정수 5 로 넘긴다. 소수 가중치는 0.5 도 받지 않는다.
+    for (const bad of [0.3, 0.5, 1.5, 1.7]) {
+      expectCode(weight(bad, 10), 'SPLIT_WEIGHT_INVALID');
+    }
     expectCode(weight(0, 0), 'SPLIT_WEIGHT_SUM_ZERO');
     expectCode(withExpense({ split: { method: 'equal', memberIds: [] } }), 'SPLIT_EMPTY');
     expectCode(withExpense({ split: invalid({ method: 'other' }) }), 'SPLIT_METHOD_INVALID');

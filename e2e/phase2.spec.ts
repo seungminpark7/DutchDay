@@ -5,6 +5,7 @@ import { strToU8, zipSync } from 'fflate';
 import {
   addExpense,
   createRoom,
+  expectCleanLayout,
   expenseRow,
   joinRoom,
   newPhone,
@@ -132,7 +133,7 @@ test('혼자 먹은 것 빼기 → 인분 → 환불', async ({ page }) => {
   sheet = await openMore(page, '35000', '뷔페');
   await sheet.getByRole('button', { name: '인분', exact: true }).click();
   await sheet.getByLabel('민수 인분').selectOption('2인분');
-  await sheet.getByLabel('수진 인분').selectOption('반인분');
+  await sheet.getByLabel('수진 인분').selectOption('0.5인분');
   await expect(sheet).toContainText('지영 10,000원 · 민수 20,000원 · 수진 5,000원');
   await save(sheet);
 
@@ -145,6 +146,41 @@ test('혼자 먹은 것 빼기 → 인분 → 환불', async ({ page }) => {
   await openTab(page, '정산 현황');
   await expect(plan(page, '민수 → 지영')).toContainText('37,000원');
   await expect(plan(page, '수진 → 지영')).toContainText('12,000원');
+});
+
+test('0.5인분: 기본 인분으로 정하고, 지출에 적고, 다시 열고, 환불로 상쇄한다', async ({ page }) => {
+  await createRoom(page);
+  const settings = await openSettings(page);
+  const member = await manageMember(settings, '수진');
+  await member.getByRole('button', { name: '기본 분담 비율' }).click();
+  await member.getByLabel('새 지출의 기본 인분').selectOption({ label: '0.5인분' });
+  await member.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(member).toContainText('기본 0.5인분');
+  await expect(member.getByRole('textbox', { name: '새 이름' })).toHaveCount(1);
+  await expectCleanLayout(page, '설정 · 0.5인분');
+  await settings.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(settings).toBeHidden();
+
+  // 1 : 1 : 0.5 → 4,001.2 / 4,001.2 / 2,000.6 이므로 남은 1원은 수진이 낸다(동률이 아니라 ID 와 무관).
+  let sheet = await openMore(page, '10003', '간식');
+  await expect(sheet.getByLabel('수진 인분')).toHaveValue('5');
+  await expect(sheet).toContainText('지영 4,001원 · 민수 4,001원 · 수진 2,001원');
+  await expectCleanLayout(page, '지출 추가 · 0.5인분');
+  await save(sheet);
+  await expect(expenseRow(page, '간식')).toContainText('인분');
+
+  await expenseRow(page, '간식').click();
+  const edit = page.getByRole('dialog', { name: '지출 수정' });
+  await edit.getByRole('button', { name: /더 보기/ }).click();
+  await expect(edit.getByLabel('수진 인분')).toHaveValue('5');
+  await edit.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(edit).toBeHidden();
+
+  sheet = await openMore(page, '10003', '간식 환불');
+  await sheet.getByRole('switch', { name: /환불·취소된 돈/ }).click();
+  await save(sheet);
+  await openTab(page, '정산 현황');
+  await expect(page.getByRole('listitem', { name: /→/ })).toHaveCount(0);
 });
 
 test('외화로 적고, 나중에 카드 청구액으로 고친다', async ({ page }) => {

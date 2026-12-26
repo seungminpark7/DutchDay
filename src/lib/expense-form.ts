@@ -24,7 +24,7 @@ export const NEW_EXPENSE = 'new';
 /** 가중치 10 = 1인분(RULES.md §3.3). */
 export const ONE_PORTION = 10;
 export const PORTIONS: readonly { readonly value: number; readonly label: string }[] = [
-  { value: 5, label: '반인분' },
+  { value: 5, label: '0.5인분' },
   { value: 10, label: '1인분' },
   { value: 15, label: '1.5인분' },
   { value: 20, label: '2인분' },
