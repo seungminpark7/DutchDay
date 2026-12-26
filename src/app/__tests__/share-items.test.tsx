@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** 표(이미지)의 '지출 내역도 넣기'가 바깥 토글과 기본 설정을 따르는지, 방 복사의 인원 안내. */
+/** 방과 빠른 정산의 '지출 항목 넣기' 카드 토글을 글과 표(이미지)가 따르는지, 방 복사의 인원 안내. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,14 +51,15 @@ const session = (view: RoomView = sampleView()): RoomSession => ({
 });
 
 const outer = () => screen.getByRole('switch', { name: /^지출 항목 넣기/ });
-const inner = () => screen.getByRole('switch', { name: /^지출 내역도 넣기/ });
 const checked = (element: HTMLElement) => element.getAttribute('aria-checked') === 'true';
 
-/** 표를 열어 토글의 처음 상태가 on 이고 미리보기에도 그대로 그려졌는지 본다. */
+/** 열린 시트에는 토글이 하나도 없어야 한다. */
+const sheetSwitches = () => within(screen.getByRole('dialog')).queryAllByRole('switch');
+/** 표를 열어 미리보기에 지출 내역이 on 대로 그려졌는지 본다. */
 async function openExpecting(on: boolean): Promise<void> {
   drawn.length = 0;
   click('표(이미지) 공유');
-  expect(checked(inner())).toBe(on);
+  expect(sheetSwitches()).toEqual([]);
   await screen.findByRole('img', { name: '정산표 이미지 미리보기' });
   expect(drawn.at(-1)?.items.length !== 0).toBe(on);
 }
@@ -78,23 +79,17 @@ describe('방 정산 현황의 표(이미지)', () => {
       />,
     );
 
-  it.each([true, false])('기본 설정이 %s 면 바깥 토글과 표가 함께 따른다', async (on) => {
+  it.each([true, false])('기본 설정이 %s 면 카드 토글과 표가 함께 따른다', async (on) => {
     saveRoomDefaults(storage, { ...PLAIN_DEFAULTS, includeItems: on });
     open();
     expect(checked(outer())).toBe(on);
     await openExpecting(on);
   });
 
-  it('바깥 토글을 바꾸면 다음에 여는 표가 따르고, 표 안의 변경은 바깥에 영향을 주지 않는다', async () => {
+  it('카드 토글을 바꾸면 다음에 여는 표가 따르고, 기본 설정은 바꾸지 않는다', async () => {
     open();
     expect(outer().textContent).toContain('단톡방 글과 표(이미지)에 지출 목록을 함께 적어요.');
     fireEvent.click(outer());
-    await openExpecting(false);
-    // 미리보기를 보며 표에만 넣는다.
-    fireEvent.click(inner());
-    await waitFor(() => expect(drawn.at(-1)?.items.length).toBeGreaterThan(0));
-    await closeSheet();
-    expect(checked(outer())).toBe(false);
     await openExpecting(false);
     await closeSheet();
     fireEvent.click(outer());
@@ -103,7 +98,7 @@ describe('방 정산 현황의 표(이미지)', () => {
   });
 });
 
-describe('빠른 정산의 표(이미지)', () => {
+describe('빠른 정산의 지출 항목 넣기', () => {
   const open = () => {
     render(
       <MemoryRouter>
@@ -114,20 +109,44 @@ describe('빠른 정산의 표(이미지)', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '금액' }), { target: { value: '10000' } });
     click('지출 추가');
   };
+  /** 단톡방 메시지에 지출 내역이 on 대로 든 채 열리는지 보고 닫는다. */
+  const messageExpecting = async (on: boolean): Promise<void> => {
+    click('단톡방 메시지 만들기');
+    expect(sheetSwitches()).toEqual([]);
+    const text = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '보낼 메시지' }).value;
+    expect(text).toContain('총 지출 10,000원');
+    expect(text.includes('■ 지출 내역')).toBe(on);
+    await closeSheet();
+  };
+  const bothExpect = async (on: boolean): Promise<void> => {
+    await messageExpecting(on);
+    await openExpecting(on);
+    await closeSheet();
+  };
 
-  it.each([true, false])('기본 설정이 %s 면 그대로 연다', async (on) => {
+  it.each([true, false])('기본 설정이 %s 면 카드 토글과 글·표가 함께 따른다', async (on) => {
     saveRoomDefaults(storage, { ...PLAIN_DEFAULTS, includeItems: on });
     open();
-    await openExpecting(on);
+    expect(checked(outer())).toBe(on);
+    await bothExpect(on);
   });
 
-  it('화면을 연 뒤에 기본 설정이 바뀌어도 다음에 여는 표가 따른다', async () => {
+  it('카드 토글을 바꾸면 다음에 여는 글과 표가 따르고, 기본 설정은 바꾸지 않는다', async () => {
     open();
-    await openExpecting(true);
-    await closeSheet();
+    expect(outer().textContent).toContain('단톡방 글과 표(이미지)에 지출 목록을 함께 적어요.');
+    fireEvent.click(outer());
+    await bothExpect(false);
+    fireEvent.click(outer());
+    await bothExpect(true);
+    expect(loadRoomDefaults(storage).includeItems).toBe(true);
+  });
+
+  it('화면을 연 뒤에 기본 설정이 바뀌면 카드 토글도 따른다', async () => {
+    open();
+    expect(checked(outer())).toBe(true);
     account.changeRoomDefaults({ includeItems: false });
-    await waitFor(() => expect(loadRoomDefaults(storage).includeItems).toBe(false));
-    await openExpecting(false);
+    await waitFor(() => expect(checked(outer())).toBe(false));
+    await bothExpect(false);
   });
 });
 

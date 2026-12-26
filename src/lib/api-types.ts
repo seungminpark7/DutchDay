@@ -341,6 +341,8 @@ export interface SyncedDefaults {
 /** PUT /api/account/settings. 보낸 항목만 바뀐다. */
 export interface SettingsPatch {
   readonly room_defaults?: SyncedDefaults;
+  /** '같은 금액 묶어 보기'(group-preference.ts). */
+  readonly group_amounts?: boolean;
   /** null 이면 지운다. */
   readonly gemini_api_key?: string | null;
 }
@@ -363,6 +365,8 @@ export interface AccountView {
   readonly settings?: {
     readonly version: number;
     readonly room_defaults: SyncedDefaults | null;
+    /** 저장한 적이 없으면 null. 이 항목이 생기기 전의 서버는 보내지 않는다. */
+    readonly group_amounts?: boolean | null;
     readonly gemini_api_key: string | null;
     readonly unreadable: boolean;
   };

@@ -362,9 +362,16 @@ interface People {
 interface Settings {
   readonly version: number;
   readonly room_defaults: SyncedDefaults | null;
+  /** '같은 금액 묶어 보기'. 설정 화면이 따로 보낸다. */
+  readonly group_amounts: boolean | null;
   readonly gemini_api_key: string | null;
 }
-const NO_SETTINGS: Settings = { version: 0, room_defaults: null, gemini_api_key: null };
+const NO_SETTINGS: Settings = {
+  version: 0,
+  room_defaults: null,
+  group_amounts: null,
+  gemini_api_key: null,
+};
 
 /** user_people 한 줄에 함께 암호화하는 값. settings 는 나중에 더해 예전 값에는 없다. */
 interface Profile extends People {
@@ -468,10 +475,13 @@ function asGeminiKey(value: unknown): string | null {
  * saved_at 은 참여자 목록의 버전이므로 건드리지 않는다.
  */
 export async function saveSettings(db: D1Database, session: Session, now: number, body: unknown) {
-  const fields = asFields(body, '본문', ['room_defaults', 'gemini_api_key']);
+  const fields = asFields(body, '본문', ['room_defaults', 'group_amounts', 'gemini_api_key']);
   const patch = {
     ...(fields.room_defaults !== undefined && {
       room_defaults: parseDefaults(fields.room_defaults),
+    }),
+    ...(fields.group_amounts !== undefined && {
+      group_amounts: asBoolean(fields.group_amounts, 'group_amounts'),
     }),
     ...(fields.gemini_api_key !== undefined && {
       gemini_api_key: asGeminiKey(fields.gemini_api_key),

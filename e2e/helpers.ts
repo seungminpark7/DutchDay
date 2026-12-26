@@ -91,7 +91,7 @@ export const storedRoom = (page: Page, roomId: string) =>
  * 시트를 닫으면 history 를 한 칸 되돌린다. 끝나기 전에 다음 주소를 열면 그 이동이 끊기므로(ERR_ABORTED)
  * 다른 주소를 열기 전에 기다린다.
  */
-const sheetsSettled = (page: Page): Promise<void> =>
+export const sheetsSettled = (page: Page): Promise<void> =>
   expect
     .poll(() =>
       page.evaluate(() => (history.state as { dutchdaySheet?: number } | null)?.dutchdaySheet ?? 0),

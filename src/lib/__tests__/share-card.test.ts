@@ -18,6 +18,7 @@ const DATA: ShareCardData = {
     { name: '지영', shareKrw: 15_000, netKrw: 15_000 },
     { name: '민수', shareKrw: 15_000, netKrw: -15_000 },
   ],
+  groupMembers: true,
   transfers: [{ kind: 'line', fromName: '민수', toName: '지영', amount: '15,000원' }],
   accounts: [],
   items: [],

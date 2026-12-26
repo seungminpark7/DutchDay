@@ -66,7 +66,7 @@ test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 �
     '방 설정은 앞으로 새로 만드는 방에 적용돼요. 전달 메시지 기본값은 기존 방에도 바로 적용돼요.',
   );
   const messages = defaults.getByRole('region', { name: '전달 메시지 기본값' });
-  await expect(messages.getByRole('switch')).toHaveCount(2);
+  await expect(messages.getByRole('switch')).toHaveCount(3);
   await expect(messages).toContainText(
     '단체 메시지와 정산표 이미지에 지출 내역을 기본으로 넣어요.',
   );

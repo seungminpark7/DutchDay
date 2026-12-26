@@ -37,7 +37,8 @@ export type TransferRow =
 /** 이 수부터 묶는다. 그보다 적으면 한 사람이 한 줄이다. */
 export const GROUP_MIN = 4;
 
-const DEFAULT_NAME = /^친구 \d+$/;
+/** 빠른 정산이 빈 칸에 넣는 이름. */
+export const DEFAULT_NAME = /^친구 \d+$/;
 
 /** 엔진의 송금은 ID 순이라 뒤죽박죽이다. 보낼 사람, 받을 사람의 등록 순서로 늘어놓는다. */
 export function orderTransfers<T>(

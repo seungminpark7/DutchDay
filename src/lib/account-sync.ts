@@ -13,6 +13,7 @@ import type { ApiClient } from './api';
 import type { AccountView, SyncedRoom } from './api-types';
 import { remoteGeminiKey } from './gemini-key-store';
 import type { GeminiKeyStore } from './gemini-key-store';
+import { hasLocalGrouping, loadGrouping } from './group-preference';
 import { isToken } from './ids';
 import { mergePeople, remotePeople } from './people';
 import type { PeopleStore } from './people';
@@ -45,6 +46,8 @@ interface SyncState {
   readonly presets: boolean;
   /** 새 방 기본 설정을 보내야 한다. */
   readonly defaults: boolean;
+  /** '같은 금액 묶어 보기'를 보내야 한다. */
+  readonly grouping: boolean;
   /** 마지막으로 모두 맞춘 시각. */
   readonly syncedAt: number | null;
 }
@@ -138,7 +141,10 @@ export function createAccountSync({
   let hasRecoveryCode: boolean | null = null;
   let defaultsTimer: ReturnType<typeof setTimeout> | undefined;
   // 앱을 닫은 사이 로그인이 끝났으면 계정의 설정을 쓰지 않는다.
-  if (!hasSession()) storage.remove(STORAGE_KEYS.accountDefaults);
+  if (!hasSession()) {
+    storage.remove(STORAGE_KEYS.accountDefaults);
+    storage.remove(STORAGE_KEYS.accountGroupAmounts);
+  }
 
   const read = (): SyncState | null => {
     if (!hasSession()) return null;
@@ -153,6 +159,7 @@ export function createAccountSync({
       // 예전 화면은 로그인한 기기에도 계좌를 적어 두었다(account 표시). 계정으로 옮기고 기기에서 지운다.
       presets: value.presets === true || typeof value.account === 'boolean',
       defaults: value.defaults === true,
+      grouping: value.grouping === true,
       syncedAt: typeof value.syncedAt === 'number' ? value.syncedAt : null,
     };
   };
@@ -164,14 +171,19 @@ export function createAccountSync({
       username: state?.username ?? null,
       waiting:
         state !== null &&
-        (state.saved.length > 0 || state.removed.length > 0 || state.presets || state.defaults),
+        (state.saved.length > 0 ||
+          state.removed.length > 0 ||
+          state.presets ||
+          state.defaults ||
+          state.grouping),
       busy: running > 0,
       syncedAt: state?.syncedAt ?? null,
       hasRecoveryCode: state ? hasRecoveryCode : null,
       heldRooms: held.length > 0 ? rooms.list().filter((r) => held.includes(r.roomId)).length : 0,
       localPresets: savedAccounts.hasLocal() || people.hasLocal(),
       localSettings:
-        storage.read(STORAGE_KEYS.accountDefaults) === null && hasLocalDefaults(storage),
+        (storage.read(STORAGE_KEYS.accountDefaults) === null && hasLocalDefaults(storage)) ||
+        (storage.read(STORAGE_KEYS.accountGroupAmounts) === null && hasLocalGrouping(storage)),
       wipes,
     };
   };
@@ -192,7 +204,14 @@ export function createAccountSync({
     rooms.list().length > 0 ||
     savedAccounts.hasLocal() ||
     people.hasLocal() ||
-    hasLocalDefaults(storage);
+    hasLocalDefaults(storage) ||
+    hasLocalGrouping(storage);
+
+  /** 로그인한 동안 이 기기에 적어 둔 계정의 설정. */
+  const dropAccountSettings = (): void => {
+    storage.remove(STORAGE_KEYS.accountDefaults);
+    storage.remove(STORAGE_KEYS.accountGroupAmounts);
+  };
 
   /** 다른 계정으로 바뀌거나 로그아웃했다. 계정에서 받은 값을 잊는다. */
   const forgetMemory = (): void => {
@@ -203,7 +222,7 @@ export function createAccountSync({
     notify();
   };
   const forgetAccountData = (): void => {
-    storage.remove(STORAGE_KEYS.accountDefaults);
+    dropAccountSettings();
     forgetMemory();
   };
 
@@ -218,6 +237,7 @@ export function createAccountSync({
       held: merge ? [] : here,
       presets: merge,
       defaults: false,
+      grouping: false,
       syncedAt: null,
     };
     storage.write(STORAGE_KEYS.accountSync, state);
@@ -283,9 +303,17 @@ export function createAccountSync({
       if (JSON.stringify(current()) === JSON.stringify(sent)) update(() => ({ defaults: false }));
     }
   };
+  const pushGrouping = async (): Promise<void> => {
+    while (read()?.grouping === true) {
+      const sent = loadGrouping(storage);
+      await settle(api.putSettings({ group_amounts: sent }));
+      if (loadGrouping(storage) === sent) update(() => ({ grouping: false }));
+    }
+  };
   const push = async (): Promise<void> => {
     await pushRooms();
     await pushDefaults();
+    await pushGrouping();
   };
 
   const apply = (view: AccountView): void => {
@@ -323,6 +351,10 @@ export function createAccountSync({
     if (defaults && !state.defaults) {
       storage.write(STORAGE_KEYS.accountDefaults, fromSyncedDefaults(defaults));
     }
+    const grouping = view.settings?.group_amounts;
+    if (typeof grouping === 'boolean' && !state.grouping) {
+      storage.write(STORAGE_KEYS.accountGroupAmounts, grouping);
+    }
     const hostKeys = new Map(view.rooms.map((room) => [room.room_id, room.host_key]));
     update((latest) => ({
       username: view.username,
@@ -348,6 +380,10 @@ export function createAccountSync({
       if (moving) {
         storage.write(STORAGE_KEYS.accountDefaults, loadRoomDefaults(storage));
         update(() => ({ defaults: true }));
+      }
+      if (hasLocalGrouping(storage) && storage.read(STORAGE_KEYS.accountGroupAmounts) === null) {
+        storage.write(STORAGE_KEYS.accountGroupAmounts, false);
+        update(() => ({ grouping: true }));
       }
     }
     update(() => ({ presets: false }));
@@ -479,11 +515,23 @@ export function createAccountSync({
       }
       notify();
     },
+    /** '같은 금액 묶어 보기'. 로그인했으면 이 값만 계정에 보낸다. */
+    changeGrouping: (grouped: boolean): void => {
+      if (read()) {
+        storage.write(STORAGE_KEYS.accountGroupAmounts, grouped);
+        update(() => ({ grouping: true }));
+        background(false);
+      } else {
+        storage.remove(STORAGE_KEYS.accountGroupAmounts);
+        storage.write(STORAGE_KEYS.groupAmounts, grouped);
+      }
+      notify();
+    },
     /** 앱을 열거나 다시 볼 때 부른다. */
     refresh(): void {
       // 다른 탭에서 로그아웃했거나 로그인이 끝났으면 메모리에 남은 계정의 값(API 키)을 바로 잊는다.
       if (snapshot.username !== null && snapshot.username !== read()?.username) {
-        if (!hasSession()) storage.remove(STORAGE_KEYS.accountDefaults);
+        if (!hasSession()) dropAccountSettings();
         forgetMemory();
       }
       if (storage.read(STORAGE_KEYS.pendingSignOut) === true) {

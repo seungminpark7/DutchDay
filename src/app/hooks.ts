@@ -2,10 +2,11 @@ import { useState, useSyncExternalStore } from 'react';
 import type { AccountSnapshot, RoomSaveState } from '../lib/account-sync';
 import { ApiError } from '../lib/api';
 import { autoFillAccess } from '../lib/gemini-key';
+import { loadGrouping } from '../lib/group-preference';
 import type { AutoFillStatus } from '../lib/gemini-key';
 import { PresetError } from '../lib/preset-store';
 import type { PresetSnapshot, PresetStore } from '../lib/preset-store';
-import { account, geminiKey, savedAccounts } from './services';
+import { account, geminiKey, savedAccounts, storage } from './services';
 
 export const useAccount = (): AccountSnapshot =>
   useSyncExternalStore(account.subscribe, account.getSnapshot);
@@ -13,6 +14,13 @@ export const useAccount = (): AccountSnapshot =>
 /** 이 방의 링크가 계정에 저장됐는지. 로그인하지 않았으면 null. */
 export const useRoomSave = (roomId: string): RoomSaveState | null =>
   useSyncExternalStore(account.subscribe, () => account.roomState(roomId));
+
+/** '같은 금액 묶어 보기'의 마지막 선택과 바꾸는 함수. */
+export const useGrouped = () =>
+  [
+    useSyncExternalStore(account.subscribe, () => loadGrouping(storage)),
+    account.changeGrouping,
+  ] as const;
 
 export const usePresets = <T>(store: PresetStore<T>): PresetSnapshot<T> =>
   useSyncExternalStore(store.subscribe, store.getSnapshot);

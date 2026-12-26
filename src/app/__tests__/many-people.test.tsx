@@ -10,6 +10,7 @@ import type { ShareCardData } from '../../lib/share-card';
 import { NameAdder } from '../components/NameAdder';
 import { ParticipantPicker } from '../components/ParticipantPicker';
 import { HomePage } from '../pages/HomePage';
+import { RoomDefaultsSheet } from '../pages/RoomDefaultsSheet';
 import { QuickPage } from '../pages/QuickPage';
 import { SettlementTab } from '../pages/room/SettlementTab';
 import { useQuickStore } from '../stores/useQuickStore';
@@ -239,47 +240,98 @@ describe('결제한 사람과 함께한 사람', () => {
 });
 
 describe('같은 금액 묶어 보기', () => {
-  const toggle = () =>
-    within(screen.getByRole('dialog')).queryByRole('switch', { name: /^같은 금액 묶어 보기/ });
+  /** 바깥 카드의 토글. 시트를 닫아 둔 채로 부른다. */
+  const toggle = () => screen.queryByRole('switch', { name: /^같은 금액 묶어 보기/ });
+  const checked = () => toggle()?.getAttribute('aria-checked');
   const message = () => box('보낼 메시지').value;
   const spend = (people: number) => {
     start(people);
     fireEvent.change(box('금액'), { target: { value: String(people * 1000) } });
     click('지출 추가');
   };
+  /** 시트를 연다. 옵션은 바깥에서 고르므로 안에는 토글이 없다. */
+  const openSheet = (name: string) => {
+    click(name);
+    expect(within(screen.getByRole('dialog')).queryAllByRole('switch')).toEqual([]);
+  };
   const close = async () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '닫기' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   };
+  const names = Array.from({ length: 11 }, (_, index) => `친구 ${index + 1}`);
+  const everyone = [{ kind: 'everyone', toName: '나', amount: '1,000원', count: 11 }];
+  const KEY = 'dutchday:group-amounts:v1';
 
-  it('빠른 정산: 기본으로 묶고, 끄면 메시지와 표가 함께 한 줄씩 적는다', async () => {
+  it('빠른 정산: 기본으로 묶고, 카드에서 끄면 메시지와 표가 함께 한 줄씩 적는다', async () => {
     spend(12);
-    click('단톡방 메시지 만들기');
-    expect(toggle()?.getAttribute('aria-checked')).toBe('true');
+    expect(checked()).toBe('true');
+    openSheet('단톡방 메시지 만들기');
     expect(message()).toContain('- 나 제외 11명 → 나  각 1,000원');
-    fireEvent.click(toggle()!);
-    const names = Array.from({ length: 11 }, (_, index) => `친구 ${index + 1}`);
-    expect(message()).toContain(names.map((name) => `- ${name} → 나: 1,000원`).join('\n'));
+    await close();
+    openSheet('표(이미지) 공유');
+    await waitFor(() => expect(drawn.at(-1)?.transfers).toEqual(everyone));
     await close();
 
-    click('표(이미지) 공유');
-    await waitFor(() => expect(drawn.at(-1)?.transfers).toHaveLength(11));
     fireEvent.click(toggle()!);
-    await waitFor(() =>
-      expect(drawn.at(-1)?.transfers).toEqual([
-        { kind: 'everyone', toName: '나', amount: '1,000원', count: 11 },
-      ]),
-    );
+    openSheet('단톡방 메시지 만들기');
+    expect(message()).toContain(names.map((name) => `- ${name} → 나: 1,000원`).join('\n'));
+    await close();
+    drawn.length = 0;
+    openSheet('표(이미지) 공유');
+    await waitFor(() => expect(drawn.at(-1)?.transfers).toHaveLength(11));
+    expect(drawn.at(-1)?.groupMembers).toBe(false);
   });
 
-  it('묶을 것이 없으면 토글을 내지 않는다', () => {
+  it('마지막 선택을 저장해 새로 연 화면의 카드와 다른 정산이 따른다', async () => {
+    spend(12);
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    fireEvent.click(toggle()!);
+    expect(window.localStorage.getItem(KEY)).toBe('false');
+
+    // 새로고침한 뒤의 다른 빠른 정산.
+    cleanup();
+    useQuickStore.getState().reset();
+    spend(9);
+    expect(checked()).toBe('false');
+    openSheet('단톡방 메시지 만들기');
+    expect(message()).toContain('- 친구 8 → 나: 1,000원');
+    await close();
+    fireEvent.click(toggle()!);
+    expect(window.localStorage.getItem(KEY)).toBe('true');
+    openSheet('표(이미지) 공유');
+    await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(true));
+  });
+
+  it('저장소를 쓸 수 없어도 켠 채로 시작해 바꾼 값을 글과 표가 함께 쓴다', async () => {
+    spend(12);
+    const blocked = () => {
+      throw new DOMException('blocked', 'SecurityError');
+    };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+    expect(checked()).toBe('true');
+    fireEvent.click(toggle()!);
+    expect(checked()).toBe('false');
+    openSheet('단톡방 메시지 만들기');
+    expect(message()).toContain('- 친구 11 → 나: 1,000원');
+    await close();
+    openSheet('표(이미지) 공유');
+    await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(false));
+    await close();
+    // 다음 테스트에 값이 남지 않게 되돌린다.
+    fireEvent.click(toggle()!);
+    expect(checked()).toBe('true');
+    vi.restoreAllMocks();
+  });
+
+  it('묶을 것이 없으면 카드에 토글을 내지 않는다', () => {
     spend(4);
-    click('단톡방 메시지 만들기');
     expect(toggle()).toBeNull();
+    openSheet('단톡방 메시지 만들기');
     expect(message()).toContain('- 친구 3 → 나: 1,000원');
   });
 
-  it('방의 정산 현황에서도 메시지와 표에 토글을 낸다', async () => {
+  describe('방의 정산 현황', () => {
     const view = sampleView();
     const host = view.members[0]!;
     const others = ['민수', '수진', '지훈', '유리'].map((name, index) => ({
@@ -288,12 +340,148 @@ describe('같은 금액 묶어 보기', () => {
       name,
       is_host: false,
     }));
-    const crowd = {
+    const members = [host, ...others];
+    const owing = {
       ...view,
-      members: [host, ...others],
+      members,
       settlement: {
         ...view.settlement,
         transfers: others.map((member) => ({
+          from_member_id: member.member_id,
+          to_member_id: HOST,
+          amount_krw: 10_000,
+          confirmed_krw: 0,
+          pending_krw: 0,
+          remaining_krw: 10_000,
+        })),
+      },
+    };
+    const open = (shown: typeof owing) =>
+      render(
+        <SettlementTab
+          session={{
+            roomId: view.room.room_id,
+            view: shown,
+            keys: { hostKey: 'h', inviteKey: 'i' },
+            isHost: true,
+            me: HOST,
+            refresh: vi.fn(() => Promise.resolve(shown)),
+            reload: vi.fn(),
+          }}
+          onSend={vi.fn()}
+          onPickName={vi.fn()}
+          onRecord={vi.fn()}
+        />,
+      );
+    /** '전달 메시지' 카드의 토글 이름. */
+    const cardSwitches = () =>
+      within(screen.getByRole('heading', { name: '전달 메시지' }).closest('section')!)
+        .getAllByRole('switch')
+        .map((item) => item.querySelector('span > span')?.textContent);
+    const grouping = () => screen.getByRole('switch', { name: /^같은 금액 묶어 보기/ });
+
+    it('토글 셋을 카드에 모으고, 메시지와 표 시트에는 다시 놓지 않는다', async () => {
+      open(owing);
+      expect(cardSwitches()).toEqual([
+        '계좌번호 · 카카오페이 링크 넣기',
+        '지출 항목 넣기',
+        '같은 금액 묶어 보기',
+      ]);
+      const inSheet = () => within(screen.getByRole('dialog')).queryAllByRole('switch');
+      click('단톡방 메시지 만들기');
+      expect(inSheet()).toEqual([]);
+      expect(message()).toContain('- 지영에게 각 10,000원 (4명)\n  민수, 수진, 지훈, 유리');
+      expect(message()).toContain('■ 지출 내역');
+      await close();
+      click('표(이미지) 공유');
+      expect(inSheet()).toEqual([]);
+      await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(true));
+      expect(drawn.at(-1)?.transfers).toHaveLength(1);
+      expect(drawn.at(-1)?.items.length).toBeGreaterThan(0);
+      await close();
+
+      fireEvent.click(grouping());
+      fireEvent.click(screen.getByRole('switch', { name: /^지출 항목 넣기/ }));
+      click('단톡방 메시지 만들기');
+      expect(message()).toContain('- 유리 → 지영: 10,000원');
+      expect(message()).not.toContain('■ 지출 내역');
+      await close();
+      drawn.length = 0;
+      click('표(이미지) 공유');
+      await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(false));
+      expect(drawn.at(-1)?.transfers).toHaveLength(4);
+      expect(drawn.at(-1)?.items).toEqual([]);
+    });
+
+    it('묶을 것이 없으면 카드에 묶기 토글이 없다', () => {
+      open({ ...owing, settlement: { ...owing.settlement, transfers: [] } });
+      expect(cardSwitches()).toEqual(['계좌번호 · 카카오페이 링크 넣기', '지출 항목 넣기']);
+    });
+
+    it('송금은 묶을 수 없어도 분담이 묶이면 토글을 낸다', () => {
+      open({
+        ...owing,
+        settlement: {
+          ...owing.settlement,
+          balances: members.map((member) => ({
+            ...view.settlement.balances[0]!,
+            member_id: member.member_id,
+            share_krw: 10_000,
+            net_krw: 0,
+          })),
+          transfers: [],
+        },
+      });
+      expect(cardSwitches()).toContain('같은 금액 묶어 보기');
+    });
+  });
+
+  it('새 방 기본 설정에서 끄면 정산 화면이 따르고, 정산 화면에서 켜면 설정도 따른다', async () => {
+    const setting = () => screen.getByRole('switch', { name: /^같은 금액 묶어 보기/ });
+    const openDefaults = () => render(<RoomDefaultsSheet onClose={vi.fn()} />);
+    openDefaults();
+    expect(setting().getAttribute('aria-checked')).toBe('true');
+    expect(setting().textContent).toContain(
+      '4명 이상 같은 금액일 때 단톡방 글과 정산표에서 묶어 보여요.',
+    );
+    fireEvent.click(setting());
+    expect(window.localStorage.getItem(KEY)).toBe('false');
+
+    // 새로고침한 뒤의 정산 화면.
+    cleanup();
+    spend(12);
+    expect(checked()).toBe('false');
+    openSheet('표(이미지) 공유');
+    await waitFor(() => expect(drawn.at(-1)?.groupMembers).toBe(false));
+    await close();
+    fireEvent.click(toggle()!);
+
+    cleanup();
+    openDefaults();
+    expect(setting().getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('방과 빠른 정산의 카드가 같은 선택을 함께 쓴다', () => {
+    spend(12);
+    fireEvent.click(toggle()!);
+    cleanup();
+
+    const view = sampleView();
+    const members = [
+      view.members[0]!,
+      ...['민수', '수진', '지훈', '유리'].map((name, index) => ({
+        ...view.members[0]!,
+        member_id: token(`m${index}`),
+        name,
+        is_host: false,
+      })),
+    ];
+    const shown = {
+      ...view,
+      members,
+      settlement: {
+        ...view.settlement,
+        transfers: members.slice(1).map((member) => ({
           from_member_id: member.member_id,
           to_member_id: HOST,
           amount_krw: 10_000,
@@ -307,11 +495,11 @@ describe('같은 금액 묶어 보기', () => {
       <SettlementTab
         session={{
           roomId: view.room.room_id,
-          view: crowd,
+          view: shown,
           keys: { hostKey: 'h', inviteKey: 'i' },
           isHost: true,
           me: HOST,
-          refresh: vi.fn(() => Promise.resolve(crowd)),
+          refresh: vi.fn(() => Promise.resolve(shown)),
           reload: vi.fn(),
         }}
         onSend={vi.fn()}
@@ -319,13 +507,93 @@ describe('같은 금액 묶어 보기', () => {
         onRecord={vi.fn()}
       />,
     );
-    click('단톡방 메시지 만들기');
-    expect(message()).toContain('- 지영에게 각 10,000원 (4명)\n  민수, 수진, 지훈, 유리');
+    expect(checked()).toBe('false');
     fireEvent.click(toggle()!);
-    expect(message()).toContain('- 유리 → 지영: 10,000원');
-    await close();
-    click('표(이미지) 공유');
-    expect(toggle()?.getAttribute('aria-checked')).toBe('false');
-    await waitFor(() => expect(drawn.at(-1)?.transfers).toHaveLength(4));
+
+    cleanup();
+    useQuickStore.getState().reset();
+    spend(12);
+    expect(checked()).toBe('true');
+  });
+});
+
+describe('송금 목록의 순서', () => {
+  const names = Array.from({ length: 28 }, (_, index) => `친구 ${index + 1}`);
+  /** 지영(총무)에게 28명이 보낸다. 엔진처럼 등록 순서와 다르게 온다. */
+  const shuffled = (status: { pending?: number; locked?: boolean } = {}) => {
+    const view = sampleView();
+    const host = view.members[0]!;
+    const others = names.map((name, index) => ({
+      ...host,
+      member_id: token(`m${index}`),
+      name,
+      is_host: false,
+    }));
+    const transfers = others.map((member, index) => ({
+      from_member_id: member.member_id,
+      to_member_id: HOST,
+      amount_krw: 10_000,
+      confirmed_krw: 0,
+      pending_krw: index === 12 ? (status.pending ?? 0) : 0,
+      remaining_krw: 10_000 - (index === 12 ? (status.pending ?? 0) : 0),
+    }));
+    return {
+      ...view,
+      room: { ...view.room, is_locked: status.locked ?? false },
+      members: [host, ...others],
+      settlement: {
+        ...view.settlement,
+        // 9 와 28 은 서로소라 0~27 을 한 번씩 뒤섞는다.
+        transfers: transfers.map((_, index) => transfers[(index * 9 + 27) % 28]!),
+      },
+    };
+  };
+  const open = (view: ReturnType<typeof shuffled>) =>
+    render(
+      <SettlementTab
+        session={{
+          roomId: view.room.room_id,
+          view,
+          keys: { hostKey: 'h', inviteKey: 'i' },
+          isHost: true,
+          me: HOST,
+          refresh: vi.fn(() => Promise.resolve(view)),
+          reload: vi.fn(),
+        }}
+        onSend={vi.fn()}
+        onPickName={vi.fn()}
+        onRecord={vi.fn()}
+      />,
+    );
+  const rows = () =>
+    within(screen.getByRole('region', { name: '받을 돈' }))
+      .getAllByRole('listitem')
+      .map((item) => item.getAttribute('aria-label'));
+
+  it.each([
+    ['확정 전', {}],
+    ['확인 대기가 섞여도', { pending: 10_000 }],
+    ['확정한 뒤', { locked: true }],
+  ])('%s 방의 받을 돈은 참여자를 등록한 순서다', (_, status) => {
+    open(shuffled(status));
+    expect(rows()).toEqual(names.map((name) => `${name} → 지영`));
+  });
+
+  it('개인 메시지의 받을 돈도 등록 순서다', () => {
+    open(shuffled());
+    click('지영 개인 메시지 만들기');
+    const message = box('보낼 메시지').value;
+    const listed = message.slice(message.indexOf('■ 받을 돈'));
+    expect([...listed.matchAll(/^- (친구 \d+) 님/gm)].map((match) => match[1])).toEqual(names);
+  });
+
+  it('빠른 정산의 송금 목록도 등록 순서다', () => {
+    start(29);
+    fireEvent.change(box('금액'), { target: { value: '290000' } });
+    click('지출 추가');
+    const listed = within(screen.getByRole('region', { name: '받을 돈' })).getAllByRole('listitem');
+    expect(listed.map((item) => item.querySelector('span')?.textContent)).toEqual(
+      names.map((name) => `${name} → 나`),
+    );
   });
 });
