@@ -37,10 +37,11 @@ export function vapidOf(env: Env): Vapid | null {
 
 export type PushKind = 'expense' | 'account_request' | 'transfer';
 
-const BODIES: Record<PushKind, string> = {
-  expense: '승인할 지출 요청이 있어요.',
-  account_request: '확인할 계좌 요청이 있어요.',
-  transfer: '확인할 송금 기록이 있어요.',
+/** iOS 의 홈 화면 앱은 제목 아래에 앱 이름을 따로 붙이므로 제목에는 앱 이름 대신 요청의 종류를 적는다. */
+const TEXTS: Record<PushKind, { readonly title: string; readonly body: string }> = {
+  expense: { title: '지출 승인 요청', body: '방에서 지출을 확인하고 승인해 주세요.' },
+  account_request: { title: '계좌 등록 요청', body: '방에서 계좌를 확인하고 승인해 주세요.' },
+  transfer: { title: '송금 확인 요청', body: '방에서 송금 기록을 확인해 주세요.' },
 };
 
 export interface PushMessage {
@@ -53,8 +54,7 @@ export interface PushMessage {
 }
 
 export const messageFor = (kind: PushKind, roomId: string): PushMessage => ({
-  title: 'DutchDay',
-  body: BODIES[kind],
+  ...TEXTS[kind],
   url: `/#/room/${roomId}`,
   tag: `${kind}:${roomId}`,
 });

@@ -224,12 +224,13 @@ test('실제 sw.js 가 푸시를 받아 최소 문구로 알림을 띄운다', a
     // 앱을 닫아 둔 휴대폰처럼 멈춘 서비스 워커를 푸시가 깨우게 한다.
     await cdp.send('ServiceWorker.stopAllWorkers');
     const url = `/#/room/${room.roomId}`;
-    const body = '승인할 지출 요청이 있어요.';
+    const title = '지출 승인 요청';
+    const body = '방에서 지출을 확인하고 승인해 주세요.';
     const deliver = () =>
       cdp.send('ServiceWorker.deliverPushMessage', {
         origin,
         registrationId,
-        data: JSON.stringify({ title: 'DutchDay', body, url, tag: `expense:${room.roomId}` }),
+        data: JSON.stringify({ title, body, url, tag: `expense:${room.roomId}` }),
       });
     const shown = () =>
       page.evaluate(async () => {
@@ -241,7 +242,7 @@ test('실제 sw.js 가 푸시를 받아 최소 문구로 알림을 띄운다', a
         }));
       });
     await deliver();
-    await expect.poll(shown).toEqual([{ title: 'DutchDay', body, data: { url } }]);
+    await expect.poll(shown).toEqual([{ title, body, data: { url } }]);
     // 같은 종류가 이어 오면 하나로 겹친다.
     await deliver();
     await page.waitForTimeout(500);

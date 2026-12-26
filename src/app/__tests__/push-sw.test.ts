@@ -46,14 +46,14 @@ it('서버가 보낸 문구를 그대로 띄우고, 주소는 방 ID 만 담는�
   const sw = load();
   // src/worker/__tests__/push.test.ts 가 확인하는 발송 내용과 같은 모양이다.
   const message = {
-    title: 'DutchDay',
-    body: '승인할 지출 요청이 있어요.',
+    title: '지출 승인 요청',
+    body: '방에서 지출을 확인하고 승인해 주세요.',
     url: `/#/room/${ROOM}`,
     tag: `expense:${ROOM}`,
   };
   await sw.push(JSON.stringify(message));
-  expect(sw.showNotification).toHaveBeenCalledExactlyOnceWith('DutchDay', {
-    body: '승인할 지출 요청이 있어요.',
+  expect(sw.showNotification).toHaveBeenCalledExactlyOnceWith('지출 승인 요청', {
+    body: '방에서 지출을 확인하고 승인해 주세요.',
     tag: message.tag,
     icon: '/icon-192.png',
     lang: 'ko',
@@ -71,8 +71,8 @@ it.each([
   const sw = load();
   await sw.push(text);
   expect(sw.showNotification).toHaveBeenCalledExactlyOnceWith(
-    'DutchDay',
-    expect.objectContaining({ body: '확인할 요청이 있어요.', data: { url: '/' } }),
+    '확인 요청',
+    expect.objectContaining({ body: '방에서 요청을 확인해 주세요.', data: { url: '/' } }),
   );
 });
 

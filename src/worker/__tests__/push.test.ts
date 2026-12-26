@@ -485,15 +485,22 @@ describe('총무 링크 재발급', () => {
 });
 
 describe('발송', () => {
-  const PENDING: [PushKind, string, (client: RoomClient, opId: string) => Promise<Reply>][] = [
+  const PENDING: [
+    PushKind,
+    string,
+    string,
+    (client: RoomClient, opId: string) => Promise<Reply>,
+  ][] = [
     [
       'expense',
-      '승인할 지출 요청이 있어요.',
+      '지출 승인 요청',
+      '방에서 지출을 확인하고 승인해 주세요.',
       (client, opId) => client.call('POST', '/expenses', { body: expenseBody(client), opId }),
     ],
     [
       'account_request',
-      '확인할 계좌 요청이 있어요.',
+      '계좌 등록 요청',
+      '방에서 계좌를 확인하고 승인해 주세요.',
       (client, opId) =>
         client.requestAccount(
           1,
@@ -506,7 +513,8 @@ describe('발송', () => {
     ],
     [
       'transfer',
-      '확인할 송금 기록이 있어요.',
+      '송금 확인 요청',
+      '방에서 송금 기록을 확인해 주세요.',
       async (client, opId) =>
         client.call('POST', '/transfers', {
           opId,
@@ -522,42 +530,45 @@ describe('발송', () => {
     ],
   ];
 
-  it.each(PENDING)('%s: 참여자가 올리면 정해진 문구와 방 ID 만 보낸다', async (kind, text, act) => {
-    const { client, device } = await roomWithDevice();
-    expect((await act(client, newId('op'))).status).toBe(201);
-    await settle();
-    expect(sent.map(({ url }) => url)).toEqual([device.body.endpoint]);
-    const payload = await device.read((sent[0] as Sent).init);
-    expect(JSON.parse(payload)).toEqual({
-      title: 'DutchDay',
-      body: text,
-      url: `/#/room/${client.roomId}`,
-      tag: `${kind}:${client.roomId}`,
-    });
-    for (const secret of [
-      '제주 여행',
-      '멤버',
-      '비밀',
-      '34560',
-      '34,560',
-      FAKE_ACCOUNT,
-      '국민',
-      LINK,
-      client.inviteKey,
-      client.hostKey,
-      ...client.members,
-    ]) {
-      expect(payload).not.toContain(secret);
-    }
-    // 푸시 서비스가 볼 수 있는 헤더와 암호문에도 방 ID 와 키가 없다.
-    const { url, init } = sent[0] as Sent;
-    const visible = `${url}${JSON.stringify(init.headers)}${Buffer.from(init.body as Uint8Array).toString('latin1')}`;
-    for (const secret of [client.roomId, client.inviteKey, client.hostKey]) {
-      expect(visible).not.toContain(secret);
-    }
-  });
+  it.each(PENDING)(
+    '%s: 참여자가 올리면 정해진 문구와 방 ID 만 보낸다',
+    async (kind, title, text, act) => {
+      const { client, device } = await roomWithDevice();
+      expect((await act(client, newId('op'))).status).toBe(201);
+      await settle();
+      expect(sent.map(({ url }) => url)).toEqual([device.body.endpoint]);
+      const payload = await device.read((sent[0] as Sent).init);
+      expect(JSON.parse(payload)).toEqual({
+        title,
+        body: text,
+        url: `/#/room/${client.roomId}`,
+        tag: `${kind}:${client.roomId}`,
+      });
+      for (const secret of [
+        '제주 여행',
+        '멤버',
+        '비밀',
+        '34560',
+        '34,560',
+        FAKE_ACCOUNT,
+        '국민',
+        LINK,
+        client.inviteKey,
+        client.hostKey,
+        ...client.members,
+      ]) {
+        expect(payload).not.toContain(secret);
+      }
+      // 푸시 서비스가 볼 수 있는 헤더와 암호문에도 방 ID 와 키가 없다.
+      const { url, init } = sent[0] as Sent;
+      const visible = `${url}${JSON.stringify(init.headers)}${Buffer.from(init.body as Uint8Array).toString('latin1')}`;
+      for (const secret of [client.roomId, client.inviteKey, client.hostKey]) {
+        expect(visible).not.toContain(secret);
+      }
+    },
+  );
 
-  it.each(PENDING)('%s: 같은 op_id 의 재시도에는 다시 보내지 않는다', async (_, __, act) => {
+  it.each(PENDING)('%s: 같은 op_id 의 재시도에는 다시 보내지 않는다', async (_, __, ___, act) => {
     const { client } = await roomWithDevice();
     // 같은 본문을 두 번 보내도록 첫 요청을 붙잡아 둔다.
     const call = vi.spyOn(client, 'call');
@@ -706,5 +717,7 @@ it('알림 문구에는 자리 표시가 없고 방 ID 만 바뀐다', () => {
     const [a, b] = [messageFor(kind, 'A'), messageFor(kind, 'B')];
     expect([a.title, a.body]).toEqual([b.title, b.body]);
     expect(a.url).toBe('/#/room/A');
+    // iOS 가 붙이는 앱 이름과 겹치지 않는다.
+    expect(`${a.title} ${a.body}`).not.toContain('DutchDay');
   }
 });

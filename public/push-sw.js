@@ -16,8 +16,8 @@
     const text = (value, fallback) =>
       typeof value === 'string' && value !== '' ? value : fallback;
     return {
-      title: text(message?.title, 'DutchDay'),
-      body: text(message?.body, '확인할 요청이 있어요.'),
+      title: text(message?.title, '확인 요청'),
+      body: text(message?.body, '방에서 요청을 확인해 주세요.'),
       tag: text(message?.tag, 'dutchday'),
       // 우리 방 화면이 아닌 주소는 열지 않는다.
       url: ROOM_PATH.test(message?.url) ? message.url : '/',
