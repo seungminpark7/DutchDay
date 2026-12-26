@@ -307,6 +307,21 @@ describe('참여자 설정 아코디언', () => {
     expect(screen.queryByRole('textbox', { name: '새 이름' })).toBeNull();
   });
 
+  it('분담 비율·계좌 칸을 열고 닫아도 이름 칸은 하나다', () => {
+    const errors = vi.spyOn(console, 'error');
+    const view = sampleView();
+    const [, other] = view.members;
+    render(<MemberSettings session={session(view)} {...NO_REQUEST} />);
+    click(`${other!.name} 관리`);
+    for (const name of ['기본 분담 비율', '계좌 · 카카오페이 등록']) {
+      click(name);
+      click(name);
+      expect(screen.getAllByRole('textbox', { name: '새 이름' })).toHaveLength(1);
+    }
+    // 형제끼리 key 가 겹치면 React 가 알린다.
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   it('확정한 방은 계좌와 분담 비율만 고친다', () => {
     const view = sampleView();
     const [, other] = view.members;
