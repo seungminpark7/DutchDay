@@ -67,7 +67,9 @@ function clean(draft: QuickDraft): QuickDraft {
     members: draft.members.map(({ id, name }) => ({ id, name: safeText(name) })),
     expenses: draft.expenses.map(cleanExpense),
     roundingUnit: draft.roundingUnit,
+    roundingMode: draft.roundingMode,
     mergeTransfers: draft.mergeTransfers,
+    ...(draft.settingsTouched === true && { settingsTouched: true }),
     form: cleanForm(draft.form),
     pending: cleanPlan(draft.pending),
   };
@@ -95,7 +97,11 @@ export function loadDraft(storage: JsonStorage): QuickDraft | null {
     const draft = value as unknown as QuickDraft;
     const restored = clean({
       ...draft,
-      roundingUnit: [1, 10, 100].includes(draft.roundingUnit) ? draft.roundingUnit : 1,
+      roundingUnit: [1, 10, 100, 1000].includes(draft.roundingUnit) ? draft.roundingUnit : 1,
+      // 방식을 고를 수 없던 때의 저장에는 없다. 그때는 늘 반올림이었다.
+      roundingMode: ['nearest', 'floor', 'ceil'].includes(draft.roundingMode)
+        ? draft.roundingMode
+        : 'nearest',
       mergeTransfers: draft.mergeTransfers === true,
       form: { ...emptyForm(), ...(isRecord(value.form) ? draft.form : {}) },
       pending: isRecord(value.pending) ? draft.pending : null,

@@ -2,7 +2,7 @@
 import { calculateSettlement, splitExpense } from '../core/calc';
 import type { SettlementResult, Split } from '../core/calc';
 import { MAX_AMOUNT_KRW, parseAmount } from './amount';
-import type { CreateExpenseBody, TransferMode } from './api-types';
+import type { CreateExpenseBody, RoundingMode, RoundingUnit, TransferMode } from './api-types';
 import { createToken } from './ids';
 import { checkPayers, NO_PAYERS } from './payers';
 import type { PayerFields } from './payers';
@@ -18,8 +18,6 @@ import { textProblemMessage, NAME_MAX } from './text';
 /** docs/BACKEND_0C.md 의 상한. */
 export const MAX_MEMBERS = 50;
 export const MAX_EXPENSES = 500;
-
-export type QuickRoundingUnit = 1 | 10 | 100;
 
 export interface QuickMember {
   readonly id: string;
@@ -66,8 +64,11 @@ export interface QuickDraft {
   readonly title: string;
   readonly members: readonly QuickMember[];
   readonly expenses: readonly QuickExpense[];
-  readonly roundingUnit: QuickRoundingUnit;
+  readonly roundingUnit: RoundingUnit;
+  readonly roundingMode: RoundingMode;
   readonly mergeTransfers: boolean;
+  /** 계산 방식을 이 화면에서 직접 바꿨으면 true. 그 뒤에는 새 방 기본 설정이 덮어쓰지 않는다. */
+  readonly settingsTouched?: boolean;
   readonly form: ExpenseForm;
   /** 저장을 시작했지만 끝내지 못한 요청. 있으면 편집을 막는다. */
   readonly pending: PublishPlan | null;
@@ -90,9 +91,10 @@ export function emptyForm(): ExpenseForm {
   };
 }
 
-/** 빠른 정산의 금액 맞춤은 100원까지다. */
-export const quickDefaults = ({ roundingUnit, mergeTransfers }: RoomDefaults) => ({
-  roundingUnit: roundingUnit === 1000 ? (100 as const) : roundingUnit,
+/** 새 방 기본 설정 중 빠른 정산의 계산 방식. */
+export const quickDefaults = ({ roundingUnit, roundingMode, mergeTransfers }: RoomDefaults) => ({
+  roundingUnit,
+  roundingMode,
   mergeTransfers,
 });
 
@@ -343,7 +345,7 @@ export function expenseShares(expense: QuickExpense) {
 
 const transferMode = (draft: QuickDraft): TransferMode => (draft.mergeTransfers ? 'min' : 'hub');
 
-/** 서버(src/worker/settlement.ts)와 같은 입력으로 계산한다: 반올림은 nearest, 흡수자는 총무. */
+/** 서버(src/worker/settlement.ts)와 같은 입력으로 계산한다: 흡수자는 총무. */
 export function settleDraft(draft: QuickDraft): SettlementResult {
   return calculateSettlement({
     members: draft.members.map((member, index) => ({ memberId: member.id, isHost: index === 0 })),
@@ -354,7 +356,7 @@ export function settleDraft(draft: QuickDraft): SettlementResult {
       split: engineSplit(expense.split),
     })),
     transfers: [],
-    rounding: { unit: draft.roundingUnit, mode: 'nearest' },
+    rounding: { unit: draft.roundingUnit, mode: draft.roundingMode },
     planMode: transferMode(draft),
   });
 }
@@ -408,7 +410,7 @@ export function planPromotion(
       mode: 'quick',
       members: draft.members.map((member) => ({ member_id: member.id, name: member.name })),
       rounding_unit: draft.roundingUnit,
-      rounding_mode: 'nearest',
+      rounding_mode: draft.roundingMode,
       transfer_mode: transferMode(draft),
       require_expense_approval: defaults.requireApproval,
     },

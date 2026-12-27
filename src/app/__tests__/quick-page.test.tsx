@@ -118,4 +118,29 @@ describe('빠른 정산 화면', () => {
     expect(screen.getByRole('button', { name: '민수 빼기' })).toBeTruthy();
     expect(alert()).toBe('같은 이름이 이미 있어요.');
   });
+
+  it('계산 방식을 직접 바꾸면 고른 값과 직접 바꿨다는 표시를 남긴다', () => {
+    render(
+      <MemoryRouter>
+        <QuickPage />
+      </MemoryRouter>,
+    );
+    click('바로 시작');
+    const draft = () => useQuickStore.getState().draft;
+    for (const choose of [
+      () => click('1000원'),
+      () => click('내림'),
+      () => fireEvent.click(screen.getByRole('switch', { name: /^송금 횟수 줄이기/ })),
+    ]) {
+      useQuickStore.setState(({ draft }) => ({ draft: { ...draft, settingsTouched: false } }));
+      choose();
+      expect(draft().settingsTouched).toBe(true);
+    }
+    expect(draft()).toMatchObject({
+      roundingUnit: 1000,
+      roundingMode: 'floor',
+      mergeTransfers: true,
+    });
+    expect(screen.getByText(/^1000원 미만 자투리를 내려요/)).toBeTruthy();
+  });
 });

@@ -60,9 +60,6 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
         ]}
         onChange={(roundingUnit) => change({ roundingUnit })}
       />
-      {value.roundingUnit === 1000 && (
-        <p className="text-sm text-sub">빠른 정산에는 100원까지 적용해요.</p>
-      )}
       <Segmented
         label="금액 맞춤 방식"
         value={value.roundingMode}

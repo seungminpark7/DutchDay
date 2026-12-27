@@ -25,8 +25,10 @@ export interface QuickState {
   attempt(change: (draft: QuickDraft) => Result<QuickDraft>): string | null;
   reset(): void;
   /**
-   * 새 방 기본 설정이 바뀌었다. 아직 아무것도 넣지 않은 초안에만 반영한다.
-   * previousName 은 바뀌기 전의 내 기본 이름이다. 직접 고친 이름은 덮지 않는다.
+   * 새 방 기본 설정이 바뀌었다. 저장을 시작한 초안은 그대로 둔다.
+   * 계산 방식은 화면에서 직접 바꾸지 않은 초안이면 진행 중이어도 따른다.
+   * 이름은 아직 아무것도 넣지 않은 초안에만 반영한다. previousName 은 바뀌기 전의 내 기본 이름이며,
+   * 직접 고친 이름은 덮지 않는다.
    */
   applyDefaults(previousName?: string): void;
   cancelPublish(): void;
@@ -47,6 +49,15 @@ export function createQuickStore(deps: QuickDependencies) {
     };
     let inFlight: Promise<Result<string>> | null = null;
     const fresh = (): QuickDraft => createDraft(loadRoomDefaults(deps.storage));
+    /** 저장을 시작하지 않았고 계산 방식을 직접 바꾸지 않았으면 지금의 기본 설정을 따른다. */
+    const followDefaults = (draft: QuickDraft): QuickDraft =>
+      draft.pending || draft.settingsTouched === true
+        ? draft
+        : { ...draft, ...quickDefaults(loadRoomDefaults(deps.storage)) };
+    const restore = (): QuickDraft => {
+      const saved = loadDraft(deps.storage);
+      return saved ? followDefaults(saved) : fresh();
+    };
 
     const run = async (title: string): Promise<Result<string>> => {
       let draft = get().draft;
@@ -73,7 +84,7 @@ export function createQuickStore(deps: QuickDependencies) {
     };
 
     return {
-      draft: loadDraft(deps.storage) ?? fresh(),
+      draft: restore(),
       publishing: false,
       update(change) {
         if (!get().draft.pending) commit(change(get().draft));
@@ -90,12 +101,15 @@ export function createQuickStore(deps: QuickDependencies) {
       },
       applyDefaults(previousName) {
         const { draft } = get();
-        if (draft.pending || draft.expenses.length > 0 || draft.members.length > 1) return;
+        if (draft.pending) return;
+        const empty = draft.expenses.length === 0 && draft.members.length === 1;
         const defaults = loadRoomDefaults(deps.storage);
         const members = draft.members.map((member) =>
-          member.name === previousName ? { ...member, name: myDefaultName(defaults) } : member,
+          empty && member.name === previousName
+            ? { ...member, name: myDefaultName(defaults) }
+            : member,
         );
-        commit({ ...draft, members, ...quickDefaults(defaults) });
+        commit(followDefaults({ ...draft, members }));
       },
       cancelPublish() {
         if (!get().publishing) commit(renewIdentity(get().draft));
