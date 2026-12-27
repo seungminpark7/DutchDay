@@ -15,7 +15,7 @@ import {
 } from '../quick';
 import type { ExpenseForm, QuickDraft, Result } from '../quick';
 import { loadDraft, saveDraft } from '../quick-storage';
-import { createJsonStorage } from '../storage';
+import { createJsonStorage, STORAGE_KEYS } from '../storage';
 import { buildSummaryText } from '../summary';
 import { memoryStore } from './memory';
 
@@ -80,6 +80,68 @@ describe('빠른 정산 로컬 계산', () => {
     expect(nets(draft).map((net) => Math.abs(net % 100))).toEqual([0, 0, 0]);
     expect(settleDraft({ ...draft, mergeTransfers: true }).plan.algorithm).toBe('subset-dp');
     expect(settleDraft(draft).plan.algorithm).toBe('hub');
+  });
+
+  it.each([
+    ['nearest', [5000, -3000, -2000]],
+    ['floor', [6000, -3000, -3000]],
+    ['ceil', [4000, -2000, -2000]],
+  ] as const)('1000원 단위 %s 로 계산하고 공유 방에 그대로 보낸다', (roundingMode, expected) => {
+    const base = withMembers('지영', '민수');
+    const [me = '', jiyoung = '', minsu = ''] = base.members.map(({ id }) => id);
+    const draft: QuickDraft = {
+      ...spend(base, {
+        amount: '10,000',
+        splitType: 'exact',
+        exact: { [me]: '5,200', [jiyoung]: '2,600', [minsu]: '2,200' },
+      }),
+      roundingUnit: 1000,
+      roundingMode,
+    };
+    expect(nets(draft)).toEqual(expected);
+    expect(settleDraft(draft).rounding.appliedUnit).toBe(1000);
+    expect(planPromotion(draft, '송년회').room.body).toMatchObject({
+      rounding_unit: 1000,
+      rounding_mode: roundingMode,
+      transfer_mode: 'hub',
+    });
+  });
+
+  it('계산 방식이 없던 저장은 반올림으로 되살리고, 모르는 값은 버린다', () => {
+    const backend = memoryStore();
+    const storage = createJsonStorage(backend);
+    const draft = spend(withMembers('지영'), { amount: '10,000' });
+    const legacy: Record<string, unknown> = { ...draft, roundingUnit: 100, mergeTransfers: true };
+    delete legacy.roundingMode;
+    storage.write(STORAGE_KEYS.quickDraft, legacy);
+    const restored = loadDraft(storage);
+    expect(restored).toMatchObject({
+      roundingUnit: 100,
+      roundingMode: 'nearest',
+      mergeTransfers: true,
+      members: draft.members,
+      expenses: draft.expenses,
+    });
+    expect(restored).not.toHaveProperty('settingsTouched');
+
+    storage.write(STORAGE_KEYS.quickDraft, {
+      ...draft,
+      roundingUnit: 5,
+      roundingMode: 'up',
+      settingsTouched: 'true',
+    });
+    const fixed = loadDraft(storage);
+    expect(fixed).toMatchObject({ roundingUnit: 1, roundingMode: 'nearest' });
+    expect(fixed).not.toHaveProperty('settingsTouched');
+
+    const chosen: QuickDraft = {
+      ...draft,
+      roundingUnit: 1000,
+      roundingMode: 'floor',
+      settingsTouched: true,
+    };
+    saveDraft(storage, chosen);
+    expect(loadDraft(storage)).toEqual(chosen);
   });
 
   it('지출을 고치면 ID 를 유지하고, 지울 수 있다', () => {

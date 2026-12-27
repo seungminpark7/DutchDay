@@ -116,8 +116,22 @@ describe('새 방 기본 설정', () => {
     expect(planPromotion(draft, '제주').room.body.require_expense_approval).toBe(false);
   });
 
-  it('빠른 정산의 새 초안은 단위를 100원까지만 따르고 송금 횟수 설정을 쓴다', () => {
-    expect(createDraft(CUSTOM)).toMatchObject({ roundingUnit: 100, mergeTransfers: true });
-    expect(createDraft()).toMatchObject({ roundingUnit: 1, mergeTransfers: false });
+  it('빠른 정산의 새 초안은 금액 맞춤 단위·방식과 송금 횟수 설정을 그대로 따른다', () => {
+    expect(createDraft(CUSTOM)).toMatchObject({
+      roundingUnit: 1000,
+      roundingMode: 'ceil',
+      mergeTransfers: true,
+    });
+    expect(createDraft()).toMatchObject({
+      roundingUnit: 1,
+      roundingMode: 'nearest',
+      mergeTransfers: false,
+    });
+    expect(createDraft(CUSTOM)).not.toHaveProperty('settingsTouched');
+    expect(planPromotion(createDraft(CUSTOM), '제주', CUSTOM).room.body).toMatchObject({
+      rounding_unit: 1000,
+      rounding_mode: 'ceil',
+      transfer_mode: 'min',
+    });
   });
 });

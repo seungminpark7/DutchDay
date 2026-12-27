@@ -22,6 +22,19 @@ function setup(backend = memoryStore()) {
   return { api, store, rooms, backend };
 }
 
+const CUSTOM = {
+  ...PLAIN_DEFAULTS,
+  roundingUnit: 1000,
+  roundingMode: 'floor',
+  mergeTransfers: true,
+  myName: '지영',
+} as const;
+const CUSTOM_CALC = { roundingUnit: 1000, roundingMode: 'floor', mergeTransfers: true } as const;
+const PLAIN_CALC = { roundingUnit: 1, roundingMode: 'nearest', mergeTransfers: false } as const;
+
+const saveDefaults = (backend: ReturnType<typeof memoryStore>) =>
+  createJsonStorage(backend).write(STORAGE_KEYS.roomDefaults, CUSTOM);
+
 function addExpense(store: ReturnType<typeof setup>['store']): void {
   store
     .getState()
@@ -97,6 +110,72 @@ describe('빠른 정산 스토어', () => {
       expect(api.createRoom.mock.calls[0]?.[2]).toMatchObject({ require_expense_approval: true });
     },
   );
+
+  it('기본 설정을 바꾸면 진행 중인 초안의 계산 방식도 따르고 이름은 두고, 그대로 저장한다', async () => {
+    const backend = memoryStore();
+    const { api, store } = setup(backend);
+    addExpense(store);
+    saveDefaults(backend);
+    store.getState().applyDefaults('나');
+    expect(store.getState().draft).toMatchObject(CUSTOM_CALC);
+    expect(store.getState().draft.members[0]?.name).toBe('나');
+    expect((await store.getState().publish('송년회')).ok).toBe(true);
+    expect(api.createRoom.mock.calls[0]?.[2]).toMatchObject({
+      rounding_unit: 1000,
+      rounding_mode: 'floor',
+      transfer_mode: 'min',
+    });
+  });
+
+  it('빈 초안은 계산 방식과 내 기본 이름을 함께 따른다', () => {
+    const backend = memoryStore();
+    const { store } = setup(backend);
+    saveDefaults(backend);
+    store.getState().applyDefaults('나');
+    expect(store.getState().draft).toMatchObject(CUSTOM_CALC);
+    expect(store.getState().draft.members[0]?.name).toBe('지영');
+  });
+
+  it('계산 방식을 직접 바꾼 초안은 기본 설정이 덮지 않는다. 다시 열어도 같다', () => {
+    const backend = memoryStore();
+    const { store } = setup(backend);
+    store
+      .getState()
+      .update((draft) => ({ ...draft, roundingUnit: 100, settingsTouched: true as const }));
+    addExpense(store);
+    saveDefaults(backend);
+    store.getState().applyDefaults('나');
+    const chosen = { ...PLAIN_CALC, roundingUnit: 100 };
+    expect(store.getState().draft).toMatchObject(chosen);
+    expect(setup(backend).store.getState().draft).toMatchObject(chosen);
+    // 새로 시작하면 다시 기본 설정을 따른다.
+    store.getState().reset();
+    expect(store.getState().draft).toMatchObject(CUSTOM_CALC);
+    expect(store.getState().draft.settingsTouched).toBeUndefined();
+  });
+
+  it('다시 열 때 손대지 않은 진행 중 초안에는 지금의 기본 설정을 쓴다', () => {
+    const backend = memoryStore();
+    addExpense(setup(backend).store);
+    saveDefaults(backend);
+    const { draft } = setup(backend).store.getState();
+    expect(draft).toMatchObject(CUSTOM_CALC);
+    expect(draft.members[0]?.name).toBe('나');
+    expect(draft.expenses).toHaveLength(1);
+  });
+
+  it('저장을 시작한 초안은 기본 설정이 바뀌어도 그대로다', async () => {
+    const backend = memoryStore();
+    const failed = setup(backend);
+    failed.api.createExpense.mockRejectedValueOnce(new ApiError(0, 'NETWORK', '연결 실패'));
+    addExpense(failed.store);
+    await failed.store.getState().publish('송년회');
+    const before = failed.store.getState().draft;
+    saveDefaults(backend);
+    failed.store.getState().applyDefaults('나');
+    expect(failed.store.getState().draft).toBe(before);
+    expect(setup(backend).store.getState().draft).toMatchObject(PLAIN_CALC);
+  });
 
   it('방 이름에 계좌번호 꼴이 있으면 보내지 않는다', async () => {
     const { api, store } = setup();

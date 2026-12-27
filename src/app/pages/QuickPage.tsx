@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { defaultQuickTitle } from '../../lib/format';
 import { myDefaultName } from '../../lib/quick';
+import type { QuickDraft } from '../../lib/quick';
 import { isPristine } from '../../lib/quick-setup';
 import { loadRoomDefaults } from '../../lib/room-defaults';
 import { ConfirmPanel } from '../components/Confirm';
@@ -20,6 +21,9 @@ import { ShareCard } from './quick/ShareCard';
 export function QuickPage() {
   const { draft, publishing, update, reset } = useQuickStore();
   const fallbackTitle = defaultQuickTitle(new Date());
+  /** 직접 바꾼 계산 방식은 새 방 기본 설정이 덮어쓰지 않는다. */
+  const choose = (patch: Partial<QuickDraft>) =>
+    update((current) => ({ ...current, ...patch, settingsTouched: true }));
   const [asking, setAsking] = useState(false);
   // 이어서 할 것이 있으면 묻지 않는다. 화면에서 친구를 모두 빼도 위저드로 돌아가지 않는다.
   const [setup, setSetup] = useState(() =>
@@ -70,16 +74,26 @@ export function QuickPage() {
                   { value: 1, label: '1원' },
                   { value: 10, label: '10원' },
                   { value: 100, label: '100원' },
+                  { value: 1000, label: '1000원' },
                 ]}
-                onChange={(roundingUnit) => update((current) => ({ ...current, roundingUnit }))}
+                onChange={(roundingUnit) => choose({ roundingUnit })}
               />
-              {/* 빠른 정산의 방식은 반올림으로 정해져 있다(lib/quick.ts). */}
-              <RoundingHint unit={draft.roundingUnit} mode="nearest" />
+              <Segmented
+                label="금액 맞춤 방식"
+                value={draft.roundingMode}
+                options={[
+                  { value: 'nearest', label: '반올림' },
+                  { value: 'floor', label: '내림' },
+                  { value: 'ceil', label: '올림' },
+                ]}
+                onChange={(roundingMode) => choose({ roundingMode })}
+              />
+              <RoundingHint unit={draft.roundingUnit} mode={draft.roundingMode} />
               <Switch
                 label="송금 횟수 줄이기"
                 description="켜면 친구끼리 직접 보내 송금 횟수를 줄여요. 끄면 총무 한 명에게 모아서 정산해요."
                 checked={draft.mergeTransfers}
-                onChange={(mergeTransfers) => update((current) => ({ ...current, mergeTransfers }))}
+                onChange={(mergeTransfers) => choose({ mergeTransfers })}
               />
             </Card>
           </fieldset>
