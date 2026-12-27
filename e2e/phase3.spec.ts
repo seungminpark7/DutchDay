@@ -48,7 +48,7 @@ test('단톡방 전체 메시지와 개인 메시지: 계좌는 켰을 때만 �
   for (const secret of [FAKE_ACCOUNT, LINK, 'key='])
     expect(await copied(page)).not.toContain(secret);
   expect(await copyMessage(page, personal)).toContain('민수 님 정산 내역');
-  expect(await copied(page)).toContain('→ 부담 10,000원 (지영 결제)');
+  expect(await copied(page)).toContain('- 저녁 10,000원\n  (전체 30,000원 · 3명 · 지영 결제)');
   expect(await copied(page)).not.toContain(FAKE_ACCOUNT);
   expect(sheetRequests).toHaveLength(0);
 

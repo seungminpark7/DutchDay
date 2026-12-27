@@ -84,9 +84,11 @@ describe('개인별 메시지', () => {
   it('참여한 지출의 근거와 보낼 돈만 담는다', () => {
     const text = buildPersonalMessage(view, BOB, { payInfo: null });
     expect(text).toContain('수진 님 정산 내역');
-    expect(text).toContain('- 12/21 저녁: 30,000원 · 3명\n  → 부담 10,000원 (지영 결제)');
+    expect(text).toContain(
+      '■ 함께한 지출 (1건)\n- 저녁 10,000원\n  (전체 30,000원 · 3명 · 지영 결제)',
+    );
     expect(text).not.toContain('택시');
-    expect(text).toContain('■ 정산 요약\n- 결제한 돈 0원\n- 총 부담 10,000원');
+    expect(text).toContain('■ 정산 요약\n- 사용한 돈 10,000원\n- 결제한 돈 0원\n\n');
     expect(text).toContain('■ 보낼 돈 10,000원\n- 지영 님: 10,000원');
     expect(text).not.toContain('민수');
     for (const secret of secrets) expect(text).not.toContain(secret);
@@ -99,8 +101,8 @@ describe('개인별 메시지', () => {
     );
     const receiver = buildPersonalMessage(view, HOST, { payInfo: PAY_INFO });
     expect(receiver).toContain('■ 받을 돈 24,500원\n- 민수 님: 14,500원\n- 수진 님: 10,000원');
-    expect(receiver).toContain('(지영 결제)');
-    expect(receiver).not.toMatch(/내가|내 몫|내 분담|에게/);
+    expect(receiver).toContain('· 지영 결제)');
+    expect(receiver).not.toMatch(/내가|내 몫|내 분담|에게|부담|→/);
     for (const secret of secrets) expect(receiver).not.toContain(secret);
   });
 
@@ -131,7 +133,7 @@ describe('개인별 메시지', () => {
       ],
     });
     expect(buildPersonalMessage(special, AMY, { payInfo: null })).toContain(
-      '환불 30,000원 · 1명\n  → 부담 -20,000원 (3,000 JPY, 2인분, 개인 부담 5,000원 포함, 지영 환불 수령)',
+      '- 저녁 -20,000원\n  (전체 환불 30,000원 · 1명 · 3,000 JPY · 2인분 · 따로 쓴 금액 5,000원 포함 · 지영 환불 수령)',
     );
   });
 
@@ -142,11 +144,114 @@ describe('개인별 메시지', () => {
       expenses: [{ ...base, shares: base.shares.filter((share) => share.member_id === AMY) }],
     });
     expect(buildPersonalMessage(others, HOST, { payInfo: null })).toContain(
-      '  → 부담 없음 (지영 결제)',
+      '■ 함께한 지출 (1건)\n- 저녁 참여 없음\n  (전체 30,000원 · 1명 · 지영 결제)',
     );
     expect(buildPersonalMessage(others, BOB, { payInfo: null })).toContain(
-      '■ 함께한 지출\n- 참여한 지출이 없어요\n\n■ 정산 요약',
+      '■ 함께한 지출\n- 참여한 지출이 없어요\n\n※',
     );
+  });
+});
+
+describe('지출 날짜 표시', () => {
+  const group = (target: typeof view) =>
+    buildGroupMessage(target, { includeItems: true, payInfo: null });
+  const personal = (target: typeof view, id: string) =>
+    buildPersonalMessage(target, id, { payInfo: null });
+  /** 저녁은 12월 21일 그대로 두고 택시만 25일로 옮긴다. */
+  const twoDays = sampleView({
+    expenses: view.expenses.map((item) =>
+      item.title === '택시' ? { ...item, expense_date: '2026-12-25' } : item,
+    ),
+  });
+
+  it('하루짜리 모임은 두 글 모두 날짜를 적지 않는다', () => {
+    expect(group(view)).toContain(
+      '■ 지출 내역\n- 저녁 30,000원 (지영 결제, 3명)\n- 택시 9,000원 (지영 결제, 2명)',
+    );
+    expect(personal(view, AMY)).toContain(
+      '■ 함께한 지출 (2건)\n- 저녁 10,000원\n  (전체 30,000원 · 3명 · 지영 결제)\n' +
+        '- 택시 4,500원\n  (전체 9,000원 · 2명 · 지영 결제)',
+    );
+    for (const text of [group(view), personal(view, AMY)]) expect(text).not.toMatch(/\d+\/\d+/);
+  });
+
+  it('이틀 이상이면 두 글 모두 지출 줄에 M/D 를 적는다', () => {
+    expect(group(twoDays)).toContain(
+      '■ 지출 내역\n- 12/21 저녁 30,000원 (지영 결제, 3명)\n- 12/25 택시 9,000원 (지영 결제, 2명)',
+    );
+    expect(personal(twoDays, AMY)).toContain(
+      '■ 함께한 지출 (2건)\n- 12/21 저녁 10,000원\n  (전체 30,000원 · 3명 · 지영 결제)\n' +
+        '- 12/25 택시 4,500원\n  (전체 9,000원 · 2명 · 지영 결제)',
+    );
+  });
+
+  it('개인 글은 그 글에 적는 지출의 날짜로 판단한다', () => {
+    expect(personal(twoDays, BOB)).toContain('■ 함께한 지출 (1건)\n- 저녁 10,000원\n');
+  });
+
+  it('승인 대기 지출의 날짜는 세지 않는다', () => {
+    const base = view.expenses[0];
+    if (!base) throw new Error('fixture');
+    const waiting = sampleView({
+      expenses: [
+        ...view.expenses,
+        { ...base, expense_date: '2026-12-25', approval_status: 'pending' as const },
+      ],
+    });
+    for (const text of [group(waiting), personal(waiting, AMY)]) {
+      expect(text).toContain('- 저녁 ');
+      expect(text).not.toMatch(/\d+\/\d+/);
+    }
+  });
+});
+
+describe('개인 메시지의 순서와 단위 맞춤', () => {
+  /** 100원 단위: 보낼 사람 한 명과 받을 사람 한 명의 순잔액을 바꾼다. */
+  const rounded = (patch: Record<string, { net_krw: number; raw_net_krw: number }>) =>
+    sampleView({
+      settlement: {
+        ...view.settlement,
+        applied_unit: 100,
+        balances: view.settlement.balances.map((row) => ({ ...row, ...patch[row.member_id] })),
+      },
+    });
+  const personal = (target: typeof view, id: string) =>
+    buildPersonalMessage(target, id, { payInfo: null });
+
+  it('결론, 정산 요약, 함께한 지출 순서이고 사용한 돈이 결제한 돈보다 위다', () => {
+    for (const [id, conclusion] of [
+      [AMY, '■ 보낼 돈'],
+      [HOST, '■ 받을 돈'],
+    ] as const) {
+      const text = personal(view, id);
+      const order = [
+        '정산 내역',
+        conclusion,
+        '■ 정산 요약',
+        '- 사용한 돈',
+        '- 결제한 돈',
+        '■ 함께한 지출',
+        '※',
+      ].map((part) => text.indexOf(part));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    }
+    const done = personal(locked, BOB);
+    expect(done.indexOf('■ 정산 결과')).toBeLessThan(done.indexOf('■ 정산 요약'));
+  });
+
+  it('보낼 사람은 보낼 돈이 늘면 +, 줄면 -', () => {
+    const more = rounded({ [AMY]: { raw_net_krw: -14467, net_krw: -14500 } });
+    expect(personal(more, AMY)).toContain('- 결제한 돈 0원\n- 단위 맞춤 +33원');
+    const less = rounded({ [AMY]: { raw_net_krw: -14533, net_krw: -14500 } });
+    expect(personal(less, AMY)).toContain('- 단위 맞춤 -33원');
+  });
+
+  it('받을 사람은 받을 돈이 늘면 +, 줄면 -', () => {
+    const more = rounded({ [HOST]: { raw_net_krw: 24467, net_krw: 24500 } });
+    expect(personal(more, HOST)).toContain('- 단위 맞춤 +33원');
+    const less = rounded({ [HOST]: { raw_net_krw: 24533, net_krw: 24500 } });
+    expect(personal(less, HOST)).toContain('- 단위 맞춤 -33원');
   });
 });
 
@@ -159,7 +264,7 @@ describe('환불과 승인 대기', () => {
     expect(buildGroupMessage(refund, { includeItems: true, payInfo: null })).toContain(
       '- 저녁 환불 30,000원 (지영 환불 수령, 3명)',
     );
-    expect(buildPersonalMessage(refund, HOST, { payInfo: null })).toContain('(지영 환불 수령)');
+    expect(buildPersonalMessage(refund, HOST, { payInfo: null })).toContain('· 지영 환불 수령)');
     const quick = buildSummaryText({
       title: '송년회',
       memberCount: 3,
@@ -186,7 +291,7 @@ describe('환불과 승인 대기', () => {
       '- 저녁 30,000원 (지영 외 1명 결제, 3명)',
     );
     expect(buildPersonalMessage(split, AMY, { payInfo: null })).toContain(
-      '지영 외 1명 결제, 결제한 금액 10,000원',
+      '지영 외 1명 결제 · 결제한 금액 10,000원',
     );
     expect(buildPersonalMessage(split, BOB, { payInfo: null })).not.toContain('결제한 금액');
   });
