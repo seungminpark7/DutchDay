@@ -1,6 +1,7 @@
 /** 금액 맞춤 설명, 단톡방 메시지의 계좌, 대표 계좌 연동, 확정 위치, 거절 확인. */
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
+import { createToken } from '../src/lib/ids';
 import {
   addExpense,
   allowClipboard,
@@ -15,9 +16,12 @@ import {
   openSettings,
   openTab,
   PAY_LINK,
+  sheetsSettled,
+  VERSION_HEADER,
   watchErrors,
   manageMember,
 } from './helpers';
+import type { Room } from './helpers';
 
 const CHECKBOX = '내 대표 계좌 함께 넣기 (국민 ···0000)';
 const QUICK_FILL = '대표 계좌 바로 넣기';
@@ -33,6 +37,24 @@ const saveAccount = (page: Page) =>
     },
     [FAKE_ACCOUNT, PAY_LINK],
   );
+
+/** 총무가 아닌 참여자의 계좌를 화면을 거치지 않고 등록한다. */
+async function registerMemberAccount(page: Page, room: Room, index: number): Promise<void> {
+  const headers = { ...VERSION_HEADER, 'X-Host-Key': room.hostKey };
+  const path = `/api/rooms/${room.roomId}`;
+  const view = (await (await page.request.get(path, { headers })).json()) as {
+    members: { member_id: string; version: number }[];
+  };
+  const member = view.members[index]!;
+  const reply = await page.request.patch(`${path}/members/${member.member_id}`, {
+    headers: { ...headers, 'X-Op-Id': createToken(), 'X-Base-Version': String(member.version) },
+    data: {
+      bank: { bank_name: '신한', account_no: FAKE_ACCOUNT, account_holder: '박민수' },
+      kakaopay_link: PAY_LINK,
+    },
+  });
+  expect(reply.status()).toBe(200);
+}
 
 /** 글이 한 줄에 그려졌는지. */
 async function expectOneLine(line: Locator): Promise<void> {
@@ -102,6 +124,43 @@ test('새 방: 대표 계좌가 기본으로 함께 저장되고, 끄면 저장�
   await me.getByRole('button', { name: QUICK_FILL }).click();
   await expect(me).toContainText('국민 ****0000 · 김지영 · 카카오페이');
   await expect(me.getByRole('button', { name: QUICK_FILL })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('새 방으로 복사: 내 대표 계좌만 새 총무에게 넣고, 끄면 넣지 않는다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await saveAccount(page);
+  // 원래 방의 총무에게는 계좌를 넣지 않고, 다른 참여자에게만 넣어 둔다.
+  const room = await createRoom(page, undefined, { withoutAccount: true });
+  await registerMemberAccount(page, room, 1);
+  await page.reload();
+  let settings = await openSettings(page);
+  await expect(await manageMember(settings, '민수')).toContainText('신한 ****0000 · 박민수');
+
+  const copy = async (include: boolean): Promise<void> => {
+    await expect(page.getByRole('tablist')).toBeVisible();
+    await expect(settings).toContainText('원래 방의 계좌, 카카오페이 링크');
+    const checkbox = settings.getByRole('checkbox', { name: CHECKBOX });
+    await expect(checkbox).toBeChecked();
+    if (!include) await checkbox.uncheck();
+    await expectCleanLayout(page, '방 설정 · 새 방으로 복사');
+    const before = page.url();
+    await settings.getByRole('button', { name: '새 방으로 복사' }).click();
+    await expect(page).not.toHaveURL(before);
+    await expect(page.getByRole('tablist')).toBeVisible();
+    await sheetsSettled(page);
+    settings = await openSettings(page);
+    const me = await manageMember(settings, '지영');
+    if (include) await expect(me).toContainText('국민 ****0000 · 김지영 · 카카오페이');
+    else await expect(me).toContainText('계좌 없음');
+    await expect(await manageMember(settings, '민수')).toContainText('계좌 없음');
+  };
+
+  await copy(true);
+  await page.goto(`/#/room/${room.roomId}`);
+  await page.reload();
+  settings = await openSettings(page);
+  await copy(false);
   expect(errors).toEqual([]);
 });
 

@@ -16,8 +16,10 @@ import { SettingsSheet } from '../pages/room/SettingsSheet';
 import { SettlementTab } from '../pages/room/SettlementTab';
 import { RoomDefaultsSheet } from '../pages/RoomDefaultsSheet';
 import { ShareCard } from '../pages/quick/ShareCard';
+import { ACCOUNT_NOT_SAVED } from '../messages';
 import { account, api, savedAccounts, storage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
+import * as toasts from '../toasts';
 
 const saveAccount = () =>
   savedAccounts.change((now) =>
@@ -227,6 +229,115 @@ describe('새 방에 대표 계좌 함께 넣기', () => {
       expect(calls.patchMember.mock.calls[0]?.[1]).toBe(me);
       expect(calls.patchMember.mock.calls[0]?.[4]).toEqual(ACCOUNT_BODY);
     }
+  });
+});
+
+describe('방 설정의 새 방으로 복사: 내 대표 계좌', () => {
+  const CHECKBOX = '내 대표 계좌 함께 넣기 (국민 ···0000)';
+  /** 원래 방에는 총무가 아닌 참여자의 계좌와 카카오페이 링크가 있다. */
+  const withOtherAccount = (): RoomView => {
+    const view = sampleView();
+    const [host, other, ...rest] = view.members;
+    const bank = { bank_name: '신한', account_no_masked: '••••0000', account_holder: '박민수' };
+    return { ...view, members: [host!, { ...other!, bank, has_kakaopay: true }, ...rest] };
+  };
+  const open = () =>
+    render(
+      <MemoryRouter>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <SettingsSheet
+                session={session(withOtherAccount())}
+                onClose={vi.fn()}
+                onPickName={vi.fn()}
+                onImport={vi.fn()}
+              />
+            }
+          />
+          <Route path="/room/:roomId" element={<p>방 화면</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  const stubApi = () => ({
+    createRoom: vi.spyOn(api, 'createRoom').mockResolvedValue(undefined as never),
+    createExpense: vi.spyOn(api, 'createExpense').mockResolvedValue(undefined as never),
+    patchMember: vi.spyOn(api, 'patchMember').mockResolvedValue(undefined as never),
+  });
+  /** 새 방 총무에게만 내 대표 계좌를 넣었는지. */
+  const expectHostAccount = (calls: ReturnType<typeof stubApi>) => {
+    const keys = calls.createRoom.mock.calls[0]?.[0];
+    const body = calls.createRoom.mock.calls[0]?.[2];
+    expect(calls.patchMember).toHaveBeenCalledExactlyOnceWith(
+      body?.room_id,
+      body?.members[0]?.member_id,
+      keys,
+      expect.objectContaining({ version: 1 }),
+      ACCOUNT_BODY,
+    );
+  };
+
+  it('체크박스가 기본으로 켜져 있고, 새 방 총무에게만 대표 계좌를 넣는다', async () => {
+    const calls = stubApi();
+    await saveAccount();
+    open();
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: CHECKBOX }).checked).toBe(true);
+    expect(screen.getByText(/원래 방의 계좌, 카카오페이 링크/)).toBeTruthy();
+    click('새 방으로 복사');
+    await screen.findByText('방 화면');
+    expectHostAccount(calls);
+    // 원래 방의 다른 참여자 계좌와 링크는 옮기지 않는다.
+    const body = calls.createRoom.mock.calls[0]?.[2];
+    expect(body?.members).toHaveLength(3);
+    expect(JSON.stringify(body)).not.toMatch(/bank|account|kakaopay|신한/);
+  });
+
+  it('끄면 새 방에 계좌를 보내지 않는다', async () => {
+    const calls = stubApi();
+    await saveAccount();
+    open();
+    fireEvent.click(screen.getByRole('checkbox', { name: CHECKBOX }));
+    click('새 방으로 복사');
+    await screen.findByText('방 화면');
+    expect(calls.createRoom).toHaveBeenCalledTimes(1);
+    expect(calls.patchMember).not.toHaveBeenCalled();
+  });
+
+  it('저장한 계좌가 없으면 체크박스가 없고 계좌를 보내지 않는다', async () => {
+    const calls = stubApi();
+    open();
+    expect(screen.queryByRole('checkbox', { name: /내 대표 계좌 함께 넣기/ })).toBeNull();
+    click('새 방으로 복사');
+    await screen.findByText('방 화면');
+    expect(calls.patchMember).not.toHaveBeenCalled();
+  });
+
+  it('중간에 끊긴 복사를 이어서 끝내도 총무 계좌를 넣는다', async () => {
+    const calls = stubApi();
+    calls.createExpense.mockRejectedValueOnce(new Error('offline'));
+    await saveAccount();
+    open();
+    fireEvent.click(screen.getByRole('switch', { name: /^지출 내역도 함께 복사/ }));
+    click('새 방으로 복사');
+    const resume = await screen.findByRole('button', { name: '이어서 복사' });
+    expect(calls.patchMember).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: CHECKBOX }).checked).toBe(true);
+    fireEvent.click(resume);
+    await screen.findByText('방 화면');
+    expect(calls.createRoom).toHaveBeenCalledTimes(1);
+    expectHostAccount(calls);
+  });
+
+  it('계좌를 넣지 못해도 알리고 새 방으로 들어간다', async () => {
+    const calls = stubApi();
+    calls.patchMember.mockRejectedValue(new Error('offline'));
+    const toast = vi.spyOn(toasts, 'showToast');
+    await saveAccount();
+    open();
+    click('새 방으로 복사');
+    await screen.findByText('방 화면');
+    expect(toast).toHaveBeenCalledExactlyOnceWith(ACCOUNT_NOT_SAVED);
   });
 });
 
@@ -477,6 +588,22 @@ describe('로그인 계좌를 받는 중', () => {
         render(
           <MemoryRouter>
             <ShareCard fallbackTitle="N빵" />
+          </MemoryRouter>,
+        );
+      },
+    ],
+    [
+      '방 설정의 새 방으로 복사',
+      '새 방으로 복사',
+      () => {
+        render(
+          <MemoryRouter>
+            <SettingsSheet
+              session={session()}
+              onClose={() => {}}
+              onPickName={() => {}}
+              onImport={() => {}}
+            />
           </MemoryRouter>,
         );
       },

@@ -15,14 +15,17 @@ import { MAX_MEMBERS } from '../../../lib/quick';
 import { reissueKeys } from '../../../lib/reissue';
 import type { ReissueTarget } from '../../../lib/reissue';
 import { activeMembers, isPending } from '../../../lib/room-view';
+import { putNewHostAccount } from '../../../lib/saved-account';
 import { textProblem, textProblemMessage, TITLE_MAX } from '../../../lib/text';
 import { ConfirmButton } from '../../components/Confirm';
 import { CopyButton } from '../../components/CopyButton';
+import { MyAccountCheckbox } from '../../components/MyAccountCheckbox';
 import { RoundingHint } from '../../components/RoundingHint';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, Segmented, Switch, TextInput } from '../../components/ui';
-import { useAccount, useRoomSave } from '../../hooks';
+import { useAccount, useMainAccount, useRoomSave } from '../../hooks';
 import { useGoHome } from '../../go-home';
+import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../../messages';
 import { leaveSheetHistory, replaceSheetUrl } from '../../sheet-history';
 import { api, appUrl, push, reissues, rooms, storage } from '../../services';
 import { showToast } from '../../toasts';
@@ -269,6 +272,8 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
   const [plan, setPlan] = useState<PublishPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { mine, waiting, failed } = useMainAccount();
+  const [withAccount, setWithAccount] = useState(true);
   const tooLarge = plan === null && cloneTooLarge(view, includeExpenses);
 
   const clone = async (): Promise<void> => {
@@ -282,6 +287,16 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
         current = progress;
         setPlan(progress);
       });
+      const host = current.room.body.members[0];
+      if (mine && withAccount && host) {
+        const { roomId, inviteKey, hostKey } = current;
+        // 방은 이미 만들어졌다. 계좌를 넣지 못해도 방으로 들어간다.
+        await putNewHostAccount(
+          api,
+          { roomId, inviteKey, hostKey, memberId: host.member_id },
+          mine,
+        ).catch(() => showToast(ACCOUNT_NOT_SAVED));
+      }
       await leaveSheetHistory();
       await navigate(`/room/${current.roomId}`);
     } catch (caught) {
@@ -294,8 +309,8 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
   return (
     <>
       <p className="text-sm text-sub">
-        같은 참여자와 설정으로 새 방을 만들어요. 계좌, 카카오페이 링크, 계좌 요청, 회비와 송금 기록,
-        승인 대기 지출은 옮기지 않아요.
+        같은 참여자와 설정으로 새 방을 만들어요. 원래 방의 계좌, 카카오페이 링크, 계좌 요청, 회비와
+        송금 기록, 승인 대기 지출은 옮기지 않아요.
       </p>
       {plan === null ? (
         <>
@@ -317,9 +332,15 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
           복사 {plan.done}/{publishSteps(plan)}
         </p>
       )}
+      {mine && (
+        <fieldset disabled={busy} className="min-w-0">
+          <MyAccountCheckbox account={mine} checked={withAccount} onChange={setWithAccount} />
+        </fieldset>
+      )}
+      {failed && <p className="text-sm text-sub">{ACCOUNT_LOAD_FAILED}</p>}
       <ErrorText>{tooLarge ? CLONE_TOO_LARGE : error}</ErrorText>
-      <Button disabled={busy || tooLarge} onClick={() => void clone()}>
-        {busy ? '복사 중…' : plan ? '이어서 복사' : '새 방으로 복사'}
+      <Button disabled={busy || tooLarge || waiting} onClick={() => void clone()}>
+        {busy ? '복사 중…' : waiting ? ACCOUNT_LOADING : plan ? '이어서 복사' : '새 방으로 복사'}
       </Button>
     </>
   );
