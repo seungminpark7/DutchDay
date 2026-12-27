@@ -108,6 +108,15 @@ export function footer({ expenses, settlement }: RoomView): string[] {
   ];
 }
 
+/** 메시지에 적는 지출의 날짜가 이틀 이상일 때만 지출 줄 앞에 'M/D '를 붙인다. */
+function datePrefix(expenses: readonly RoomExpense[]): (expense: RoomExpense) => string {
+  if (new Set(expenses.map((expense) => expense.expense_date)).size < 2) return () => '';
+  return ({ expense_date }) => {
+    const [, month, day] = expense_date.split('-').map(Number);
+    return `${month}/${day} `;
+  };
+}
+
 const join = (blocks: readonly (readonly string[])[]): string =>
   blocks
     .filter((block) => block.length > 0)
@@ -130,6 +139,7 @@ export function buildGroupMessage(
 ): string {
   const { members, settlement } = view;
   const expenses = approvedOf(view.expenses);
+  const dated = datePrefix(expenses);
   const name = (id: string): string => memberName(members, id);
   const lines = openLines(settlement.transfers);
   const recipients = [
@@ -157,7 +167,7 @@ export function buildGroupMessage(
           '■ 지출 내역',
           ...expenses.map((expense) =>
             expenseLine({
-              label: expenseLabel(expense),
+              label: `${dated(expense)}${expenseLabel(expense)}`,
               amountKrw: expense.amount_krw,
               payerName: payerNames(expense, members),
               participantCount: expense.shares.length,
@@ -169,41 +179,38 @@ export function buildGroupMessage(
   ]);
 }
 
-const shortDate = ({ expense_date }: RoomExpense): string => {
-  const [, month, day] = expense_date.split('-').map(Number);
-  return `${month}/${day}`;
-};
-
-/** 한 지출에서 부담액이 나온 근거. */
+/** 함께한 지출 한 건: 첫 줄은 이 사람의 금액, 둘째 줄은 그 금액이 나온 근거. */
 function basisLine(
   view: RoomView,
   memberId: string,
   { expense, shareKrw, paidKrw }: BreakdownItem,
+  date: string,
 ): string {
   const share = expense.shares.find((item) => item.member_id === memberId);
   const details = [
+    `전체 ${expense.amount_krw < 0 ? '환불 ' : ''}${formatWon(Math.abs(expense.amount_krw))}`,
+    `${expense.shares.length}명`,
     foreignLabel(expense),
     expense.split_type === 'exact' ? '직접 지정' : null,
     expense.split_type === 'weight' && share?.weight != null && share.weight !== ONE_PORTION
       ? portionLabel(share.weight)
       : null,
     share && share.deducted_amount !== 0
-      ? `개인 부담 ${formatWon(Math.abs(share.deducted_amount))} 포함`
+      ? `따로 쓴 금액 ${formatWon(Math.abs(share.deducted_amount))} 포함`
       : null,
     payerLabel(payerNames(expense, view.members), expense.amount_krw),
-    // 나눠 냈으면 이 사람이 낸 금액도 적어 아래의 '결제한 돈'과 맞춰 볼 수 있게 한다.
+    // 나눠 냈으면 이 사람이 낸 금액도 적어 위의 '결제한 돈'과 맞춰 볼 수 있게 한다.
     paidKrw !== null && expense.payers
       ? `${expense.amount_krw < 0 ? '환불받은 금액' : '결제한 금액'} ${formatWon(Math.abs(paidKrw))}`
       : null,
   ].filter((detail) => detail !== null);
-  const amount = `${expense.amount_krw < 0 ? '환불 ' : ''}${formatWon(Math.abs(expense.amount_krw))}`;
   return [
-    `- ${shortDate(expense)} ${expenseLabel(expense)}: ${amount} · ${expense.shares.length}명`,
-    `  → ${shareKrw === null ? '부담 없음' : `부담 ${formatWon(shareKrw)}`} (${details.join(', ')})`,
+    `- ${date}${expenseLabel(expense)} ${shareKrw === null ? '참여 없음' : formatWon(shareKrw)}`,
+    `  (${details.join(' · ')})`,
   ].join('\n');
 }
 
-/** 한 사람에게 보내는 글: 참여한 지출의 근거, 보낼·받을 금액, 입금 안내. */
+/** 한 사람에게 보내는 글: 보낼·받을 금액과 입금 안내를 먼저 적고, 요약과 참여한 지출을 뒤에 붙인다. */
 export function buildPersonalMessage(
   view: RoomView,
   memberId: string,
@@ -220,28 +227,14 @@ export function buildPersonalMessage(
     list.reduce((total, line) => total + line.remaining_krw, 0);
   const total = (label: string, list: readonly PlanLineView[]): string =>
     sum(list) > 0 ? `■ ${label} ${formatWon(sum(list))}` : `■ ${label} (확인 대기)`;
-  const adjusted = balance ? balance.net_krw - balance.raw_net_krw : 0;
+  // 단위 맞춤은 결론의 방향으로 적는다. 보낼 사람은 보낼 돈이, 받을 사람은 받을 돈이 늘면 +.
+  const adjusted = balance
+    ? (balance.net_krw < 0 ? -1 : 1) * (balance.net_krw - balance.raw_net_krw)
+    : 0;
+  const dated = datePrefix(items.map((item) => item.expense));
 
   return join([
     [...header(view), `${withHonorific(name(memberId))} 정산 내역`],
-    [
-      '■ 함께한 지출',
-      ...(items.length > 0
-        ? items.map((item) => basisLine(view, memberId, item))
-        : ['- 참여한 지출이 없어요']),
-    ],
-    balance
-      ? [
-          '■ 정산 요약',
-          `- 결제한 돈 ${formatWon(balance.paid_krw)}`,
-          `- 총 부담 ${formatWon(balance.share_krw)}`,
-          ...(balance.sent_krw > 0 ? [`- 이미 보낸 돈 ${formatWon(balance.sent_krw)}`] : []),
-          ...(balance.received_krw > 0
-            ? [`- 이미 받은 돈 ${formatWon(balance.received_krw)}`]
-            : []),
-          ...(adjusted !== 0 ? [`- 금액 맞춤 ${signedWon(adjusted)}`] : []),
-        ]
-      : [],
     outgoing.length > 0
       ? [
           total('보낼 돈', outgoing),
@@ -262,6 +255,24 @@ export function buildPersonalMessage(
         ]
       : [],
     outgoing.length === 0 && incoming.length === 0 ? ['■ 정산 결과', '- 주고받을 돈이 없어요'] : [],
+    balance
+      ? [
+          '■ 정산 요약',
+          `- 사용한 돈 ${formatWon(balance.share_krw)}`,
+          `- 결제한 돈 ${formatWon(balance.paid_krw)}`,
+          ...(balance.sent_krw > 0 ? [`- 이미 보낸 돈 ${formatWon(balance.sent_krw)}`] : []),
+          ...(balance.received_krw > 0
+            ? [`- 이미 받은 돈 ${formatWon(balance.received_krw)}`]
+            : []),
+          ...(adjusted !== 0 ? [`- 단위 맞춤 ${signedWon(adjusted)}`] : []),
+        ]
+      : [],
+    items.length > 0
+      ? [
+          `■ 함께한 지출 (${items.length}건)`,
+          ...items.map((item) => basisLine(view, memberId, item, dated(item.expense))),
+        ]
+      : ['■ 함께한 지출', '- 참여한 지출이 없어요'],
     footer(view),
   ]);
 }
