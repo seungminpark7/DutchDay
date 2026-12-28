@@ -366,6 +366,11 @@ export interface SyncedRoom {
   readonly visited_at: number;
 }
 
+/** 지운 방 보관함의 방 하나(removed-rooms.ts). */
+export interface SyncedRemovedRoom extends SyncedRoom {
+  readonly removed_at: number;
+}
+
 export interface SyncedAccount {
   readonly id: string;
   /** 적지 않았으면 빈 값. */
@@ -404,6 +409,11 @@ export interface SettingsPatch {
   readonly group_amounts?: boolean;
   /** null 이면 지운다. */
   readonly gemini_api_key?: string | null;
+  /** 지운 방 보관함. 넣고 뺄 것만 보내므로 다른 기기가 넣은 방은 남는다. */
+  readonly removed_rooms?: {
+    readonly put: readonly SyncedRemovedRoom[];
+    readonly drop: readonly string[];
+  };
 }
 
 /** version 은 저장할 때 base_version 으로 돌려보낸다. 0 은 저장한 적이 없다는 뜻이다. */
@@ -427,6 +437,8 @@ export interface AccountView {
     /** 저장한 적이 없으면 null. 이 항목이 생기기 전의 서버는 보내지 않는다. */
     readonly group_amounts?: boolean | null;
     readonly gemini_api_key: string | null;
+    /** 이 항목이 생기기 전의 서버는 보내지 않는다. */
+    readonly removed_rooms?: readonly SyncedRemovedRoom[];
     readonly unreadable: boolean;
   };
 }

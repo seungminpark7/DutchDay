@@ -18,4 +18,5 @@ export const toasts = {
   close: (): void => set(null),
 };
 
-export const showToast = (message: string): void => set({ message });
+export const showToast = (message: string, action?: Notice['action']): void =>
+  set({ message, ...(action && { action }) });

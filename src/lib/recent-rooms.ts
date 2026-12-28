@@ -1,3 +1,4 @@
+import type { SyncedRoom } from './api-types';
 import { createToken, isToken } from './ids';
 import type { RoomLink } from './links';
 import { isRecord, safeText, STORAGE_KEYS } from './storage';
@@ -20,7 +21,7 @@ export interface RecentRoom {
 export const MAX_RECENT_ROOMS = 30;
 
 /** 저장하는 필드를 하나씩 적는다. 여기 없는 값은 들어가지 않는다. */
-function toRecord(value: unknown): RecentRoom | null {
+export function toRecord(value: unknown): RecentRoom | null {
   if (!isRecord(value) || !isToken(value.roomId)) return null;
   const { roomId, inviteKey, hostKey, title, visitedAt, showKeyGuide, myMemberId, authorKey } =
     value;
@@ -35,6 +36,24 @@ function toRecord(value: unknown): RecentRoom | null {
     ...(isToken(authorKey) && { authorKey }),
   };
 }
+
+export const toSynced = (room: RecentRoom): SyncedRoom => ({
+  room_id: room.roomId,
+  title: room.title,
+  ...(room.inviteKey !== undefined && { invite_key: room.inviteKey }),
+  ...(room.hostKey !== undefined && { host_key: room.hostKey }),
+  ...(room.myMemberId !== undefined && { my_member_id: room.myMemberId }),
+  visited_at: room.visitedAt,
+});
+
+export const fromSynced = (room: SyncedRoom): RecentRoom => ({
+  roomId: room.room_id,
+  title: room.title,
+  ...(room.invite_key !== undefined && { inviteKey: room.invite_key }),
+  ...(room.host_key !== undefined && { hostKey: room.host_key }),
+  ...(room.my_member_id !== undefined && { myMemberId: room.my_member_id }),
+  visitedAt: room.visited_at,
+});
 
 /** 계정에 보낼 만한 변경인지. 같은 방을 다시 여는 것은 한 시간에 한 번만 센다. */
 const REVISIT_MS = 60 * 60 * 1000;
@@ -118,6 +137,11 @@ export function createRecentRooms(storage: JsonStorage, now: () => number = Date
       };
       save([merged, ...list().filter((item) => item.roomId !== room.roomId)]);
       if (worthSyncing(previous, merged)) onChange(room.roomId, 'saved');
+    },
+    /** 지운 방을 되돌린다. 연 시각도 그대로 두어 있던 자리로 돌아간다. */
+    restore(room: RecentRoom): void {
+      save([room, ...list().filter((item) => item.roomId !== room.roomId)]);
+      onChange(room.roomId, 'saved');
     },
     remove(roomId: string): void {
       save(list().filter((room) => room.roomId !== roomId));

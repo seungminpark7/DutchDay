@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Toast, TOAST_MS } from '../components/Toast';
+import { Toast, TOAST_ACTION_MS, TOAST_MS } from '../components/Toast';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -43,4 +43,15 @@ it('확인이 필요한 안내는 남고, 닫기 버튼으로 닫는다', () => 
   expect(onClose).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '안내 닫기' }));
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it('할 일이 있는 안내는 더 오래 남고, 누르면 닫은 뒤에 한 번 실행한다', () => {
+  const calls: string[] = [];
+  const action = { label: '되돌리기', run: () => calls.push('run') };
+  const props = { notice: { message: '지웠어요.', action }, onClose: () => calls.push('close') };
+  render(<Toast {...props} />);
+  pass(TOAST_ACTION_MS - 1);
+  expect(calls).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+  expect(calls).toEqual(['close', 'run']);
 });

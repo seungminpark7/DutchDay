@@ -27,7 +27,7 @@ import { useAccount, useMainAccount, useRoomSave } from '../../hooks';
 import { useGoHome } from '../../go-home';
 import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../../messages';
 import { leaveSheetHistory, replaceSheetUrl } from '../../sheet-history';
-import { api, appUrl, push, reissues, rooms, storage } from '../../services';
+import { account, api, appUrl, push, reissues, rooms, storage } from '../../services';
 import { showToast } from '../../toasts';
 import { AccountRequestSheet } from './AccountRequestSheet';
 import { MemberSettings } from './MemberSettings';
@@ -366,6 +366,8 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
     }
     void push.roomDeleted(roomId);
     rooms.remove(roomId);
+    // 서버에서 지운 방은 보관함에도 남기지 않는다.
+    account.purgeRemoved(roomId);
     reissues.remove(roomId);
     createExpenseDrafts(storage, roomId).clearAll();
     showToast('방을 삭제했어요.');

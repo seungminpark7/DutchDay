@@ -320,7 +320,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 | `DELETE /rooms/:roomId` | 예 | 목록에서만 뺀다. 방은 그대로다 |
 | `PUT /saved-accounts` | 예 | `base_version, accounts`(최대 5개, 대표 1개). 통째로 바꾼다. 버전이 다르면 409 |
 | `PUT /people` | 예 | `base_version, names`(최대 100명), `groups[{name, members}]`(최대 30개, `members`는 `names`의 번호) |
-| `PUT /settings` | 예 | `room_defaults{rounding_unit, rounding_mode, merge_transfers, require_approval, my_name}`, `gemini_api_key`(`null`이면 삭제) 중 보낸 것만 바꾼다. 나중에 저장한 것이 이긴다 |
+| `PUT /settings` | 예 | `room_defaults{rounding_unit, rounding_mode, merge_transfers, require_approval, my_name}`, `gemini_api_key`(`null`이면 삭제), `removed_rooms{put, drop}` 중 보낸 것만 바꾼다. 나중에 저장한 것이 이긴다. `removed_rooms`는 방마다 합친다(§12.5) |
 
 ### 12.1 계정과 비밀번호
 
@@ -356,6 +356,19 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 - 로그인한 동안 계좌, 자주 쓰는 참여자, 내 Gemini API 키는 메모리에만 두고 localStorage에 쓰지 않는다(`src/lib/preset-store.ts`). 로그인하지 않았으면 계좌와 참여자는 localStorage에만 두고, API 키는 두지 않는다(`accountOnly`). 로그아웃하거나 다른 탭에서 로그아웃한 화면에 돌아오면 메모리의 값을 잊는다.
 - 새 방 기본 설정은 연결 없이도 써야 하므로 로그인한 동안 `dutchday:account-defaults:v1`에 따로 적고, 바뀐 표시를 남겨 보낸다. 로그아웃하면 지우고 이 기기의 설정으로 돌아간다. 계정에 저장한 적이 없으면 이 기기의 설정을 그대로 쓰되, 합치기를 고르거나 설정을 바꾸기 전에는 보내지 않는다.
 - '로그아웃하고 이 기기 데이터 지우기'는 밀린 변경을 모두 보낸 뒤에 지운다. 연결이 없으면 '이 기기 데이터 지금 지우기'로 바로 지울 수 있고, 연결되면 서버의 세션을 끝낸다.
+
+### 12.5 지운 방 보관함
+
+최근 정산 방에서 지운 방을 30일 동안, 최대 30개까지 두었다가 되돌린다(`src/lib/removed-rooms.ts`). 넘치면 오래전에 지운 것부터 버린다. 마이그레이션은 없고 `CLIENT_VERSION`도 바꾸지 않았다.
+
+- **비로그인과 합치지 않은 방(`held`)**: 이 기기의 `dutchday:removed-rooms:v1`에만 둔다. 되돌려도 계정에 보내지 않으며, 합치기를 고르면 계정으로 옮긴다.
+- **로그인**: `user_people` 암호문의 `settings.removed_rooms`에 넣는다. 항목은 `rooms`와 같은 필드에 `removed_at`을 더한 것이고, 서버의 지금 시각을 넘는 `removed_at`은 지금으로 줄인다. 연결 없이도 되돌릴 수 있게 `dutchday:account-removed-rooms:v1`에 함께 적고, 로그아웃·세션 만료·계정 삭제 때 지운다. 세션이 끝날 때까지 계정에 보내지 못한 방만 이 기기의 보관함으로 옮긴다(키가 거기에만 있다). 계정을 삭제할 때는 그것도 지운다.
+- `PUT /settings`의 `removed_rooms`는 `put`(최대 30개)과 `drop`(방 ID, 최대 100개)만 받아 합치므로 두 기기가 동시에 지워도 둘 다 남는다. 같은 방이면 늦게 지운 값을 쓰고, 빠진 키는 먼저 것에서 채운다. 화면은 넣기 → 방 목록 → 빼기 순서로 보내, 도중에 끊겨도 방 키가 계정의 목록과 보관함 가운데 한 곳에는 남게 한다.
+- 기간이 지난 방은 이 기기에서는 읽거나 저장할 때, 계정에서는 `GET`이나 `PUT /settings` 때 암호문에서도 지운다. 암호문이라 만료 정리(Cron)는 볼 수 없다. 그래서 30일 넘게 한 번도 열지 않은 계정에는 다음에 열 때까지 암호문으로 남는다.
+- 이 기기에서 올린 지출의 키(`authorKey`)는 이 기기의 보관함에만 두고 계정에 보내지 않는다.
+- 목록에 다시 들어온 방은 보관함에서 숨긴다. 다만 목록에는 총무 키가 없고 보관함에 있으면 보여 주어 되찾게 한다. 최근 방이 30개로 가득 차면 다른 방을 밀어내지 않도록 되돌리지 않고 알린다.
+- `방 즉시 삭제`한 방은 보관함에 넣지 않고, 들어 있던 것도 뺀다. 다른 계정의 보관함에 있던 방은 그대로 남고 되돌려도 열리지 않는다.
+- 방을 지우면 이 기기의 알림도 끈다. 홈의 `되돌리기`는 알림을 다시 켜고, 보관함의 `복구`는 켜지 않는다.
 
 ## 13. 참여자 계좌 요청과 총무 승인 (마이그레이션 0008)
 

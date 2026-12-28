@@ -1,0 +1,108 @@
+/** 최근 정산 방에서 지운 방을 되돌리거나 아주 지운다. 보관 규칙은 src/lib/removed-rooms.ts 에 있다. */
+import { useState } from 'react';
+import { MAX_RECENT_ROOMS } from '../../lib/recent-rooms';
+import { daysLeft, REMOVED_ROOM_DAYS } from '../../lib/removed-rooms';
+import type { RemovedRoom } from '../../lib/removed-rooms';
+import { ConfirmButton } from '../components/Confirm';
+import { Sheet } from '../components/Sheet';
+import { Button } from '../components/ui';
+import { useAccount } from '../hooks';
+import { account } from '../services';
+import { showToast } from '../toasts';
+
+/** 홈의 '되돌리기'와 보관함의 '복구'가 함께 쓴다. */
+export function restoreRoom(roomId: string): void {
+  const result = account.restoreRoom(roomId);
+  showToast(
+    result === 'restored'
+      ? '최근 정산 방으로 되돌렸어요.'
+      : result === 'full'
+        ? `최근 정산 방이 ${MAX_RECENT_ROOMS}개로 가득 찼어요. 목록에서 방을 지운 뒤 복구해 주세요.`
+        : '보관함에 없는 방이에요.',
+  );
+}
+
+function RemovedRoomRow({ room, now }: { room: RemovedRoom; now: number }) {
+  const [asking, setAsking] = useState(false);
+  const name = room.title || '이름을 아직 못 불러온 방';
+  const removed = new Date(room.removedAt);
+  return (
+    <li
+      aria-label={name}
+      className="flex flex-col gap-2 rounded-xl border border-line bg-card p-3 text-left"
+    >
+      <div className="min-w-0">
+        <p className="truncate font-semibold">{name}</p>
+        <p className="flex items-center gap-1.5 text-xs text-sub">
+          {removed.getMonth() + 1}월 {removed.getDate()}일 삭제 · {daysLeft(room, now)}일 남음
+          {room.hostKey && (
+            <span className="shrink-0 rounded-full bg-page px-2 py-0.5 font-semibold text-accent">
+              총무
+            </span>
+          )}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {!asking && (
+          <Button aria-label={`${name} 복구`} onClick={() => restoreRoom(room.roomId)}>
+            복구
+          </Button>
+        )}
+        <ConfirmButton
+          variant="danger"
+          aria-label={`${name} 영구 삭제`}
+          question={
+            room.hostKey
+              ? '보관함에서 영구 삭제할까요? 방은 남지만, 총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.'
+              : '보관함에서 영구 삭제할까요? 방은 남지만, 다시 들어오려면 초대 링크가 필요해요.'
+          }
+          confirmLabel="영구 삭제하기"
+          onAsking={setAsking}
+          onConfirm={() => {
+            account.purgeRemoved(room.roomId);
+            showToast('보관함에서 영구 삭제했어요.');
+          }}
+        >
+          영구 삭제
+        </ConfirmButton>
+      </div>
+    </li>
+  );
+}
+
+export function RemovedRoomsSheet({ onClose }: { onClose: () => void }) {
+  // 보관함이나 계정이 바뀌면 다시 그린다.
+  useAccount();
+  const [now] = useState(() => Date.now());
+  const list = account.listRemoved();
+  return (
+    <Sheet title="지운 방 보관함" onClose={onClose}>
+      <p className="text-sm text-sub">
+        목록에서 지운 방은 {REMOVED_ROOM_DAYS}일간 보관돼요. 서버에서 삭제·만료된 방은 복구해도
+        열리지 않아요.
+      </p>
+      {list.length === 0 ? (
+        <p className="py-4 text-center font-semibold text-sub">보관 중인 방이 없어요.</p>
+      ) : (
+        <>
+          <ul aria-label="지운 방" className="flex flex-col gap-2">
+            {list.map((room) => (
+              <RemovedRoomRow key={room.roomId} room={room} now={now} />
+            ))}
+          </ul>
+          <ConfirmButton
+            variant="danger"
+            question={`보관함의 방 ${list.length}개를 모두 영구 삭제할까요? 따로 보관하지 않은 총무 링크와 초대 링크는 되찾을 수 없어요.`}
+            confirmLabel="모두 영구 삭제"
+            onConfirm={() => {
+              account.emptyRemoved();
+              showToast('보관함을 비웠어요.');
+            }}
+          >
+            전체 비우기
+          </ConfirmButton>
+        </>
+      )}
+    </Sheet>
+  );
+}

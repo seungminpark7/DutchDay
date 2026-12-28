@@ -24,6 +24,8 @@ export const SESSION_TTL_MS = 90 * DAY_MS;
 export const MAX_SESSIONS = 20;
 /** 한 계정에 동기화하는 방 수. 화면의 최근 목록(30개)보다 넉넉하다. */
 export const MAX_USER_ROOMS = 100;
+/** 지운 방 보관함에서 한 번에 빼는 방 수. 보관 기간과 개수는 src/lib/removed-rooms.ts 와 함께 쓴다. */
+export const MAX_REMOVED_DROPS = 100;
 /**
  * 비밀번호·복구 코드 시도 상한. 접속 주소는 IPv6 이면 /64 대역이다(client.ts). 넘으면 첫 시도부터
  * 15분이 지날 때까지 막는다.

@@ -8,6 +8,7 @@ import { loadGrouping } from '../group-preference';
 import { createPeople, saveGroup } from '../people';
 import { MAX_SAVED_ACCOUNTS } from '../preset-limits';
 import { MAX_RECENT_ROOMS, createRecentRooms } from '../recent-rooms';
+import { MAX_REMOVED_ROOMS, REMOVED_ROOM_TTL_MS } from '../removed-rooms';
 import { loadRoomDefaults, PLAIN_DEFAULTS, saveRoomDefaults } from '../room-defaults';
 import { createSavedAccounts, putAccount, removeAccount } from '../saved-account';
 import { createJsonStorage, STORAGE_KEYS } from '../storage';
@@ -36,6 +37,8 @@ class Server {
   unreadableRooms: string[] = [];
   /** 이 방들은 저장하지 않는다(맞는 키가 없는 방). */
   refused = new Set<string>();
+  /** 지운 방 보관함이 생기기 전의 서버. */
+  outdated = false;
   /** 다음 요청부터 이 오류로 답한다. */
   failure: ApiError | null = null;
   calls: string[] = [];
@@ -113,12 +116,20 @@ function device(server: Server, clock = { now: 1000 }) {
         server.people = { version, ...people, unreadable: false };
         return { version };
       }),
-    putSettings: (patch) =>
+    putSettings: ({ removed_rooms: removed, ...patch }) =>
       call('putSettings', () => {
         const old = server.settings;
         const version = (old?.version ?? 0) + 1;
         const empty = { room_defaults: null, gemini_api_key: null, unreadable: false };
-        server.settings = { ...empty, ...old, ...patch, version };
+        server.settings = { ...empty, removed_rooms: [], ...old, ...patch, version };
+        if (removed) {
+          // 이 항목이 생기기 전의 서버는 모르는 항목을 거절한다.
+          if (server.outdated) throw new ApiError(400, 'INVALID_INPUT', '');
+          const list = new Map(server.settings.removed_rooms?.map((room) => [room.room_id, room]));
+          for (const id of removed.drop) list.delete(id);
+          for (const room of removed.put) list.set(room.room_id, room);
+          server.settings = { ...server.settings, removed_rooms: [...list.values()] };
+        }
         return { version };
       }),
   };
@@ -903,5 +914,244 @@ describe('새 방 기본 설정과 내 API 키', () => {
     expect(phone.backend.data.size).toBe(0);
     expect(phone.ownKey()).toBe('');
     expect(phone.defaults()).toEqual(PLAIN_DEFAULTS);
+  });
+});
+
+describe('지운 방 보관함', () => {
+  const HOST = token('host');
+  const kept = (phone: ReturnType<typeof device>): string[] => ids(phone.sync.listRemoved());
+  const onServer = (server: Server): string[] =>
+    (server.settings?.removed_rooms ?? []).map((room) => room.room_id);
+  const add = (phone: ReturnType<typeof device>, roomId = A, title = '제주'): void =>
+    phone.rooms.remember({ roomId, inviteKey: KEY, hostKey: HOST, title, myMemberId: token('me') });
+
+  it('비로그인: 옮기고 되돌리면 권한·이름·내 지출 키·자리가 그대로다. 요청하지 않는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    add(phone);
+    phone.clock.now += 10;
+    phone.rooms.remember({ roomId: B, inviteKey: KEY, title: '회식' });
+    const before = phone.rooms.list();
+    phone.sync.removeRoom(A);
+    expect([ids(phone.rooms.list()), kept(phone)]).toEqual([[B], [A]]);
+    expect(phone.sync.listRemoved()[0]).toMatchObject({
+      title: '제주',
+      inviteKey: KEY,
+      hostKey: HOST,
+      removedAt: phone.clock.now,
+    });
+    expect(phone.sync.restoreRoom(A)).toBe('restored');
+    expect(phone.rooms.list()).toEqual(before);
+    expect(kept(phone)).toEqual([]);
+    expect(phone.sync.restoreRoom(A)).toBe('missing');
+    await settled();
+    expect(server.calls).toEqual([]);
+  });
+
+  it('비로그인: 영구 삭제와 전체 비우기는 키를 기기에 남기지 않는다', () => {
+    const phone = device(new Server());
+    for (const id of [A, B, C]) {
+      add(phone, id);
+      phone.sync.removeRoom(id);
+    }
+    phone.sync.purgeRemoved(B);
+    expect(kept(phone).sort()).toEqual([A, C].sort());
+    phone.sync.emptyRemoved();
+    expect(kept(phone)).toEqual([]);
+    expect(phone.backend.dump()).not.toContain(HOST);
+  });
+
+  it('30일이 지나면 사라지고, 30개를 넘으면 오래전에 지운 방부터 사라진다', () => {
+    const phone = device(new Server());
+    for (let index = 0; index <= MAX_REMOVED_ROOMS; index += 1) {
+      phone.clock.now += 1;
+      add(phone, token(`many${index}`));
+      phone.sync.removeRoom(token(`many${index}`));
+    }
+    expect(kept(phone)).toHaveLength(MAX_REMOVED_ROOMS);
+    expect(kept(phone)).not.toContain(token('many0'));
+    phone.clock.now += REMOVED_ROOM_TTL_MS;
+    expect(kept(phone)).toEqual([]);
+  });
+
+  it('최근 방이 가득 차면 다른 방을 밀어내지 않고 보관함에 남긴다', () => {
+    const phone = device(new Server());
+    add(phone);
+    phone.sync.removeRoom(A);
+    for (let index = 0; index < MAX_RECENT_ROOMS; index += 1) add(phone, token(`full${index}`));
+    expect(phone.sync.restoreRoom(A)).toBe('full');
+    expect(kept(phone)).toEqual([A]);
+    expect(phone.rooms.list()).toHaveLength(MAX_RECENT_ROOMS);
+  });
+
+  it('초대 링크로 다시 들어온 방은 총무 키를 잃지 않게 보관함에 남고, 총무로 들어오면 숨긴다', () => {
+    const phone = device(new Server());
+    add(phone);
+    phone.sync.removeRoom(A);
+    phone.rooms.remember({ roomId: A, inviteKey: token('new-invite') });
+    expect(kept(phone)).toEqual([A]);
+    expect(phone.sync.restoreRoom(A)).toBe('restored');
+    // 지금 목록의 초대 키가 더 새것이다.
+    expect(phone.rooms.get(A)).toMatchObject({ hostKey: HOST, inviteKey: token('new-invite') });
+    phone.sync.removeRoom(A);
+    add(phone);
+    expect(kept(phone)).toEqual([]);
+  });
+
+  it('로그인: 다른 기기의 보관함으로 이어지고, 거기서 되돌리면 총무 권한까지 돌아온다', async () => {
+    const server = new Server();
+    const [phone, laptop] = [device(server), device(server)];
+    add(phone);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    await laptop.sync.signIn('jiyoung', PASSWORD, false);
+    const authorKey = phone.rooms.get(A)?.authorKey;
+    phone.sync.removeRoom(A);
+    await settled();
+    expect([[...server.rooms.keys()], onServer(server)]).toEqual([[], [A]]);
+    // 이 기기에서 올린 지출의 키는 계정에 보내지 않는다.
+    expect(JSON.stringify(server.view())).not.toContain(authorKey);
+    expect(phone.sync.getSnapshot().waiting).toBe(false);
+
+    await laptop.sync.sync();
+    expect([ids(laptop.rooms.list()), kept(laptop)]).toEqual([[], [A]]);
+    expect(laptop.sync.restoreRoom(A)).toBe('restored');
+    await settled();
+    expect([[...server.rooms.keys()], onServer(server)]).toEqual([[A], []]);
+
+    await phone.sync.sync();
+    expect(kept(phone)).toEqual([]);
+    expect(phone.rooms.get(A)).toMatchObject({ hostKey: HOST, inviteKey: KEY, authorKey });
+  });
+
+  it('로그인: 영구 삭제와 전체 비우기는 다른 기기에서도 사라진다', async () => {
+    const server = new Server();
+    const [phone, laptop] = [device(server), device(server)];
+    for (const id of [A, B, C]) add(phone, id);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    await laptop.sync.signIn('jiyoung', PASSWORD, false);
+    for (const id of [A, B, C]) phone.sync.removeRoom(id);
+    await settled();
+    await laptop.sync.sync();
+    expect(kept(laptop)).toHaveLength(3);
+    phone.sync.purgeRemoved(A);
+    await settled();
+    expect(onServer(server).sort()).toEqual([B, C].sort());
+    laptop.sync.emptyRemoved();
+    await settled();
+    expect(onServer(server)).toEqual([]);
+    await phone.sync.sync();
+    expect(kept(phone)).toEqual([]);
+    expect(phone.backend.dump()).not.toContain(HOST);
+  });
+
+  it('연결이 끊긴 동안 지운 방은 다시 보내고, 그사이 받은 목록이 되돌리지 않는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    add(phone);
+    add(phone, B);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    phone.sync.removeRoom(B);
+    await settled();
+    server.failure = OFFLINE;
+    phone.sync.removeRoom(A);
+    phone.sync.purgeRemoved(B);
+    await settled();
+    expect([kept(phone), onServer(server)]).toEqual([[A], [B]]);
+    expect(phone.sync.getSnapshot().waiting).toBe(true);
+    server.failure = null;
+    await phone.sync.sync();
+    expect([kept(phone), onServer(server), ids(phone.rooms.list())]).toEqual([[A], [A], []]);
+    expect(phone.sync.getSnapshot().waiting).toBe(false);
+  });
+
+  it('지우자마자 되돌리면 계정의 목록에 남고 보관함에는 없다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    add(phone);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    phone.sync.removeRoom(A);
+    phone.sync.restoreRoom(A);
+    await settled();
+    await phone.sync.sync();
+    expect([[...server.rooms.keys()], onServer(server)]).toEqual([[A], []]);
+    expect([ids(phone.rooms.list()), kept(phone)]).toEqual([[A], []]);
+  });
+
+  it('로그아웃하면 계정의 보관함을 기기에 남기지 않고, 다시 로그인하면 돌아온다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    add(phone);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    phone.sync.removeRoom(A);
+    await phone.sync.signOut({ forget: false });
+    expect(kept(phone)).toEqual([]);
+    expect(phone.backend.dump()).not.toContain(HOST);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    expect(kept(phone)).toEqual([A]);
+    // 다른 탭에서 로그아웃했을 때도 같다.
+    phone.expire();
+    phone.sync.refresh();
+    expect(phone.backend.dump()).not.toContain(HOST);
+  });
+
+  it('보내기 전에 로그인이 끝나면 하나뿐인 키를 이 기기의 보관함에 남긴다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    add(phone);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    server.failure = new ApiError(401, 'LOGIN_REQUIRED', '');
+    phone.sync.removeRoom(A);
+    await settled();
+    phone.expire();
+    expect(phone.sync.getSnapshot().username).toBeNull();
+    expect(phone.sync.listRemoved()).toMatchObject([{ roomId: A, hostKey: HOST }]);
+    expect(phone.backend.getItem(STORAGE_KEYS.accountRemovedRooms)).toBeNull();
+  });
+
+  it('계정을 삭제하면 보관함도 함께 지운다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    add(phone);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    phone.sync.removeRoom(A);
+    await settled();
+    await phone.sync.deleteAccount(PASSWORD);
+    expect(kept(phone)).toEqual([]);
+    expect(phone.backend.dump()).not.toContain(HOST);
+  });
+
+  it('합치지 않은 방은 이 기기의 보관함에만 두고, 되돌려도 계정에 보내지 않는다', async () => {
+    const server = new Server();
+    const shared = device(server);
+    add(shared);
+    add(shared, B);
+    shared.sync.removeRoom(B);
+    await shared.sync.signIn('jiyoung', PASSWORD, false);
+    shared.sync.removeRoom(A);
+    await settled();
+    expect(kept(shared).sort()).toEqual([A, B].sort());
+    expect(shared.sync.getSnapshot().localRemoved).toBe(2);
+    shared.sync.restoreRoom(A);
+    await settled();
+    expect(JSON.stringify(server.view())).not.toContain(HOST);
+    expect(shared.sync.roomState(A)).toBe('local');
+
+    await shared.sync.mergeLocal();
+    expect([[...server.rooms.keys()], onServer(server)]).toEqual([[A], [B]]);
+    expect(shared.sync.getSnapshot().localRemoved).toBe(0);
+    expect(kept(shared)).toEqual([B]);
+  });
+
+  it('보관함을 모르는 서버가 거절해도 이 기기의 보관함에 남는다', async () => {
+    const server = new Server();
+    server.outdated = true;
+    const phone = device(server);
+    add(phone);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    phone.sync.removeRoom(A);
+    await settled();
+    await phone.sync.sync();
+    expect(phone.sync.listRemoved()).toMatchObject([{ roomId: A, hostKey: HOST }]);
+    expect(server.calls.filter((name) => name === 'putSettings')).toHaveLength(1);
   });
 });

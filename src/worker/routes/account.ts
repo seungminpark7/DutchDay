@@ -502,7 +502,7 @@ export async function handleAccount(
   const roomId = /^\/rooms\/([A-Za-z0-9_-]{22,86})$/.exec(path)?.[1];
   const routes: Record<string, Record<string, SessionRoute>> = {
     '': {
-      GET: (session) => readAll(db, session),
+      GET: (session) => readAll(db, session, now),
       DELETE: async (session, read) =>
         deleteAccount(request, db, now, session, await read(), client),
     },

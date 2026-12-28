@@ -205,6 +205,21 @@ describe('방 카드의 벨', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('방을 지우면 알림을 끄고, 되돌리면 켜져 있던 알림도 다시 켠다', async () => {
+    support();
+    const room = addRoom('제주 여행');
+    await turnOn(room);
+    open();
+    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: '제주 여행 목록에서 지우기' }));
+    fireEvent.click(screen.getByRole('button', { name: '목록에서 지우기' }));
+    expect(bell('제주 여행')).toBeNull();
+    await waitFor(() => expect(api.deletePushSubscription).toHaveBeenCalledTimes(1));
+    toasts.get()?.action?.run();
+    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
+    expect(api.putPushSubscription).toHaveBeenCalledTimes(2);
+  });
+
   it('처리하는 동안에는 모든 벨을 잠근다. 화면을 다시 열어도 겹쳐 보내지 않는다', async () => {
     support();
     addRoom('제주 여행');

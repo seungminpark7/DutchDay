@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CLIENT_VERSION } from '../../lib/api';
+import { REMOVED_ROOM_TTL_MS } from '../../lib/removed-rooms';
 import worker from '../index';
 import { LOGIN_LIMITS, MAX_SESSIONS, MAX_USER_ROOMS, SESSION_TTL_MS } from '../limits';
 import { purgeExpired } from '../purge';
@@ -593,6 +594,7 @@ describe('동기화', () => {
         room_defaults: null,
         group_amounts: null,
         gemini_api_key: null,
+        removed_rooms: [],
         unreadable: false,
       },
     });
@@ -784,7 +786,7 @@ describe('동기화', () => {
       .prepare('INSERT INTO user_saved_accounts VALUES (?, ?, 7)')
       .bind(userId, await seal(key, `account:${userId}`, JSON.stringify({ ...old, saved_at: 7 })))
       .run();
-    const reply = await readAll(h.db, { userId, username: 'x', tokenHash: '', key });
+    const reply = await readAll(h.db, { userId, username: 'x', tokenHash: '', key }, Date.now());
     const { saved_accounts: saved } = (await reply.json()) as { saved_accounts: unknown };
     expect(saved).toEqual({
       version: 7,
@@ -896,6 +898,7 @@ describe('새 방 기본 설정과 내 API 키', () => {
       room_defaults: DEFAULTS,
       group_amounts: null,
       gemini_api_key: OWN,
+      removed_rooms: [],
       unreadable: false,
     });
     // 참여자와 한 줄을 쓰지만 참여자의 버전은 그대로라 다른 기기의 저장이 부딪히지 않는다.
@@ -928,7 +931,7 @@ describe('새 방 기본 설정과 내 API 키', () => {
       .bind(userId, await seal(key, `people:${userId}`, JSON.stringify(PEOPLE)))
       .run();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const view = async (): Promise<any> => (await readAll(h.db, session)).json();
+    const view = async (): Promise<any> => (await readAll(h.db, session, Date.now())).json();
     expect(await view()).toMatchObject({
       people: { ...PEOPLE, version: 5, unreadable: false },
       settings: {
@@ -1001,6 +1004,127 @@ describe('새 방 기본 설정과 내 API 키', () => {
       expect(JSON.stringify(reply.body)).not.toContain(OWN);
     }
     expect((await browser.call('GET')).body.settings.version).toBe(0);
+  });
+});
+
+describe('지운 방 보관함', () => {
+  const HOST_KEY = newId('removed-host');
+  const gone = (over: Record<string, unknown> = {}) => ({
+    room_id: newId('gone'),
+    title: '제주 여행',
+    invite_key: newId('invite'),
+    host_key: HOST_KEY,
+    visited_at: 1000,
+    removed_at: Date.now() - 1000,
+    ...over,
+  });
+  const change = (browser: Browser, put: unknown[], drop: unknown[] = []): Promise<Reply> =>
+    browser.call('PUT', '/settings', { removed_rooms: { put, drop } });
+  const removed = async (browser: Browser): Promise<unknown> =>
+    (await browser.call('GET')).body.settings.removed_rooms;
+
+  it('넣고 뺀 것만 바꿔 다른 기기로 잇고, 참여자와 설정은 남으며 DB 에는 암호문만 있다', async () => {
+    const { browser, username } = await member();
+    await browser.call('PUT', '/people', { base_version: 0, ...PEOPLE });
+    await browser.call('PUT', '/settings', { group_amounts: false });
+    const [first, second] = [gone({ removed_at: 1 + Date.now() - 5000 }), gone()];
+    expect((await change(browser, [first])).status).toBe(200);
+    const other = new Browser();
+    await other.signIn(username);
+    // 동시에 넣어도 둘 다 남는다.
+    const third = gone({ removed_at: Date.now() - 9000 });
+    await Promise.all([change(browser, [second]), change(other, [third])]);
+    expect(await removed(other)).toEqual([second, first, third]);
+    const { results } = await h.db.prepare('SELECT * FROM user_people').all();
+    expect(JSON.stringify(results)).not.toContain(HOST_KEY);
+
+    // 옛 화면이 참여자만 저장해도 보관함이 남는다.
+    const { version } = (await other.call('GET')).body.people;
+    await other.call('PUT', '/people', { base_version: version, names: ['하나'], groups: [] });
+    expect((await change(other, [], [first.room_id, newId('unknown')])).status).toBe(200);
+    const { body } = await browser.call('GET');
+    expect(body.settings).toMatchObject({ group_amounts: false, removed_rooms: [second, third] });
+    expect(body.people.names).toEqual(['하나']);
+  });
+
+  it('같은 방을 다시 넣으면 늦게 지운 값을 쓰고 빠진 총무 키는 남긴다', async () => {
+    const { browser } = await member();
+    const first = gone();
+    await change(browser, [first]);
+    const again: Record<string, unknown> = { ...first, title: '새 이름', removed_at: Date.now() };
+    delete again.host_key;
+    await change(browser, [again]);
+    expect(await removed(browser)).toEqual([{ ...again, host_key: HOST_KEY }]);
+    await change(browser, [{ ...first, title: '옛 이름' }]);
+    expect(await removed(browser)).toEqual([{ ...again, host_key: HOST_KEY }]);
+  });
+
+  it('30일이 지난 방은 읽을 때 암호문에서도 지우고, 최근 30개까지만 둔다', async () => {
+    const userId = newId('user');
+    const key = await crypto.subtle.importKey('raw', new Uint8Array(32), 'AES-GCM', false, [
+      'encrypt',
+      'decrypt',
+    ]);
+    const session = { userId, username: 'x', tokenHash: '', key };
+    await h.db
+      .prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)')
+      .bind(userId, newName(), 'salt', 1000, 'f'.repeat(64), 'key', 1)
+      .run();
+    const save = (now: number, put: unknown[]) =>
+      saveSettings(h.db, session, now, { removed_rooms: { put, drop: [] } });
+    const read = async (now: number): Promise<{ room_id: string }[]> => {
+      const reply = await readAll(h.db, session, now);
+      const { settings } = (await reply.json()) as {
+        settings: { removed_rooms: { room_id: string }[] };
+      };
+      return settings.removed_rooms;
+    };
+    const sealed = () =>
+      h.db.prepare('SELECT sealed FROM user_people WHERE user_id = ?').bind(userId).first('sealed');
+    const [old, fresh] = [gone({ removed_at: 1000 }), gone({ removed_at: 5000 })];
+    await save(5000, [old, fresh]);
+    const before = await sealed();
+    expect(await read(1000 + REMOVED_ROOM_TTL_MS - 1)).toEqual([fresh, old]);
+    expect(await sealed()).toBe(before);
+    expect(await read(1000 + REMOVED_ROOM_TTL_MS)).toEqual([fresh]);
+    expect(await sealed()).not.toBe(before);
+    expect(await read(5000)).toEqual([fresh]);
+
+    const many = Array.from({ length: 30 }, (_, index) => gone({ removed_at: 6000 + index }));
+    await save(7000, many);
+    const ids = (await read(7000)).map((room) => room.room_id);
+    expect(ids).toHaveLength(30);
+    expect(ids).not.toContain(fresh.room_id);
+    // 시계가 앞선 기기가 보낸 시각은 지금으로 줄인다.
+    await save(8000, [gone({ removed_at: 9e14, visited_at: 9e14 })]);
+    expect((await read(8000))[0]).toMatchObject({ removed_at: 8000, visited_at: 8000 });
+  });
+
+  it('잘못된 값을 거부하고, 계정을 삭제하면 함께 지운다', async () => {
+    const { browser, username } = await member();
+    const room = gone();
+    for (const [put, drop] of [
+      [[room, room], []],
+      [[room], [room.room_id]],
+      [[{ ...room, memo: 'x' }], []],
+      [[{ ...room, removed_at: undefined }], []],
+      [[{ ...room, host_key: 'short' }], []],
+      [[], ['short']],
+      [Array.from({ length: 31 }, () => gone()), []],
+      [[], Array.from({ length: 101 }, () => newId('drop'))],
+    ] as const) {
+      const reply = await change(browser, [...put], [...drop]);
+      expect([reply.status, reply.body.error.code]).toEqual([400, 'INVALID_INPUT']);
+      expect(JSON.stringify(reply.body)).not.toContain(HOST_KEY);
+    }
+    await change(browser, [room]);
+    const id = await h.db
+      .prepare('SELECT user_id FROM users WHERE username = ?')
+      .bind(username)
+      .first<string>('user_id');
+    expect(await count('user_people', `user_id = '${id}'`)).toBe(1);
+    await browser.call('DELETE', '', REMOVE);
+    expect(await count('user_people', `user_id = '${id}'`)).toBe(0);
   });
 });
 
