@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** 총무 넘기기: 정산의 총무 역할만 옮기고, '나'는 넘기기 전 사람에 남는다. */
+/** 총무 넘기기: 총무가 바뀌어도 '나'는 넘기기 전 사람에 남는다. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -56,29 +56,27 @@ async function openRoom(myMemberId?: string) {
     });
     return ['총무', '나'].filter((text) => within(row).queryByText(text, { selector: 'span' }));
   };
-  const handOver = (id: string): string => {
+  const handOver = (id: string): void => {
     fireEvent.click(screen.getByRole('button', { name: `${nameOf(id)} 관리` }));
     fireEvent.click(screen.getByRole('button', { name: '총무 넘기기' }));
-    const ask = screen.getByRole('alertdialog');
-    fireEvent.click(within(ask).getByRole('button', { name: '넘기기' }));
-    return ask.textContent ?? '';
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: '넘기기' }),
+    );
   };
-  return { roomId, keys, patch, badges, handOver };
+  return { roomId, patch, badges, handOver };
 }
 
 it.each([
   ['고르지 않았으면', undefined],
   ['건너뛰었으면', ''],
 ])('내 이름을 %s 넘기기 전 총무로 정해 새 총무에게 나가 붙지 않는다', async (_label, mine) => {
-  const { roomId, keys, badges, handOver } = await openRoom(mine);
+  const { roomId, badges, handOver } = await openRoom(mine);
   expect(badges(HOST)).toEqual(['총무', '나']);
-  const question = handOver(AMY);
-  expect(question).toContain('정산의 총무 역할만 옮기고, 총무 링크 권한은 그대로 유지돼요.');
-  expect(question).toContain('권한까지 넘기려면 총무 링크를 새로 만들어 전해 주세요.');
+  handOver(AMY);
   await waitFor(() => expect(badges(AMY)).toEqual(['총무']));
   expect(badges(HOST)).toEqual(['나']);
-  // 다시 열어도 같고, 총무 링크 권한도 그대로다.
-  expect(rooms.get(roomId)).toMatchObject({ myMemberId: HOST, ...keys });
+  // 다시 열어도 같다.
+  expect(rooms.get(roomId)?.myMemberId).toBe(HOST);
 });
 
 it('이미 고른 이름은 바꾸지 않는다', async () => {

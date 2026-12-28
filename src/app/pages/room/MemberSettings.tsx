@@ -608,7 +608,7 @@ export function MemberSettings({
                             poolLeft > 0
                               ? ` 남은 회비 ${formatWon(poolLeft)}도 직접 전해 주고, '미리 보낸 돈'으로 적어 주세요.`
                               : ''
-                          }\n정산의 총무 역할만 옮기고, 총무 링크 권한은 그대로 유지돼요. 권한까지 넘기려면 총무 링크를 새로 만들어 전해 주세요.`}
+                          }`}
                           confirmLabel="넘기기"
                           onConfirm={() => {
                             // 응답을 못 받아도 서버에서는 넘어갔을 수 있어 보내기 전에 정해 둔다.
