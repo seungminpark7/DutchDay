@@ -37,6 +37,14 @@ export function toRecord(value: unknown): RecentRoom | null {
   };
 }
 
+/** 총무 키와 그 키의 보관 안내를 뺀다. */
+export function withoutHostKey(room: RecentRoom): RecentRoom {
+  const rest: { -readonly [Name in keyof RecentRoom]: RecentRoom[Name] } = { ...room };
+  delete rest.hostKey;
+  delete rest.showKeyGuide;
+  return rest;
+}
+
 export const toSynced = (room: RecentRoom): SyncedRoom => ({
   room_id: room.roomId,
   title: room.title,
@@ -142,9 +150,7 @@ export function createRecentRooms(storage: JsonStorage, now: () => number = Date
     dropHostKey(roomId: string): void {
       const room = get(roomId);
       if (room?.hostKey === undefined) return;
-      const kept = toRecord({ ...room, hostKey: undefined, showKeyGuide: undefined });
-      if (!kept) return;
-      save([kept, ...list().filter((item) => item.roomId !== roomId)]);
+      save([withoutHostKey(room), ...list().filter((item) => item.roomId !== roomId)]);
       onChange(roomId, 'saved');
     },
     /** 지운 방을 되돌린다. 연 시각도 그대로 두어 있던 자리로 돌아간다. */

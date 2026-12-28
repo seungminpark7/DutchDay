@@ -17,7 +17,13 @@ import { hasLocalGrouping, loadGrouping } from './group-preference';
 import { isToken } from './ids';
 import { mergePeople, remotePeople } from './people';
 import type { PeopleStore } from './people';
-import { fromSynced, MAX_RECENT_ROOMS, roomPriority, toSynced } from './recent-rooms';
+import {
+  fromSynced,
+  MAX_RECENT_ROOMS,
+  roomPriority,
+  toSynced,
+  withoutHostKey,
+} from './recent-rooms';
 import type { RecentRoom, RecentRooms } from './recent-rooms';
 import {
   createRemovedRooms,
@@ -378,6 +384,19 @@ export function createAccountSync({
       (id) => local.has(id) && !mine.has(id) && !state.held.includes(id),
     );
     const remote = view.rooms.filter((room) => !mine.has(room.room_id));
+    // 이 기기의 총무 키가 계정에는 없는 방. 합치지 않은 방은 그대로 둔다.
+    const hostOnlyHere = remote
+      .filter(
+        (room) =>
+          room.host_key === undefined &&
+          local.get(room.room_id)?.hostKey !== undefined &&
+          !state.held.includes(room.room_id),
+      )
+      .map((room) => room.room_id);
+    // 계정에 있던 방이면 다른 기기에서 총무를 넘긴 것이라 옛 키를 버린다. 계정이 이 기기의 키를 본 적이
+    // 없으면 맞는 키일 수 있으므로, 버리지 않고 보내서 서버가 가리게 한다.
+    const revoked = hostOnlyHere.filter((id) => state.known.includes(id));
+    const unchecked = hostOnlyHere.filter((id) => !state.known.includes(id));
     const ids = new Set(remote.map((room) => room.room_id));
     const localOnly = [...local.values()].filter(
       ({ roomId }) =>
@@ -389,7 +408,10 @@ export function createAccountSync({
     );
     // 계정의 방이 많아도 이 기기에만 있는 방(총무 권한)을 밀어내지 않는다.
     const merged = remote
-      .map((room) => ({ ...local.get(room.room_id), ...fromSynced(room) }))
+      .map((room) => {
+        const here = { ...local.get(room.room_id), ...fromSynced(room) };
+        return revoked.includes(room.room_id) ? withoutHostKey(here) : here;
+      })
       .sort(roomPriority)
       .slice(0, Math.max(0, MAX_RECENT_ROOMS - localOnly.length));
     const before = new Map(removedRooms.list('account').map((room) => [room.roomId, room]));
@@ -418,7 +440,7 @@ export function createAccountSync({
     update((latest) => ({
       username: view.username,
       known: view.rooms.map((room) => room.room_id),
-      saved: [...latest.saved, ...broken],
+      saved: [...new Set([...latest.saved, ...broken, ...unchecked])],
       // 계정에도 있는 방은 더 구별하지 않는다. 이 기기에만 총무 권한이 있으면 합치기를 고를 때까지 남긴다.
       held: latest.held.filter((id) => {
         const hostKey = local.get(id)?.hostKey;
@@ -716,9 +738,12 @@ export function createAccountSync({
     /** 합치지 않고 남겨 둔 방·계좌·참여자를 계정에 합친다. */
     mergeLocal: (): Promise<void> =>
       enqueue(async () => {
+        // 전에 계정의 보관함에서 지웠던 방도 이제 넣는 것이 최신이다. 넣자마자 빼지 않게 한다.
+        const moving = removedRooms.list('local').map((room) => room.roomId);
         update((state) => ({
           saved: [...new Set([...state.saved, ...state.held])],
           held: [],
+          dropped: state.dropped.filter((id) => !moving.includes(id)),
           presets: true,
         }));
         removedRooms.moveToAccount();

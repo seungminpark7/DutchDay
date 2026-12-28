@@ -294,6 +294,51 @@ describe('계정 동기화', () => {
     expect(server.calls).not.toContain('deleteRoom');
   });
 
+  it('다른 기기에서 총무를 넘기면 이 기기에 남은 옛 총무 키도 지운다', async () => {
+    const server = new Server();
+    const [phone, laptop] = [device(server), device(server)];
+    const hostKey = token('host');
+    phone.rooms.remember({ roomId: A, inviteKey: KEY, hostKey, showKeyGuide: true });
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    await laptop.sync.signIn('jiyoung', PASSWORD, false);
+    laptop.rooms.remember({ roomId: A, showKeyGuide: true });
+    const authorKey = laptop.rooms.get(A)?.authorKey;
+    expect(laptop.rooms.get(A)).toMatchObject({ hostKey, inviteKey: KEY });
+    await settled();
+
+    phone.rooms.dropHostKey(A);
+    await settled();
+    expect(server.rooms.get(A)?.host_key).toBeUndefined();
+    await laptop.sync.sync();
+    expect(laptop.rooms.get(A)).toMatchObject({ inviteKey: KEY, authorKey });
+    expect(laptop.rooms.get(A)?.showKeyGuide).toBeUndefined();
+    expect(laptop.backend.dump()).not.toContain(hostKey);
+    // 옛 키를 다시 보내 되살리지 않는다.
+    await phone.sync.sync();
+    expect(server.rooms.get(A)?.host_key).toBeUndefined();
+    expect(phone.rooms.get(A)?.hostKey).toBeUndefined();
+  });
+
+  it('계정이 확인한 적 없는 이 기기의 총무 키는 지우지 않고 보내 확인받는다', async () => {
+    const server = new Server();
+    const [phone, laptop] = [device(server), device(server)];
+    const hostKey = token('host');
+    await laptop.sync.signIn('jiyoung', PASSWORD, false);
+    // 계정에 저장되지 않은 방을 다른 기기가 초대 링크로 넣었다.
+    server.refused.add(A);
+    laptop.rooms.remember({ roomId: A, inviteKey: KEY, hostKey });
+    await settled();
+    server.refused.clear();
+    phone.rooms.remember({ roomId: A, inviteKey: KEY });
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    expect(server.rooms.get(A)?.host_key).toBeUndefined();
+
+    await laptop.sync.sync();
+    expect(laptop.rooms.get(A)?.hostKey).toBe(hostKey);
+    expect(server.rooms.get(A)?.host_key).toBe(hostKey);
+    expect(laptop.sync.getSnapshot().waiting).toBe(false);
+  });
+
   it('로그인한 동안 계좌와 참여자를 localStorage 에 쓰지 않는다', async () => {
     const server = new Server();
     const phone = device(server);
@@ -1140,6 +1185,29 @@ describe('지운 방 보관함', () => {
     expect([[...server.rooms.keys()], onServer(server)]).toEqual([[A], [B]]);
     expect(shared.sync.getSnapshot().localRemoved).toBe(0);
     expect(kept(shared)).toEqual([B]);
+  });
+
+  it('연결 없이 계정의 보관함에서 지운 방도, 그 뒤 이 기기의 보관함에서 합치면 남는다', async () => {
+    const server = new Server();
+    const [phone, shared] = [device(server), device(server)];
+    add(phone);
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    phone.sync.removeRoom(A);
+    await settled();
+    add(shared);
+    await shared.sync.signIn('jiyoung', PASSWORD, false);
+    server.failure = OFFLINE;
+    shared.sync.purgeRemoved(A);
+    // 합치지 않은 방이라 이 기기의 보관함으로 간다.
+    shared.sync.removeRoom(A);
+    await settled();
+    expect(shared.sync.getSnapshot().localRemoved).toBe(1);
+    server.failure = null;
+
+    await shared.sync.mergeLocal();
+    expect(onServer(server)).toEqual([A]);
+    expect(shared.sync.listRemoved()).toMatchObject([{ roomId: A, hostKey: HOST }]);
+    expect(shared.sync.getSnapshot()).toMatchObject({ localRemoved: 0, waiting: false });
   });
 
   it('보관함을 모르는 서버가 거절해도 이 기기의 보관함에 남는다', async () => {
