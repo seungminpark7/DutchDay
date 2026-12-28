@@ -66,6 +66,9 @@ async function openRoom(myMemberId?: string) {
     if (using.hostKey !== hostKey) {
       return Promise.reject(new ApiError(403, 'HOST_KEY_REQUIRED', '총무만 할 수 있어요.'));
     }
+    if (body.new_host_key === hostKey) {
+      return Promise.reject(new ApiError(400, 'INVALID_INPUT', '새 키가 필요합니다.'));
+    }
     view = handedTo(view, body.host_member_id ?? '');
     hostKey = body.new_host_key ?? hostKey;
     return Promise.resolve({ revision: view.room.revision } as never);
@@ -198,6 +201,37 @@ it('응답을 잃으면 다시 열 때 카드가 이어진다', async () => {
   reopen(`/room/${roomId}`);
   await screen.findByText(CARD);
   expect(handovers.get(roomId)).toEqual({ hostKey: hostKey() });
+});
+
+it('응답을 잃은 뒤 다른 사람에게 넘기려 하면, 이미 넘어간 총무의 카드로 바로 바뀐다', async () => {
+  const { roomId, patch, handOver, hostKey } = await openRoom();
+  const server = patch.getMockImplementation();
+  patch.mockImplementationOnce(async (...args) => {
+    await server?.(...args);
+    throw new ApiError(0, 'NETWORK', '연결하지 못했어요.');
+  });
+  handOver(AMY);
+  await screen.findByText('연결하지 못했어요.');
+  fireEvent.click(screen.getByRole('button', { name: /닫기$/, expanded: true }));
+  handOver(BOB);
+  await screen.findByText(CARD);
+  // 옛 키가 막혀 새 키로 다시 보냈고, 서버는 앞의 요청이 이미 그 키를 쓴다고 거절했다.
+  expect(patch).toHaveBeenCalledTimes(3);
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '설정' })).toBeNull());
+  screen.getByText(/총무를 민수.*에게 넘겼어요/);
+  expect(handovers.get(roomId)).toEqual({ hostKey: hostKey() });
+  expect(rooms.get(roomId)?.hostKey).toBeUndefined();
+});
+
+it('새 키로 다시 보내다 연결이 끊기면 보던 화면에 남는다', async () => {
+  const { roomId, patch, handOver } = await openRoom();
+  patch
+    .mockRejectedValueOnce(new ApiError(403, 'HOST_KEY_REQUIRED', '총무만 할 수 있어요.'))
+    .mockRejectedValueOnce(new ApiError(0, 'NETWORK', '연결하지 못했어요.'));
+  handOver(AMY);
+  await screen.findByText('연결하지 못했어요.');
+  screen.getByRole('dialog', { name: '설정' });
+  expect(handovers.get(roomId)?.next).toBeDefined();
 });
 
 it('전달하기 전에는 내가 다시 맡을 수 있다. 앞서 만든 링크는 막힌다', async () => {

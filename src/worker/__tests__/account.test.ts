@@ -677,6 +677,29 @@ describe('동기화', () => {
     expect([saved.invite_key, saved.host_key]).toEqual([room.inviteKey, undefined]);
   });
 
+  it('초대키 없이 총무 키만 있던 방을 넘기면 계정에 막힌 총무 키가 남지 않는다', async () => {
+    const [{ browser }, other] = [await member(), (await member()).browser];
+    const [room, kept] = [await RoomClient.create(h.env), await RoomClient.create(h.env)];
+    const hostOnly = { ...entry(room, { host_key: room.hostKey }), invite_key: undefined };
+    for (const each of [browser, other]) {
+      await each.call('PUT', '/rooms', { rooms: [hostOnly, entry(kept)] });
+    }
+    expect((await browser.call('GET')).body.rooms).toHaveLength(2);
+    await room.call('PATCH', '', {
+      key: 'host',
+      version: 1,
+      body: { host_member_id: room.members[1], new_host_key: newId('host') },
+    });
+
+    const reply = await browser.call('PUT', '/rooms', {
+      rooms: [{ ...hostOnly, host_key: undefined }],
+    });
+    expect([reply.status, reply.body.savedRoomIds]).toEqual([200, []]);
+    expect((await browser.call('GET')).body.rooms).toEqual([entry(kept)]);
+    // 남의 계정에 있는 같은 방은 건드리지 않는다.
+    expect(await count('user_rooms', `room_id = '${room.roomId}'`)).toBe(1);
+  });
+
   it('목록에서 지우면 다른 기기에서도 사라지고 방은 남는다. 방을 지우면 목록에서도 사라진다', async () => {
     const { browser } = await member();
     const [kept, deleted] = [await RoomClient.create(h.env), await RoomClient.create(h.env)];

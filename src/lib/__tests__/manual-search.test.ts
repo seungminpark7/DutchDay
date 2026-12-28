@@ -101,6 +101,10 @@ describe('매뉴얼 검색', () => {
     expect(find(query)).toEqual([]);
   });
 
+  it.each(['권한', '양도', '내 이름 바꾸기'])('%s(으)로 총무의 방 설정을 찾는다', (query) => {
+    expect(find(query)).toContain('room-settings');
+  });
+
   it('없는 말은 빈 목록이다', () => {
     expect(isBlankQuery('우주선')).toBe(false);
     expect(find('우주선')).toEqual([]);

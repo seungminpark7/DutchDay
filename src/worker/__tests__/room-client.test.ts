@@ -279,8 +279,8 @@ describe('총무 넘기기', () => {
     phone.loseNext('after');
     await expect(give(amy)).rejects.toThrow(ApiError);
     const key = phone.handovers.get(room.roomId)?.next?.hostKey;
-    // 앞의 요청이 이미 적용돼 이번 것은 거절된다. 키는 살아 있다.
-    await expect(give(bob)).rejects.toThrow(ApiError);
+    // 앞의 요청이 이미 적용돼 이번 것은 거절된다. 키는 살아 있다. 화면이 키부터 다시 확인하게 알린다.
+    await expect(give(bob)).rejects.toMatchObject({ status: 403 });
     expect(await delivering()).toMatchObject({ handingOver: true, host: amy, key });
   });
 

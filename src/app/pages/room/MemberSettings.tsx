@@ -458,7 +458,14 @@ export function MemberSettings({
             )
         : () => handOver({ api, rooms, handovers }, roomId, keys, room.version, member.member_id);
     void handing.run(work).then((ok) => {
-      if (!ok) return;
+      if (!ok) {
+        // 앞서 응답을 잃은 넘기기가 이미 끝나 있었다. 새 총무 링크를 전달하는 카드를 가리지 않게 닫는다.
+        const moved = handovers.get(roomId);
+        if (moved?.hostKey !== undefined && !moved.next && moved.hostKey !== keys.hostKey) {
+          onHandedOver();
+        }
+        return;
+      }
       if (mine) showToast('이제 내가 총무예요.');
       else onHandedOver();
     });

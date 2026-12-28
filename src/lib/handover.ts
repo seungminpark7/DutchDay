@@ -33,6 +33,8 @@ export interface HandoverStore {
   get(roomId: string): Handover | undefined;
   put(roomId: string, handover: Handover): void;
   remove(roomId: string): void;
+  /** 아직 전달하지 않은 새 총무 키가 이 기기에 있다. 결과를 모르는 요청의 키도 센다. */
+  hasUndelivered(): boolean;
 }
 
 function toRequest(value: unknown): HandoverRequest | null {
@@ -48,15 +50,17 @@ export function createHandoverStore(storage: JsonStorage): HandoverStore {
     const value = storage.read(STORAGE_KEYS.handover);
     return isRecord(value) ? value : {};
   };
+  const get = (roomId: string): Handover | undefined => {
+    const entry = all()[roomId];
+    if (!isRecord(entry)) return undefined;
+    const { hostKey } = entry;
+    const next = toRequest(entry.next);
+    if (!isToken(hostKey) && !next) return undefined;
+    return { ...(isToken(hostKey) && { hostKey }), ...(next && { next }) };
+  };
   return {
-    get(roomId) {
-      const entry = all()[roomId];
-      if (!isRecord(entry)) return undefined;
-      const { hostKey } = entry;
-      const next = toRequest(entry.next);
-      if (!isToken(hostKey) && !next) return undefined;
-      return { ...(isToken(hostKey) && { hostKey }), ...(next && { next }) };
-    },
+    get,
+    hasUndelivered: () => Object.keys(all()).some((roomId) => get(roomId) !== undefined),
     put(roomId, handover) {
       storage.write(STORAGE_KEYS.handover, { ...all(), [roomId]: handover });
     },
@@ -142,7 +146,14 @@ export async function handOver(
   } catch (error) {
     // 앞서 보낸 요청이 적용됐으면 옛 키가 막히고 새 키가 맞는다. 실패한 기록은 openHandover 가 정리한다.
     if (!isRevoked(error)) throw error;
-    await send({ hostKey: next.hostKey });
+    try {
+      await send({ hostKey: next.hostKey });
+    } catch (retry) {
+      if (retry instanceof ApiError && retry.status === 0) throw retry;
+      // 서버가 새 키로도 거절했다(예: 앞의 요청이 이미 이 키를 쓴다). 쓰던 키가 막힌 것은 확실하므로 그
+      // 오류로 알려, 화면이 키부터 다시 확인하고 이미 넘어간 상태를 보여 주게 한다.
+      throw error;
+    }
   }
   settle(deps, roomId, next.hostKey, next.memberId);
 }

@@ -24,7 +24,7 @@ import { PeopleSheet } from '../components/PeoplePicker';
 import { Sheet } from '../components/Sheet';
 import { Button, Checkbox, ErrorText, Segmented, TextInput } from '../components/ui';
 import { failureMessage, useTask } from '../hooks';
-import { account } from '../services';
+import { account, handovers } from '../services';
 import { showToast } from '../toasts';
 import { GeminiKeySheet } from './GeminiKeySheet';
 import { MyAccountsSheet } from './MyAccountsSheet';
@@ -480,10 +480,14 @@ function SignedIn({
     account.forgetDevice();
     finish('이 기기의 데이터를 지웠어요.');
   };
-  const keepLinks =
-    state.heldRooms > 0
-      ? ` 계정에 합치지 않은 방 ${state.heldRooms}개는 링크를 따로 보관하지 않았다면 다시 들어갈 수 없어요.`
-      : '';
+  const wipeWarning = [
+    state.heldRooms > 0 &&
+      ` 계정에 합치지 않은 방 ${state.heldRooms}개는 링크를 따로 보관하지 않았다면 다시 들어갈 수 없어요.`,
+    // 넘기는 중인 총무 키는 계정에 넣지 않으므로 이 기기에만 있다.
+    handovers.hasUndelivered() && ' 아직 전달하지 않은 새 총무 링크도 함께 지워져요.',
+  ]
+    .filter(Boolean)
+    .join('');
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -568,7 +572,7 @@ function SignedIn({
       </Button>
       {force ? (
         <ConfirmPanel
-          question={`연결하지 못했어요. 이 기기의 데이터만 지금 지울까요? 계정에 저장되지 않은 변경은 사라지고, 로그아웃은 다시 연결되면 끝내요.${keepLinks}`}
+          question={`연결하지 못했어요. 이 기기의 데이터만 지금 지울까요? 계정에 저장되지 않은 변경은 사라지고, 로그아웃은 다시 연결되면 끝내요.${wipeWarning}`}
           confirmLabel="이 기기 데이터 지금 지우기"
           onCancel={() => setForce(false)}
           onConfirm={forgetDevice}
@@ -576,7 +580,7 @@ function SignedIn({
       ) : (
         <ConfirmButton
           disabled={busy}
-          question={`로그아웃하고 이 기기의 최근 방 목록과 저장한 내용을 지울까요? 계정과 방에는 그대로 남아요.${keepLinks}`}
+          question={`로그아웃하고 이 기기의 최근 방 목록과 저장한 내용을 지울까요? 계정과 방에는 그대로 남아요.${wipeWarning}`}
           confirmLabel="로그아웃하고 지우기"
           onConfirm={() =>
             void run(() => account.signOut({ forget: true })).then((ok) => {

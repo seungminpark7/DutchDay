@@ -587,7 +587,7 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
       { title: '참여자와 계좌', text: '참여자를 관리하고 계좌 요청을 승인해요.' },
       {
         title: '총무 넘기기',
-        text: '새 총무 링크가 만들어져요. 새 총무에게 보내고 ‘전달했어요’를 누르면 내 기기는 일반 참여자로 바뀌어요.',
+        text: '새 총무 링크가 만들어져요. 새 총무에게 보내고 ‘전달했어요’를 누르면 내 기기와 계정은 일반 참여자로 바뀌어요.',
       },
       { title: '링크 새로 만들기', text: '이전 링크를 막고 새 링크로 바꿔요.' },
       { title: '방 즉시 삭제', text: '보관 기간을 기다리지 않고 바로 지워요.' },
@@ -604,6 +604,8 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
       '설정',
       '총무 변경',
       '총무 위임',
+      '권한',
+      '양도',
       '알림',
       '푸시',
       '재발급',
@@ -613,6 +615,7 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
     buttonLabels: [
       '방 설정 저장',
       '이 기기로 알림 받기',
+      '내 이름 바꾸기',
       '총무 넘기기',
       '전달했어요',
       '초대 링크 새로 만들기',

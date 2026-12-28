@@ -150,7 +150,8 @@ function parseRoom(value: unknown, now: number) {
 
 /**
  * 방 목록을 합친다. 지금 방에 맞는 키만 저장하므로, 재발급 전의 옛 키를 든 기기가 새 키를 덮지 못한다.
- * 없는 방이나 맞는 키가 하나도 없는 방은 저장하지 않고 넘어간다(그 기기의 목록에는 남는다).
+ * 없는 방이나 맞는 키가 하나도 없는 방은 저장하지 않고 넘어간다(그 기기의 목록에는 남는다). 계정에 있던
+ * 키까지 모두 막혔으면 그 줄을 지운다. 남겨 두면 넘긴 총무의 옛 키가 다음 동기화 때 기기로 되돌아온다.
  */
 export async function mergeRooms(
   db: D1Database,
@@ -198,7 +199,14 @@ export async function mergeRooms(
         row.sealed === null ? null : ((await open<SyncedRoom>(key, context, row.sealed)) ?? null);
       const inviteKey = await valid(row.invite_key_hash, [room.inviteKey, old?.invite_key]);
       const hostKey = await valid(row.host_key_hash, [room.hostKey, old?.host_key]);
-      if (inviteKey === undefined && hostKey === undefined) return [];
+      if (inviteKey === undefined && hostKey === undefined) {
+        if (row.sealed === null) return [];
+        return [
+          db
+            .prepare('DELETE FROM user_rooms WHERE user_id = ? AND room_id = ?')
+            .bind(userId, room.roomId),
+        ];
+      }
       writable.push(room.roomId);
       const newer = old === null || room.visitedAt >= (row.visited_at ?? 0);
       const title = newer ? room.title || old?.title : old.title || room.title;
