@@ -53,11 +53,12 @@ export interface ManualSection {
   readonly image?: ManualImage;
 }
 
-const image = (name: string, alt: string, width = 435, height = 910): ManualImage => ({
+/** 그림은 모두 테두리 없는 390×844 화면을 두 배로 찍은 원본이다. 테두리는 화면이 그린다. */
+const image = (name: string, alt: string): ManualImage => ({
   src: `/manual/${name}.webp`,
   alt,
-  width,
-  height,
+  width: 780,
+  height: 1688,
 });
 
 export const MANUAL_SECTIONS: readonly ManualSection[] = [
@@ -200,8 +201,6 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
     image: image(
       'room-defaults',
       '새 방 기본 설정 화면. 금액 맞춤 단위와 방식, 송금 횟수 줄이기, 총무 승인, 메시지 기본값이 보인다',
-      436,
-      912,
     ),
   },
   {
@@ -252,8 +251,6 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
     image: image(
       'quick-start',
       '빠른 정산 인원 선택 화면. 4명이 골라져 있고 바로 시작, 이름 넣고 시작 버튼이 보인다',
-      436,
-      912,
     ),
   },
   {
@@ -310,8 +307,6 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
     image: image(
       'quick-expense',
       '빠른 정산 지출 입력 화면. 금액, 결제한 사람, 함께한 사람, 나누기, 지출 목록, 계산 방식이 보인다',
-      436,
-      912,
     ),
   },
   {
@@ -401,8 +396,6 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
     image: image(
       'add-expense',
       '지출 추가 화면. 영수증 촬영, 사진 선택, 마이크, 금액, 결제한 사람, 함께한 사람, 상세 옵션이 보인다',
-      436,
-      912,
     ),
   },
   {
@@ -466,8 +459,6 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
     image: image(
       'settlement',
       '정산 현황 화면. 내 몫 82,500원, 항목별 산출 근거, 이렇게 보내세요, 아래 탭이 보인다',
-      436,
-      912,
     ),
   },
   {
@@ -632,8 +623,6 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
     image: image(
       'room-settings',
       '방 설정 화면. 방 이름, 금액 맞춤, 송금 횟수 줄이기, 총무 승인, 알림 받기 스위치가 보인다',
-      436,
-      912,
     ),
   },
   {

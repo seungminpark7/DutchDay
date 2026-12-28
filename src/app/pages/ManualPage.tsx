@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { Location } from 'react-router-dom';
 import { MANUAL_PARTS, MANUAL_PPTX, MANUAL_SECTIONS } from '../../data/manual';
-import type { ManualCompare, ManualSection, ManualStep } from '../../data/manual';
+import type { ManualCompare, ManualImage, ManualSection, ManualStep } from '../../data/manual';
 import { isBlankQuery, searchManual } from '../../lib/manual-search';
 import { HomeLink } from '../components/HomeLink';
 import { BUTTON_STYLES, INPUT_CLASS } from '../components/ui';
@@ -68,6 +68,20 @@ function Compare({ compare: { title, items } }: { compare: ManualCompare }) {
   );
 }
 
+/**
+ * 테두리 없는 화면 그림을 감싸는 휴대폰 틀. 모든 그림이 이 틀 하나를 쓴다.
+ * 틀의 높이는 그림이 정하고 모서리는 틀이 자르므로 빈틈이 생기지 않는다.
+ * PPTX 의 테두리(scripts/manual_images.py)와 비율이 같다.
+ */
+function Phone({ image }: { image: ManualImage }) {
+  return (
+    <div className="mx-auto w-full max-w-64 overflow-hidden rounded-3xl border-8 border-ink bg-ink">
+      {/* 크기를 적어 두어 늦게 받아도 아래 항목이 밀리지 않는다. */}
+      <img {...image} loading="lazy" decoding="async" className="block h-auto w-full" />
+    </div>
+  );
+}
+
 function SectionCard({ section, flash }: { section: ManualSection; flash: boolean }) {
   const { id, title, summary, steps, ordered = false, compare, note, image } = section;
   return (
@@ -89,15 +103,7 @@ function SectionCard({ section, flash }: { section: ManualSection; flash: boolea
       {steps.length > 0 && <Steps steps={steps} ordered={ordered} />}
       {compare && <Compare compare={compare} />}
       {note !== undefined && <p className="rounded-xl bg-page p-3 text-sm">{glue(note)}</p>}
-      {image && (
-        // 크기를 적어 두어 늦게 받아도 아래 항목이 밀리지 않는다.
-        <img
-          {...image}
-          loading="lazy"
-          decoding="async"
-          className="mx-auto h-auto w-full max-w-64"
-        />
-      )}
+      {image && <Phone image={image} />}
     </section>
   );
 }
