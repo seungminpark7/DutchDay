@@ -14,6 +14,7 @@ import {
   PAY_LINK,
   storageDump,
   storedRoom,
+  VERSION_HEADER,
   watchErrors,
   manageMember,
 } from './helpers';
@@ -553,4 +554,48 @@ test('새 계정 탭에서 아이디 중복 확인을 누르면 사용 가능·�
   expect(errors).toEqual([]);
   await first.context.close();
   await context.close();
+});
+
+test('총무를 넘기고 전달하면 계정에서도 총무 키가 사라지고, 다시 로그인해도 참여자다', async ({
+  browser,
+  browserName,
+}) => {
+  const phone = await open(browser);
+  await allowClipboard(phone.context, browserName);
+  const errors = watchErrors(phone.page);
+  const username = newName();
+  await join(phone.page, username);
+  const room = await createRoom(phone.page);
+  /** 계정에 저장된 이 방의 총무 키. */
+  const inAccount = async (): Promise<string | undefined> => {
+    const reply = await phone.page.request.get('/api/account', { headers: VERSION_HEADER });
+    const { rooms } = (await reply.json()) as { rooms: { room_id: string; host_key?: string }[] };
+    return rooms.find((item) => item.room_id === room.roomId)?.host_key;
+  };
+  await expect.poll(inAccount).toBe(room.hostKey);
+
+  const settings = await openSettings(phone.page);
+  const row = await manageMember(settings, '민수');
+  await row.getByRole('button', { name: '총무 넘기기' }).click();
+  await confirmIn(row, '넘기기');
+  await phone.page.getByRole('button', { name: '새 총무 링크 복사' }).click();
+  await expect(phone.page.getByText('복사했어요.')).toBeVisible();
+  // 넘기는 중인 새 키도 계정에 보내지 않는다.
+  await expect.poll(inAccount).toBeUndefined();
+  await phone.page.getByRole('button', { name: '전달했어요' }).click();
+  await expect(phone.page.getByRole('button', { name: '새 총무 링크 복사' })).toHaveCount(0);
+
+  const laptop = await open(browser);
+  await enter(laptop.page, username);
+  await expect(roomLink(laptop.page)).toBeVisible();
+  for (const { page } of [phone, laptop]) {
+    await page.goto('/');
+    await page.reload();
+    await expect(roomLink(page)).toBeVisible();
+    await expect(page.getByRole('listitem').getByText('총무', { exact: true })).toHaveCount(0);
+  }
+  expect(await inAccount()).toBeUndefined();
+  expect(errors).toEqual([]);
+  await laptop.context.close();
+  await phone.context.close();
 });

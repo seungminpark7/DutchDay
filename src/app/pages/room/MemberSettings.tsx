@@ -7,6 +7,7 @@ import { useState } from 'react';
 import type { RoomKeys } from '../../../lib/api';
 import type { AccountRequestView, PatchMemberBody, RoomMember } from '../../../lib/api-types';
 import { accountProblem } from '../../../lib/banks';
+import { handOver } from '../../../lib/handover';
 import { formatWon } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
@@ -25,7 +26,7 @@ import { NameAdder } from '../../components/NameAdder';
 import { SavedAccountList } from '../../components/SavedAccountList';
 import { Button, Checkbox, ErrorText, SelectInput, TextInput, Won } from '../../components/ui';
 import { failureMessage, useAccount, usePresets } from '../../hooks';
-import { api, savedAccounts } from '../../services';
+import { api, handovers, rooms, savedAccounts } from '../../services';
 import { showToast } from '../../toasts';
 import { accountSummary, requestLabel, requestSummary } from './account-text';
 import { AccountRequestReview } from './AccountRequestReview';
@@ -377,16 +378,27 @@ export function MemberSettings({
   session,
   onPickName,
   onRequest,
+  onHandedOver,
 }: {
   session: RoomSession;
   onPickName: () => void;
   /** 참여자가 자기 계좌를 총무에게 보내는 시트를 연다. */
   onRequest: (memberId: string) => void;
+  /** 총무를 넘겼다. 새 총무 링크를 전달하는 카드는 방 화면에 있다. */
+  onHandedOver: () => void;
 }) {
-  const { roomId, view, keys, isHost, me, keepMe } = session;
+  const { roomId, view, keys, isHost, handingOver, me, keepMe, reload } = session;
   const { room, members, transfers, settlement } = view;
   const waiting = view.expenses.filter(isPending);
   const { busy, error, run } = useWrite(session);
+  // 넘기고 나면 총무 키가 바뀌므로 키부터 다시 확인한다.
+  const handing = useWrite({
+    ...session,
+    refresh: async () => {
+      await reload();
+      return undefined;
+    },
+  });
   const nameWrite = useWrite(session);
   const account = useWrite(session);
   const ratio = useWrite(session);
@@ -429,6 +441,39 @@ export function MemberSettings({
       if (ok) setName('');
     });
   };
+
+  const giveHost = (member: RoomMember): void => {
+    const mine = member.member_id === me;
+    // 응답을 못 받아도 서버에서는 넘어갔을 수 있어 보내기 전에 정해 둔다.
+    keepMe();
+    // 역할만 넘기던 옛 화면에서 넘긴 방은 총무 키가 이미 나에게 있다.
+    const work =
+      mine && !handingOver
+        ? () =>
+            api.patchRoom(
+              roomId,
+              keys,
+              { opId: createToken(), version: room.version },
+              { host_member_id: member.member_id },
+            )
+        : () => handOver({ api, rooms, handovers }, roomId, keys, room.version, member.member_id);
+    void handing.run(work).then((ok) => {
+      if (!ok) return;
+      if (mine) showToast('이제 내가 총무예요.');
+      else onHandedOver();
+    });
+  };
+  const handoverQuestion = (member: RoomMember): string =>
+    member.member_id === me
+      ? `내가 총무를 맡을까요?${handingOver ? ' 앞서 만든 새 총무 링크는 쓸 수 없게 돼요.' : ''}`
+      : [
+          `${withHonorific(member.name)}에게 총무를 넘길까요? 새 총무 링크가 만들어지고, 지금 총무 링크는 쓸 수 없어요.`,
+          view.push && '켜 둔 승인 요청 알림은 모든 기기에서 꺼져요.',
+          poolLeft > 0 &&
+            `남은 회비 ${formatWon(poolLeft)}도 직접 전해 주고, '미리 보낸 돈'으로 적어 주세요.`,
+        ]
+          .filter(Boolean)
+          .join(' ');
 
   return (
     <div className="flex flex-col gap-3">
@@ -602,33 +647,18 @@ export function MemberSettings({
                         <ConfirmButton
                           variant="plain"
                           className="flex-1 whitespace-nowrap"
-                          disabled={busy}
+                          disabled={busy || handing.busy}
                           danger={false}
-                          question={`${withHonorific(member.name)}에게 총무를 넘길까요?${
-                            poolLeft > 0
-                              ? ` 남은 회비 ${formatWon(poolLeft)}도 직접 전해 주고, '미리 보낸 돈'으로 적어 주세요.`
-                              : ''
-                          }`}
-                          confirmLabel="넘기기"
-                          onConfirm={() => {
-                            // 응답을 못 받아도 서버에서는 넘어갔을 수 있어 보내기 전에 정해 둔다.
-                            keepMe();
-                            void run(() =>
-                              api.patchRoom(
-                                roomId,
-                                keys,
-                                { opId: createToken(), version: room.version },
-                                { host_member_id: member.member_id },
-                              ),
-                            );
-                          }}
+                          question={handoverQuestion(member)}
+                          confirmLabel={member.member_id === me ? '맡기' : '넘기기'}
+                          onConfirm={() => giveHost(member)}
                         >
-                          총무 넘기기
+                          {member.member_id === me ? '내가 총무 맡기' : '총무 넘기기'}
                         </ConfirmButton>
                         <ConfirmButton
                           variant="danger"
                           className="flex-1 whitespace-nowrap disabled:opacity-40"
-                          disabled={busy || net !== 0 || pending || inWaiting}
+                          disabled={busy || handing.busy || net !== 0 || pending || inWaiting}
                           question={`${withHonorific(member.name)}을 방에서 뺄까요?`}
                           confirmLabel="빼기"
                           onConfirm={() =>
@@ -678,7 +708,7 @@ export function MemberSettings({
           onAdd={add}
         />
       )}
-      <ErrorText>{error}</ErrorText>
+      <ErrorText>{error ?? handing.error}</ErrorText>
     </div>
   );
 }

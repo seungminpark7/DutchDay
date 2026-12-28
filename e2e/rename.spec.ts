@@ -155,6 +155,12 @@ test('총무를 넘겨도 나는 새 총무로 옮겨 가지 않는다', async (
   await checkLayout(page, settings, '총무 넘기기 확인');
   await confirmIn(card, '넘기기');
 
+  // 설정 시트가 닫히고 새 총무 링크를 전달하는 카드가 보인다.
+  await expect(settings).toBeHidden();
+  await expect(page.getByRole('button', { name: '새 총무 링크 복사' })).toBeVisible();
+  await checkLayout(page, page.getByRole('main'), '새 총무 링크 전달');
+  settings = await openSettings(page);
+
   const check = async (): Promise<void> => {
     await expect(member(settings, '민수').getByText('총무', { exact: true })).toBeVisible();
     await expect(member(settings, '민수').getByText('나', { exact: true })).toHaveCount(0);

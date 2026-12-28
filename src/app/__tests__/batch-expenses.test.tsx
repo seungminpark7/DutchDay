@@ -238,6 +238,7 @@ describe('방: 여러 건 확인', () => {
           view,
           keys: { inviteKey: 'i' },
           isHost,
+          handingOver: false,
           me: HOST,
           keepMe: vi.fn(),
           refresh,

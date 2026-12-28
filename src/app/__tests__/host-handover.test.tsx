@@ -1,15 +1,24 @@
 // @vitest-environment jsdom
-/** 총무 넘기기: 총무가 바뀌어도 '나'는 넘기기 전 사람에 남는다. */
+/** 총무 넘기기: 역할과 총무 키를 함께 넘기고, 새 총무 링크를 전달하면 이 기기는 참여자가 된다. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
+import type { RoomKeys } from '../../lib/api';
 import type { RoomView } from '../../lib/api-types';
 import { createToken } from '../../lib/ids';
 import { AMY, BOB, HOST, sampleView } from '../../lib/__tests__/view-fixture';
+import { HomePage } from '../pages/HomePage';
 import { RoomPage } from '../pages/RoomPage';
-import { api, rooms, storage } from '../services';
+import { api, handovers, rooms, storage } from '../services';
 
+const CARD = '새 총무 링크를 전달해 주세요';
+const copy = vi.fn<(text: string) => Promise<void>>();
+
+beforeEach(() => {
+  copy.mockReset().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', Object.assign(navigator, { clipboard: { writeText: copy } }));
+});
 afterEach(async () => {
   cleanup();
   vi.restoreAllMocks();
@@ -24,31 +33,48 @@ const handedTo = (view: RoomView, memberId: string): RoomView => ({
   members: view.members.map((item) => ({ ...item, is_host: item.member_id === memberId })),
 });
 
-/** 총무 링크로 연 방의 설정. */
+const show = (path: string): void => {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/room/:roomId" element={<RoomPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+};
+
+/** 총무 링크로 연 방의 설정. 서버는 키를 확인하고, 맞는 총무 키로만 총무를 바꾼다. */
 async function openRoom(myMemberId?: string) {
   const base = sampleView();
   const roomId = createToken();
   let view: RoomView = { ...base, room: { ...base.room, room_id: roomId, is_locked: false } };
   const keys = { inviteKey: createToken(), hostKey: createToken() };
+  let hostKey: string = keys.hostKey;
   rooms.remember({
     roomId,
     title: '제주',
     ...keys,
     ...(myMemberId !== undefined && { myMemberId }),
   });
-  vi.spyOn(api, 'getRoom').mockImplementation(() => Promise.resolve(view));
-  const patch = vi.spyOn(api, 'patchRoom').mockImplementation((_id, _keys, _options, body) => {
+  vi.spyOn(api, 'getRoom').mockImplementation((_id, using: RoomKeys) =>
+    using.hostKey === hostKey || using.inviteKey === keys.inviteKey
+      ? Promise.resolve(view)
+      : Promise.reject(new ApiError(401, 'INVITE_KEY_INVALID', '초대 링크가 맞지 않아요.')),
+  );
+  const patch = vi.spyOn(api, 'patchRoom').mockImplementation((_id, using, _options, body) => {
+    if (using.hostKey !== hostKey) {
+      return Promise.reject(new ApiError(403, 'HOST_KEY_REQUIRED', '총무만 할 수 있어요.'));
+    }
     view = handedTo(view, body.host_member_id ?? '');
+    hostKey = body.new_host_key ?? hostKey;
     return Promise.resolve({ revision: view.room.revision } as never);
   });
-  render(
-    <MemoryRouter initialEntries={[`/room/${roomId}`]}>
-      <Routes>
-        <Route path="/room/:roomId" element={<RoomPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
-  fireEvent.click(await screen.findByRole('button', { name: '설정' }));
+  show(`/room/${roomId}`);
+  const openSettings = async (): Promise<void> => {
+    fireEvent.click(await screen.findByRole('button', { name: '설정' }));
+  };
+  await openSettings();
   const nameOf = (id: string) => view.members.find((item) => item.member_id === id)?.name ?? '';
   const badges = (id: string) => {
     const row = within(screen.getByRole('dialog', { name: '설정' })).getByRole('listitem', {
@@ -56,33 +82,45 @@ async function openRoom(myMemberId?: string) {
     });
     return ['총무', '나'].filter((text) => within(row).queryByText(text, { selector: 'span' }));
   };
-  const handOver = (id: string): void => {
+  const handOver = (id: string, [button, confirm] = ['총무 넘기기', '넘기기']): void => {
     fireEvent.click(screen.getByRole('button', { name: `${nameOf(id)} 관리` }));
-    fireEvent.click(screen.getByRole('button', { name: '총무 넘기기' }));
-    fireEvent.click(
-      within(screen.getByRole('alertdialog')).getByRole('button', { name: '넘기기' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: confirm }));
   };
-  return { roomId, patch, badges, handOver };
+  return { roomId, keys, patch, badges, handOver, openSettings, hostKey: () => hostKey };
 }
+
+const reopen = (path: string): void => {
+  cleanup();
+  show(path);
+};
+
+const homeBadge = async (): Promise<boolean> => {
+  const link = await screen.findByRole('link', { name: /제주/ });
+  return within(link).queryByText('총무') !== null;
+};
 
 it.each([
   ['고르지 않았으면', undefined],
   ['건너뛰었으면', ''],
 ])('내 이름을 %s 넘기기 전 총무로 정해 새 총무에게 나가 붙지 않는다', async (_label, mine) => {
-  const { roomId, badges, handOver } = await openRoom(mine);
+  const { roomId, badges, handOver, openSettings } = await openRoom(mine);
   expect(badges(HOST)).toEqual(['총무', '나']);
   handOver(AMY);
-  await waitFor(() => expect(badges(AMY)).toEqual(['총무']));
+  await screen.findByText(CARD);
+  await openSettings();
+  expect(badges(AMY)).toEqual(['총무']);
   expect(badges(HOST)).toEqual(['나']);
   // 다시 열어도 같다.
   expect(rooms.get(roomId)?.myMemberId).toBe(HOST);
 });
 
 it('이미 고른 이름은 바꾸지 않는다', async () => {
-  const { roomId, badges, handOver } = await openRoom(BOB);
+  const { roomId, badges, handOver, openSettings } = await openRoom(BOB);
   handOver(AMY);
-  await waitFor(() => expect(badges(AMY)).toEqual(['총무']));
+  await screen.findByText(CARD);
+  await openSettings();
+  expect(badges(AMY)).toEqual(['총무']);
   expect(badges(BOB)).toEqual(['나']);
   expect(rooms.get(roomId)?.myMemberId).toBe(BOB);
 });
@@ -94,4 +132,86 @@ it('넘기지 못하면 총무와 나가 그대로다', async () => {
   await screen.findByText('연결하지 못했어요.');
   expect(badges(HOST)).toEqual(['총무', '나']);
   expect(badges(AMY)).toEqual([]);
+  expect(screen.queryByText(CARD)).toBeNull();
+});
+
+it('넘기면 새 총무 링크를 전달하는 카드가 뜨고, 전달했어요를 누르면 참여자가 된다', async () => {
+  const { roomId, keys, patch, handOver, hostKey, openSettings } = await openRoom();
+  handOver(AMY);
+  await screen.findByText(CARD);
+  // 설정 시트가 카드를 가리지 않는다.
+  expect(screen.queryByRole('dialog', { name: '설정' })).toBeNull();
+  expect(patch.mock.calls[0]?.[3]).toEqual({ host_member_id: AMY, new_host_key: hostKey() });
+  expect(hostKey()).not.toBe(keys.hostKey);
+  expect(rooms.get(roomId)?.hostKey).toBeUndefined();
+  screen.getByText(
+    /반드시 새 총무 개인에게만 보내 주세요\. 전달이 끝나면 ‘전달했어요’를 눌러 주세요\./,
+  );
+
+  // 새로고침해도 남고, 홈에서는 아직 총무다.
+  reopen('/');
+  expect(await homeBadge()).toBe(true);
+  reopen(`/room/${roomId}`);
+  await screen.findByText(CARD);
+  fireEvent.click(screen.getByRole('button', { name: '새 총무 링크 복사' }));
+  await screen.findByText('복사했어요.');
+  expect(copy.mock.calls[0]?.[0]).toContain(
+    `#/room/${roomId}?key=${keys.inviteKey}&host=${hostKey()}`,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: '전달했어요' }));
+  await waitFor(() => expect(screen.queryByText(CARD)).toBeNull());
+  expect(rooms.get(roomId)).toMatchObject({ myMemberId: HOST, inviteKey: keys.inviteKey });
+  expect(rooms.get(roomId)?.hostKey).toBeUndefined();
+  expect(handovers.get(roomId)).toBeUndefined();
+  await openSettings();
+  for (const name of ['방 설정 저장', '총무 링크 새로 만들기', '방 즉시 삭제', /관리$/]) {
+    expect(screen.queryByRole('button', { name })).toBeNull();
+  }
+  reopen('/');
+  expect(await homeBadge()).toBe(false);
+});
+
+it('복사하지 않고 전달했어요를 누르면 한 번 더 묻는다', async () => {
+  const { roomId, handOver } = await openRoom();
+  handOver(AMY);
+  await screen.findByText(CARD);
+  fireEvent.click(screen.getByRole('button', { name: '전달했어요' }));
+  const ask = screen.getByRole('alertdialog');
+  expect(ask.textContent).toContain('누르면 이 링크를 다시 볼 수 없어요.');
+  fireEvent.click(within(ask).getByRole('button', { name: '취소' }));
+  expect(handovers.get(roomId)).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: '전달했어요' }));
+  fireEvent.click(screen.getByRole('button', { name: '보냈어요' }));
+  await waitFor(() => expect(handovers.get(roomId)).toBeUndefined());
+});
+
+it('응답을 잃으면 다시 열 때 카드가 이어진다', async () => {
+  const { roomId, patch, handOver, hostKey } = await openRoom();
+  const server = patch.getMockImplementation();
+  patch.mockImplementationOnce(async (...args) => {
+    await server?.(...args);
+    throw new ApiError(0, 'NETWORK', '연결하지 못했어요.');
+  });
+  handOver(AMY);
+  await screen.findByText('연결하지 못했어요.');
+  reopen(`/room/${roomId}`);
+  await screen.findByText(CARD);
+  expect(handovers.get(roomId)).toEqual({ hostKey: hostKey() });
+});
+
+it('전달하기 전에는 내가 다시 맡을 수 있다. 앞서 만든 링크는 막힌다', async () => {
+  const { roomId, handOver, hostKey, openSettings, badges } = await openRoom();
+  handOver(AMY);
+  await screen.findByText(CARD);
+  const sent = hostKey();
+  await openSettings();
+  // 넘기는 중에는 총무 링크를 따로 바꾸거나 보관하지 않는다.
+  expect(screen.queryByRole('button', { name: /^총무 링크/ })).toBeNull();
+  handOver(HOST, ['내가 총무 맡기', '맡기']);
+  await waitFor(() => expect(badges(HOST)).toEqual(['총무', '나']));
+  expect(hostKey()).not.toBe(sent);
+  expect(rooms.get(roomId)?.hostKey).toBe(hostKey());
+  expect(handovers.get(roomId)).toBeUndefined();
+  expect(screen.queryByText(CARD)).toBeNull();
 });

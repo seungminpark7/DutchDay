@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 /** 계좌 요청은 account-requests.test.tsx 가 확인한다. */
-const NO_REQUEST = { onPickName: () => {}, onRequest: () => {} };
+const NO_REQUEST = { onPickName: () => {}, onRequest: () => {}, onHandedOver: () => {} };
 
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const query = (name: string | RegExp) => screen.queryByRole('button', { name });
@@ -64,6 +64,7 @@ const session = (view: RoomView = sampleView(), patch: Partial<RoomSession> = {}
   view,
   keys: { hostKey: 'h', inviteKey: 'i' },
   isHost: true,
+  handingOver: false,
   me: HOST,
   keepMe: vi.fn(),
   refresh: vi.fn(() => Promise.resolve(view)),

@@ -54,6 +54,7 @@ function show(view = viewWith(), patch: Partial<RoomSession> = {}) {
     view,
     keys: { inviteKey: 'invite', hostKey: 'host-1' },
     isHost: true,
+    handingOver: false,
     me: HOST,
     keepMe: vi.fn(),
     refresh: vi.fn(() => Promise.resolve(view)),

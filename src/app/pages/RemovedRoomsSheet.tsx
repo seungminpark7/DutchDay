@@ -7,7 +7,7 @@ import { ConfirmButton } from '../components/Confirm';
 import { Sheet } from '../components/Sheet';
 import { Button } from '../components/ui';
 import { useAccount } from '../hooks';
-import { account } from '../services';
+import { account, handovers, isHostRoom, rooms } from '../services';
 import { showToast } from '../toasts';
 
 /** 홈의 '되돌리기'와 보관함의 '복구'가 함께 쓴다. */
@@ -20,6 +20,11 @@ export function restoreRoom(roomId: string): void {
         ? `최근 정산 방이 ${MAX_RECENT_ROOMS}개로 가득 찼어요. 목록에서 방을 지운 뒤 복구해 주세요.`
         : '보관함에 없는 방이에요.',
   );
+}
+
+/** 보관함에서 아주 지운 방은 넘기던 총무의 키도 버린다. 최근 방 목록에도 있는 방이면 남긴다. */
+function forgetHandover(roomId: string): void {
+  if (!rooms.get(roomId)) handovers.remove(roomId);
 }
 
 function RemovedRoomRow({ room, now }: { room: RemovedRoom; now: number }) {
@@ -35,7 +40,7 @@ function RemovedRoomRow({ room, now }: { room: RemovedRoom; now: number }) {
         <p className="truncate font-semibold">{name}</p>
         <p className="flex items-center gap-1.5 text-xs text-sub">
           {removed.getMonth() + 1}월 {removed.getDate()}일 삭제 · {daysLeft(room, now)}일 남음
-          {room.hostKey && (
+          {isHostRoom(room) && (
             <span className="shrink-0 rounded-full bg-page px-2 py-0.5 font-semibold text-accent">
               총무
             </span>
@@ -52,7 +57,7 @@ function RemovedRoomRow({ room, now }: { room: RemovedRoom; now: number }) {
           variant="danger"
           aria-label={`${name} 영구 삭제`}
           question={
-            room.hostKey
+            isHostRoom(room)
               ? '보관함에서 영구 삭제할까요? 방은 남지만, 총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.'
               : '보관함에서 영구 삭제할까요? 방은 남지만, 다시 들어오려면 초대 링크가 필요해요.'
           }
@@ -60,6 +65,7 @@ function RemovedRoomRow({ room, now }: { room: RemovedRoom; now: number }) {
           onAsking={setAsking}
           onConfirm={() => {
             account.purgeRemoved(room.roomId);
+            forgetHandover(room.roomId);
             showToast('보관함에서 영구 삭제했어요.');
           }}
         >
@@ -96,6 +102,7 @@ export function RemovedRoomsSheet({ onClose }: { onClose: () => void }) {
             confirmLabel="모두 영구 삭제"
             onConfirm={() => {
               account.emptyRemoved();
+              for (const { roomId } of list) forgetHandover(roomId);
               showToast('보관함을 비웠어요.');
             }}
           >

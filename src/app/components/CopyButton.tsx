@@ -8,10 +8,12 @@ export function CopyButton({
   label,
   text,
   variant = 'secondary',
+  onCopied,
 }: {
   label: string;
   text: string;
   variant?: 'primary' | 'secondary';
+  onCopied?: () => void;
 }) {
   const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
   const current = result?.text === text ? result : null;
@@ -20,7 +22,12 @@ export function CopyButton({
       <Button
         variant={variant}
         className="flex items-center justify-center gap-2"
-        onClick={() => void copyText(text).then((ok) => setResult({ text, ok }))}
+        onClick={() =>
+          void copyText(text).then((ok) => {
+            setResult({ text, ok });
+            if (ok) onCopied?.();
+          })
+        }
       >
         {current?.ok ? <Check aria-hidden size={16} /> : <Copy aria-hidden size={16} />}
         {label}

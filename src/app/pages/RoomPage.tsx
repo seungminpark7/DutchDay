@@ -15,6 +15,7 @@ import { useRoomSave } from '../hooks';
 import { appUrl, pendingLinks, rooms, storage } from '../services';
 import { ExpenseSheet } from './room/ExpenseSheet';
 import { ExpensesTab } from './room/ExpensesTab';
+import { HandoverCard } from './room/HandoverCard';
 import { ImportSheet } from './room/ImportSheet';
 import { KakaoBanner } from './room/KakaoBanner';
 import { NamePicker } from './room/NamePicker';
@@ -123,6 +124,7 @@ function Room({ roomId }: { roomId: string }) {
     view: ready.view,
     keys: ready.keys,
     isHost: ready.isHost,
+    handingOver: ready.handingOver,
     me,
     keepMe: () => {
       if (!myId && me !== '') chooseMe(me);
@@ -180,10 +182,20 @@ function Room({ roomId }: { roomId: string }) {
         )}
         {ready && session && (
           <>
-            <KakaoBanner
-              roomLink={buildRoomLink(appUrl(), { roomId, ...ready.keys })}
-              hasHostKey={ready.keys.hostKey !== undefined}
-            />
+            {ready.handingOver ? (
+              <HandoverCard
+                roomId={roomId}
+                keys={ready.keys}
+                hostName={members.find((member) => member.is_host)?.name ?? ''}
+                onDone={retry}
+              />
+            ) : (
+              // 넘기는 중에는 새 총무에게 줄 권한을 이 기기의 다른 브라우저로 옮기지 않는다.
+              <KakaoBanner
+                roomLink={buildRoomLink(appUrl(), { roomId, ...ready.keys })}
+                hasHostKey={ready.keys.hostKey !== undefined}
+              />
+            )}
             {ready.rejectedLink && (
               <p role="alert" className="rounded-2xl bg-card p-4 font-semibold text-send">
                 받은 링크가 맞지 않아 저장해 둔 링크로 열었어요.
@@ -209,7 +221,7 @@ function Room({ roomId }: { roomId: string }) {
                 </Button>
               </div>
             )}
-            {keyGuide && (
+            {keyGuide && !ready.handingOver && (
               <KeyGuide
                 roomId={roomId}
                 keys={ready.keys}

@@ -291,7 +291,8 @@ export function getTransferSheet({ state }: ReadInput): Response {
 // ─── 수정·삭제·키 재발급 ────────────────────────────────────
 
 /**
- * 방 설정 수정과 방장 위임(host_member_id).
+ * 방 설정 수정과 방장 위임(host_member_id). 위임할 때 새 방장키(new_host_key)를 함께 받으면 같은
+ * batch 에서 키도 바꾼다. 역할만 바뀌고 키는 남거나 그 반대인 상태가 생기지 않는다.
  * 정산 결과를 바꾸는 항목과 지출 승인 설정은 확정된 방에서 거부한다. 제목과 mode 는 확정 뒤에도 고칠 수 있다.
  */
 export async function patchRoom(context: WriteContext, body: unknown): Promise<Response> {
@@ -304,6 +305,7 @@ export async function patchRoom(context: WriteContext, body: unknown): Promise<R
     'transfer_mode',
     'require_expense_approval',
     'host_member_id',
+    'new_host_key',
   ]);
   if (Object.keys(fields).length === 0) throw badRequest('수정할 필드가 없습니다.');
   const baseVersion = readCounter(headers, BASE_VERSION_HEADER);
@@ -368,6 +370,16 @@ export async function patchRoom(context: WriteContext, body: unknown): Promise<R
         .bind(room.room_id, newHostId),
     );
   }
+  if ('new_host_key' in fields) {
+    if (!('host_member_id' in fields)) {
+      throw badRequest('new_host_key 는 host_member_id 와 함께 보내야 합니다.');
+    }
+    const hostHash = await sha256Hex(asToken(fields.new_host_key, 'new_host_key'));
+    if (hostHash === room.host_key_hash) throw badRequest('새 키가 필요합니다.');
+    if (hostHash === room.invite_key_hash) throw keysNotDistinct();
+    set('host_key_hash', hostHash);
+    statements.push(dropPushSubscriptions(db, room.room_id));
+  }
   if (affectsSettlement) conditions.unshift(unlocked);
 
   return commitWrite(context, {
@@ -393,6 +405,12 @@ export async function deleteRoom({ db, room, credential }: WriteContext): Promis
   return json({ deleted: true, room_id: room.room_id });
 }
 
+const keysNotDistinct = (): HttpError => badRequest('초대키와 방장키는 서로 달라야 합니다.');
+
+/** 샌 총무 링크로 켠 알림이 남지 않게 한다. 새 총무 링크를 가진 기기에서 다시 켠다. */
+const dropPushSubscriptions = (db: D1Database, roomId: string): D1PreparedStatement =>
+  db.prepare('DELETE FROM push_subscriptions WHERE room_id = ?').bind(roomId);
+
 /** 초대키·방장키 재발급. 새 키는 클라이언트가 만들고 서버는 해시만 바꾼다. */
 export async function reissueKeys(context: WriteContext, body: unknown): Promise<Response> {
   const { db, room, headers } = context;
@@ -409,7 +427,7 @@ export async function reissueKeys(context: WriteContext, body: unknown): Promise
   if (inviteHash === room.invite_key_hash && hostHash === room.host_key_hash) {
     throw badRequest('새 키가 필요합니다.');
   }
-  if (inviteHash === hostHash) throw badRequest('초대키와 방장키는 서로 달라야 합니다.');
+  if (inviteHash === hostHash) throw keysNotDistinct();
   return commitWrite(context, {
     action: 'room.rekey',
     entityId: room.room_id,
@@ -424,10 +442,7 @@ export async function reissueKeys(context: WriteContext, body: unknown): Promise
       ...(inviteHash === room.invite_key_hash
         ? []
         : [db.prepare('DELETE FROM member_account_requests WHERE room_id = ?').bind(room.room_id)]),
-      // 샌 총무 링크로 켠 알림이 남지 않게 한다. 새 총무 링크를 가진 기기에서 다시 켠다.
-      ...(hostHash === room.host_key_hash
-        ? []
-        : [db.prepare('DELETE FROM push_subscriptions WHERE room_id = ?').bind(room.room_id)]),
+      ...(hostHash === room.host_key_hash ? [] : [dropPushSubscriptions(db, room.room_id)]),
     ],
   });
 }

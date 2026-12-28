@@ -662,6 +662,21 @@ describe('동기화', () => {
     expect([reply.status, reply.body.savedRoomIds]).toEqual([200, []]);
   });
 
+  it('총무를 넘긴 기기가 총무 키 없이 다시 보내면 계정의 옛 총무 키가 지워진다', async () => {
+    const { browser } = await member();
+    const room = await RoomClient.create(h.env);
+    await browser.call('PUT', '/rooms', { rooms: [entry(room, { host_key: room.hostKey })] });
+    const handed = await room.call('PATCH', '', {
+      key: 'host',
+      version: 1,
+      body: { host_member_id: room.members[1], new_host_key: newId('host') },
+    });
+    expect(handed.status).toBe(200);
+    await browser.call('PUT', '/rooms', { rooms: [entry(room)] });
+    const [saved] = (await browser.call('GET')).body.rooms;
+    expect([saved.invite_key, saved.host_key]).toEqual([room.inviteKey, undefined]);
+  });
+
   it('목록에서 지우면 다른 기기에서도 사라지고 방은 남는다. 방을 지우면 목록에서도 사라진다', async () => {
     const { browser } = await member();
     const [kept, deleted] = [await RoomClient.create(h.env), await RoomClient.create(h.env)];

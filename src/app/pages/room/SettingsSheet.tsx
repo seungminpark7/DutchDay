@@ -27,7 +27,7 @@ import { useAccount, useMainAccount, useRoomSave } from '../../hooks';
 import { useGoHome } from '../../go-home';
 import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../../messages';
 import { leaveSheetHistory, replaceSheetUrl } from '../../sheet-history';
-import { account, api, appUrl, push, reissues, rooms, storage } from '../../services';
+import { account, api, appUrl, handovers, push, reissues, rooms, storage } from '../../services';
 import { showToast } from '../../toasts';
 import { AccountRequestSheet } from './AccountRequestSheet';
 import { MemberSettings } from './MemberSettings';
@@ -173,7 +173,7 @@ const REISSUED_IN_ACCOUNT: Record<ReissueTarget, string> = {
 };
 
 function LinkSection({ session }: { session: RoomSession }) {
-  const { roomId, view, keys, isHost, reload } = session;
+  const { roomId, view, keys, isHost, handingOver, reload } = session;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<ReissueTarget | null>(null);
@@ -194,10 +194,11 @@ function LinkSection({ session }: { session: RoomSession }) {
       // 주소에 남은 옛 키를 지운다. 새 키는 저장돼 있다.
       replaceSheetUrl(`${window.location.pathname}${window.location.search}#/room/${roomId}`);
       setDone(target);
-      reload();
+      // 새 버전을 받기 전에 다른 링크를 또 만들면 내가 한 일이 충돌로 보인다.
+      await reload();
     } catch (caught) {
       setError(writeMessage(caught));
-      if (caught instanceof ApiError && caught.status === 409) reload();
+      if (caught instanceof ApiError && caught.status === 409) await reload();
     } finally {
       running.current = false;
       setBusy(false);
@@ -211,15 +212,23 @@ function LinkSection({ session }: { session: RoomSession }) {
       )}
       {isHost && hostKey && (
         <>
-          <CopyButton
-            label={inAccount ? '총무 링크 복사 (백업용)' : '총무 링크 다시 보관'}
-            text={buildRoomLink(appUrl(), { roomId, hostKey, ...(inviteKey && { inviteKey }) })}
-          />
-          <p className="text-sm text-sub">
-            {inAccount
-              ? '총무 링크는 내 계정에 저장돼요. 다른 사람에게는 보내지 마세요.'
-              : "총무 링크는 카톡 '나와의 채팅'에만 보관하세요."}
-          </p>
+          {handingOver ? (
+            <p className="text-sm text-sub">
+              새 총무 링크는 방 화면 맨 위의 카드에서 복사해 전달해 주세요.
+            </p>
+          ) : (
+            <>
+              <CopyButton
+                label={inAccount ? '총무 링크 복사 (백업용)' : '총무 링크 다시 보관'}
+                text={buildRoomLink(appUrl(), { roomId, hostKey, ...(inviteKey && { inviteKey }) })}
+              />
+              <p className="text-sm text-sub">
+                {inAccount
+                  ? '총무 링크는 내 계정에 저장돼요. 다른 사람에게는 보내지 마세요.'
+                  : "총무 링크는 카톡 '나와의 채팅'에만 보관하세요."}
+              </p>
+            </>
+          )}
           {unfinished && (
             <p role="status" className="text-sm font-semibold text-send">
               끝나지 않은 재발급이 있어요. 아래 버튼을 누르면 이어서 해요.
@@ -241,18 +250,20 @@ function LinkSection({ session }: { session: RoomSession }) {
           >
             초대 링크 새로 만들기
           </ConfirmButton>
-          <ConfirmButton
-            disabled={busy}
-            question={`총무 링크를 새로 만들면 지금 총무 링크는 쓸 수 없어요. ${
-              inAccount
-                ? '새 총무 링크가 내 계정에 자동 저장돼요.'
-                : '만든 뒤 꼭 다시 보관해 주세요.'
-            }${view.push ? ' 켜 둔 승인 요청 알림은 모든 기기에서 꺼져요.' : ''}`}
-            confirmLabel="새로 만들기"
-            onConfirm={() => void reissue('host')}
-          >
-            총무 링크 새로 만들기
-          </ConfirmButton>
+          {!handingOver && (
+            <ConfirmButton
+              disabled={busy}
+              question={`총무 링크를 새로 만들면 지금 총무 링크는 쓸 수 없어요. ${
+                inAccount
+                  ? '새 총무 링크가 내 계정에 자동 저장돼요.'
+                  : '만든 뒤 꼭 다시 보관해 주세요.'
+              }${view.push ? ' 켜 둔 승인 요청 알림은 모든 기기에서 꺼져요.' : ''}`}
+              confirmLabel="새로 만들기"
+              onConfirm={() => void reissue('host')}
+            >
+              총무 링크 새로 만들기
+            </ConfirmButton>
+          )}
           <ErrorText>{error}</ErrorText>
         </>
       )}
@@ -369,6 +380,7 @@ function DeleteSection({ session: { roomId, keys } }: { session: RoomSession }) 
     // 서버에서 지운 방은 보관함에도 남기지 않는다.
     account.purgeRemoved(roomId);
     reissues.remove(roomId);
+    handovers.remove(roomId);
     createExpenseDrafts(storage, roomId).clearAll();
     showToast('방을 삭제했어요.');
     await goHome();
@@ -406,7 +418,7 @@ export function SettingsSheet({
   onPickName: () => void;
   onImport: () => void;
 }) {
-  const { view, isHost } = session;
+  const { view, isHost, handingOver } = session;
   const { room, account_requests: requests } = view;
   const roomWrite = useWrite(session);
   // RoomForm 은 저장하면 새 버전으로 다시 만들어지므로 결과는 여기서 들고 있는다.
@@ -445,13 +457,19 @@ export function SettingsSheet({
             />
           </Section>
         )}
-        {isHost && view.push?.enabled && (
+        {/* 곧 내려놓을 권한으로 알림을 켜지 않게 한다. */}
+        {isHost && !handingOver && view.push?.enabled && (
           <Section title="승인 요청 알림">
             <PushSettings session={session} publicKey={view.push.public_key} />
           </Section>
         )}
         <Section title="참여자와 계좌" ref={membersSection}>
-          <MemberSettings session={session} onPickName={onPickName} onRequest={setRequesting} />
+          <MemberSettings
+            session={session}
+            onPickName={onPickName}
+            onRequest={setRequesting}
+            onHandedOver={onClose}
+          />
         </Section>
         <Section title="지출 한꺼번에 넣기">
           <p className="text-sm text-sub">

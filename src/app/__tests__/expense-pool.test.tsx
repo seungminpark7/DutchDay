@@ -35,6 +35,7 @@ const open = (view: RoomView, target: string = NEW_EXPENSE) =>
         view,
         keys: { hostKey: 'h', inviteKey: 'i' },
         isHost: true,
+        handingOver: false,
         me: HOST,
         keepMe: vi.fn(),
         refresh: vi.fn(() => Promise.resolve(view)),

@@ -7,9 +7,10 @@
  *
  * 서버는 총무 키가 틀려도 초대 키가 맞으면 200 을 주므로, 두 키는 반드시 하나씩 따로 확인한다.
  */
-import { ApiError } from './api';
 import type { ApiClient, RoomKeys } from './api';
 import type { RoomView } from './api-types';
+import { openHandover, tryKey } from './handover';
+import type { HandoverStore } from './handover';
 import { isToken } from './ids';
 import type { RoomLink } from './links';
 import type { RecentRooms } from './recent-rooms';
@@ -62,6 +63,7 @@ export interface AccessDependencies {
   readonly rooms: RecentRooms;
   readonly pending: PendingLinks;
   readonly reissues: ReissueStore;
+  readonly handovers: HandoverStore;
 }
 
 export type Access =
@@ -75,24 +77,19 @@ export type Access =
       readonly rejectedLink: boolean;
       /** 저장해 둔 총무 키가 더는 맞지 않는다(다른 기기에서 재발급). */
       readonly staleHostKey: boolean;
+      /** 총무를 넘겼고, 새 총무 링크를 아직 전달하지 않았다. */
+      readonly handingOver: boolean;
     }
   | { readonly status: 'nokey' }
   | { readonly status: 'denied' };
 
-/** 키가 거부되면 null. 그 밖의 실패(연결, 없는 방)는 그대로 던진다. */
-async function tryKey(api: ApiClient, roomId: string, keys: RoomKeys): Promise<RoomView | null> {
-  try {
-    return await api.getRoom(roomId, keys);
-  } catch (error) {
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return null;
-    throw error;
-  }
-}
-
 export async function openRoom(deps: AccessDependencies, roomId: string): Promise<Access> {
-  const { api, rooms, pending, reissues } = deps;
+  const { api, rooms, pending, reissues, handovers } = deps;
+  const before = rooms.get(roomId);
+  const author = before?.authorKey === undefined ? {} : { authorKey: before.authorKey };
+  // 총무를 넘기는 중이면 그 키가 먼저다. 목록의 키를 바꿀 수 있어 끝난 뒤에 목록을 다시 읽는다.
+  const handover = await openHandover(deps, roomId, author);
   const stored = rooms.get(roomId);
-  const author = stored?.authorKey === undefined ? {} : { authorKey: stored.authorKey };
   const link = pending.get(roomId);
   const reissue = reissues.get(roomId);
   const incoming: Record<KeyName, (string | undefined)[]> = {
@@ -101,14 +98,19 @@ export async function openRoom(deps: AccessDependencies, roomId: string): Promis
   };
 
   const verified: { hostKey?: string; inviteKey?: string } = {};
-  const views: Partial<Record<KeyName, RoomView>> = {};
+  const views: Partial<Record<KeyName, RoomView>> = handover ? { hostKey: handover.view } : {};
   let rejectedLink = false;
-  let tried = false;
+  let tried = handover !== null;
 
   // 1. 저장해 둔 것과 다른 새 키를 먼저 확인한다.
   for (const name of ['hostKey', 'inviteKey'] as const) {
     for (const key of incoming[name]) {
       if (key === undefined || key === stored?.[name]) continue;
+      if (name === 'hostKey' && handover) {
+        // 맞는 총무 키는 하나뿐이다. 내가 보낸 새 총무 링크를 눌러도 전달하는 중인 상태를 지킨다.
+        rejectedLink ||= key === link?.hostKey && key !== handover.hostKey;
+        continue;
+      }
       tried = true;
       const view = await tryKey(api, roomId, { [name]: key, ...author });
       if (view) {
@@ -121,7 +123,7 @@ export async function openRoom(deps: AccessDependencies, roomId: string): Promis
   }
 
   // 2. 새 키가 없거나 맞지 않으면 저장해 둔 키를 쓴다.
-  const hostKey = verified.hostKey ?? stored?.hostKey;
+  const hostKey = handover?.hostKey ?? verified.hostKey ?? stored?.hostKey;
   const inviteKey = verified.inviteKey ?? stored?.inviteKey;
   if (hostKey !== undefined && !views.hostKey) {
     tried = true;
@@ -155,5 +157,6 @@ export async function openRoom(deps: AccessDependencies, roomId: string): Promis
     isHost,
     rejectedLink,
     staleHostKey: hostKey !== undefined && !isHost,
+    handingOver: handover !== null && handovers.get(roomId)?.hostKey === handover.hostKey,
   };
 }

@@ -75,6 +75,8 @@ export interface PatchRoomBody {
   transfer_mode?: TransferMode;
   require_expense_approval?: boolean;
   host_member_id?: string;
+  /** 총무를 넘길 때 함께 바꾸는 총무 키. host_member_id 없이는 보낼 수 없다. */
+  new_host_key?: string;
 }
 
 export interface BankBody {

@@ -581,6 +581,24 @@ describe('총무 링크 재발급', () => {
   });
 });
 
+describe('총무 넘기기', () => {
+  it.each([
+    ['새 총무 키까지 바꾸면 구독을 모두 지운다', true, 0],
+    ['역할만 바꾸는 옛 화면의 요청이면 남긴다', false, 2],
+  ])('%s', async (_, rekey, left) => {
+    const { client } = await roomWithDevice();
+    await subscribe(client, (await newDevice()).body);
+    const { room } = await client.view();
+    const reply = await client.call('PATCH', '', {
+      key: 'host',
+      version: room.version,
+      body: { host_member_id: client.members[1], ...(rekey && { new_host_key: newId('new') }) },
+    });
+    expect(reply.status).toBe(200);
+    expect(await rows(client)).toHaveLength(left);
+  });
+});
+
 describe('발송', () => {
   it('허용 목록이 생기기 전에 저장된 주소로는 보내지 않고 나머지에는 보낸다', async () => {
     const { client, device } = await roomWithDevice();

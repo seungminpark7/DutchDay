@@ -101,6 +101,28 @@ test('설정에서 한 일은 설정 시트 안에서 결과를 알려 준다', 
   ).toBeInViewport();
 });
 
+test('방을 늦게 다시 읽어도 링크를 이어서 새로 만들면 내가 한 일이 충돌로 보이지 않는다', async ({
+  page,
+}) => {
+  await createRoom(page);
+  const settings = await openSettings(page);
+  await page.route('**/api/rooms/*', async (route) => {
+    if (route.request().method() === 'GET') await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
+  const statuses: number[] = [];
+  page.on('response', (response) => {
+    if (response.url().endsWith('/reissue-keys')) statuses.push(response.status());
+  });
+  for (const link of ['초대 링크', '총무 링크', '초대 링크']) {
+    await settings.getByRole('button', { name: `${link} 새로 만들기` }).click();
+    await confirmIn(settings, '새로 만들기');
+    await expect(settings.getByText('새 링크를 만들었어요.', { exact: false })).toBeVisible();
+  }
+  await expect(settings.getByRole('button', { name: '총무 링크 새로 만들기' })).toBeEnabled();
+  expect(statuses).toEqual([200, 200, 200]);
+});
+
 test('화면을 내린 채 한 일의 안내는 화면 위에 남는다', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 500 });
   await createRoom(page);

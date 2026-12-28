@@ -472,17 +472,22 @@ describe('방의 다른 기능과 함께', () => {
     expect((await memberRow(client, 1))?.account_no).toBeNull();
   });
 
-  it('총무를 넘기면 새 총무의 요청만 지운다. 옛 총무의 요청은 그 뒤로 받는다', async () => {
+  it.each([
+    ['역할만', false],
+    ['총무 키까지', true],
+  ])('%s 넘기면 새 총무의 요청만 지운다. 옛 총무의 요청은 그 뒤로 받는다', async (_, rekey) => {
     const client = await RoomClient.create(h.env);
     const gone = await client.requestAccount(1, { bank: BANK });
     await client.requestAccount(1, { kakaopay_link: LINK });
     const kept = await client.requestAccount(2, { bank: BANK });
+    const newHost = newId('host');
     const delegated = await client.call('PATCH', '', {
       key: 'host',
       version: 1,
-      body: { host_member_id: client.members[1] },
+      body: { host_member_id: client.members[1], ...(rekey && { new_host_key: newHost }) },
     });
     expect(delegated.status).toBe(200);
+    if (rekey) client.hostKey = newHost;
     expect(await listFor(client, null)).toMatchObject([{ request_id: kept.requestId }]);
     expect(outcome(await approve(client, gone.requestId, 2))).toEqual([
       409,

@@ -199,6 +199,7 @@ describe('방장키 권한', () => {
     ['PATCH', '/members/:member', { bank: BANK }],
     ['PATCH', '/members/:member', { kakaopay_link: null }],
     ['PATCH', '', { host_member_id: 'x' }],
+    ['PATCH', '', { host_member_id: 'x', new_host_key: 'x' }],
     ['PATCH', '', { require_expense_approval: true }],
     ['DELETE', '', undefined],
     ['POST', '/lock', {}],
@@ -406,6 +407,54 @@ describe('멤버', () => {
     ]);
     const removed = await client.call('DELETE', `/members/${oldHost}`, { key: 'host', version: 2 });
     expect(removed.status).toBe(200);
+  });
+
+  it('위임하며 새 방장키를 보내면 역할과 키가 함께 바뀌고, 새 키로 재시도하면 성공이다', async () => {
+    const client = await RoomClient.create(h.env);
+    const [, newHost] = client.members as [string, string];
+    const request = {
+      key: 'host' as const,
+      version: 1,
+      opId: newId('op'),
+      body: { host_member_id: newHost, new_host_key: newId('host2') },
+    };
+    expect((await client.call('PATCH', '', request)).status).toBe(200);
+    // 옛 총무 키에는 총무 권한이 하나도 남지 않는다.
+    for (const [method, path, body] of [
+      ['PATCH', '', { title: '새 이름' }],
+      ['POST', '/lock', {}],
+      ['POST', '/reissue-keys', { new_host_key: newId('host3') }],
+      ['DELETE', '', undefined],
+    ] as const) {
+      const reply = await client.call(method, path, { key: 'host', version: 2, revision: 2, body });
+      expect([reply.status, reply.body.error.code]).toEqual([403, 'HOST_KEY_REQUIRED']);
+    }
+    client.hostKey = request.body.new_host_key;
+    const retry = await client.call('PATCH', '', request);
+    expect([retry.status, retry.body.replayed]).toEqual([200, true]);
+    const { room, members } = await client.view();
+    expect(room.version).toBe(2);
+    expect(members.filter((m: { is_host: boolean }) => m.is_host)).toMatchObject([
+      { member_id: newHost },
+    ]);
+  });
+
+  it('위임이 거절되면 방장키도 그대로다', async () => {
+    const client = await RoomClient.create(h.env);
+    const newHost = client.members[1];
+    const patch = (version: number, body: unknown) =>
+      client.call('PATCH', '', { key: 'host', version, body });
+    const fresh = newId('host2');
+    const refused = [
+      await patch(1, { new_host_key: fresh }),
+      await patch(1, { host_member_id: newHost, new_host_key: 'short' }),
+      await patch(1, { host_member_id: newHost, new_host_key: client.hostKey }),
+      await patch(1, { host_member_id: newHost, new_host_key: client.inviteKey }),
+      await patch(1, { host_member_id: newId(), new_host_key: fresh }),
+      await patch(9, { host_member_id: newHost, new_host_key: fresh }),
+    ];
+    expect(refused.map((reply) => reply.status)).toEqual([400, 400, 400, 400, 404, 409]);
+    expect((await patch(1, { title: '그대로' })).status).toBe(200);
   });
 
   it('없는 멤버에게 위임할 수 없다', async () => {
