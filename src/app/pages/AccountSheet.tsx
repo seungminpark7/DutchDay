@@ -28,6 +28,7 @@ import { account } from '../services';
 import { showToast } from '../toasts';
 import { GeminiKeySheet } from './GeminiKeySheet';
 import { MyAccountsSheet } from './MyAccountsSheet';
+import { RemovedRoomsSheet } from './RemovedRoomsSheet';
 import { RoomDefaultsSheet } from './RoomDefaultsSheet';
 
 const MERGE_LABEL = '이 기기 기록을 계정에 함께 저장';
@@ -414,7 +415,7 @@ const SETTINGS = [
   { id: 'defaults', label: '새 방 기본 설정' },
   { id: 'key', label: '영수증 · 음성 입력 설정' },
 ] as const;
-type Setting = (typeof SETTINGS)[number]['id'];
+type Setting = (typeof SETTINGS)[number]['id'] | 'removed';
 
 /** 다른 화면이나 시트를 여는 한 줄. */
 function MenuRow({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -455,7 +456,7 @@ function SignedIn({
 }: {
   state: AccountSnapshot;
   onOpen: (setting: Setting) => void;
-  /** '내 설정' 바로 아래에 놓는 매뉴얼 버튼. */
+  /** '내 설정' 바로 아래에 놓는 지운 방 보관함과 매뉴얼 버튼. */
   help: ReactNode;
   onCode: (code: string) => void;
   onDone: () => void;
@@ -466,6 +467,7 @@ function SignedIn({
   const [force, setForce] = useState(false);
   const left = [
     state.heldRooms > 0 && `최근 방 ${state.heldRooms}개`,
+    state.localRemoved > 0 && `지운 방 ${state.localRemoved}개`,
     state.localPresets && '저장 계좌·자주 쓰는 참여자',
     state.localSettings && '새 방 기본 설정',
   ].filter((item) => item !== false);
@@ -488,8 +490,9 @@ function SignedIn({
       <MySettings onOpen={onOpen} />
       {help}
       <p className="text-sm text-sub">
-        최근 정산 방(방 이름과 링크), 저장한 계좌, 자주 쓰는 참여자, 새 방 기본 설정, 내 API 키를 이
-        계정에 암호화해 저장해요. 다른 기기에서 같은 아이디로 로그인하면 그대로 이어져요.
+        최근 정산 방과 지운 방 보관함(방 이름과 링크), 저장한 계좌, 자주 쓰는 참여자, 새 방 기본
+        설정, 내 API 키를 이 계정에 암호화해 저장해요. 다른 기기에서 같은 아이디로 로그인하면 그대로
+        이어져요.
       </p>
       <div className="flex items-center justify-between gap-3">
         <p role="status" className="min-w-0 flex-1 text-sm font-semibold">
@@ -590,7 +593,7 @@ function SignedIn({
         <PasswordGate
           danger
           question="계정을 삭제할까요?"
-          description="되돌릴 수 없어요. 계정에 저장한 방 목록, 계좌, 자주 쓰는 참여자, 설정과 API 키가 바로 지워지고 모든 기기에서 로그아웃돼요. 만든 방과 이 기기의 목록은 그대로 남아요."
+          description="되돌릴 수 없어요. 계정에 저장한 방 목록, 지운 방 보관함, 계좌, 자주 쓰는 참여자, 설정과 API 키가 바로 지워지고 모든 기기에서 로그아웃돼요. 만든 방과 이 기기의 목록은 그대로 남아요."
           confirmLabel="계정 삭제"
           onCancel={() => setGate(null)}
           onConfirm={async (password) => {
@@ -652,7 +655,18 @@ export function AccountSheet({
     }
   };
 
-  const help = onManual && <MenuRow onClick={onManual}>사용자 매뉴얼 · 도움말</MenuRow>;
+  const removedCount = account.listRemoved().length;
+  const help = (
+    <div className="flex flex-col gap-2">
+      <MenuRow aria-haspopup="dialog" onClick={() => setSetting('removed')}>
+        <span>
+          지운 방 보관함
+          {removedCount > 0 && <span className="ml-2 text-sm text-sub">{removedCount}개</span>}
+        </span>
+      </MenuRow>
+      {onManual && <MenuRow onClick={onManual}>사용자 매뉴얼 · 도움말</MenuRow>}
+    </div>
+  );
 
   const content = (): ReactNode => {
     if (view === 'code') {
@@ -703,7 +717,7 @@ export function AccountSheet({
           }}
           onDone={onClose}
         />
-        {help && <div className="flex flex-col border-t border-line pt-3">{help}</div>}
+        <div className="border-t border-line pt-3">{help}</div>
       </>
     );
   };
@@ -721,6 +735,7 @@ export function AccountSheet({
       {setting === 'accounts' && <MyAccountsSheet onClose={closeSetting} />}
       {setting === 'people' && <PeopleSheet current={[]} onClose={closeSetting} />}
       {setting === 'defaults' && <RoomDefaultsSheet onClose={closeSetting} />}
+      {setting === 'removed' && <RemovedRoomsSheet onClose={closeSetting} />}
       {setting === 'key' && <GeminiKeySheet onClose={closeSetting} />}
     </>
   );

@@ -27,6 +27,7 @@ import { parseRoomLink } from '../../lib/links';
 import { addPeople } from '../../lib/people';
 import { DEFAULT_MY_NAME, MAX_MEMBERS } from '../../lib/quick';
 import { visitLabels } from '../../lib/recent-rooms';
+import { REMOVED_ROOM_DAYS } from '../../lib/removed-rooms';
 import { loadRoomDefaults } from '../../lib/room-defaults';
 import type { RecentRoom } from '../../lib/recent-rooms';
 import { STORAGE_KEYS } from '../../lib/storage';
@@ -47,10 +48,11 @@ import type { RoomAlerts } from '../push-hooks';
 import { leaveSheetHistory } from '../sheet-history';
 import { account, api, pendingLinks, push, rooms, storage, tabStorage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
-import { showToast } from '../toasts';
+import { showToast, toasts } from '../toasts';
 import { AccountSheet } from './AccountSheet';
 import { InstallGuide } from './InstallGuide';
 import { PushButton, PushSheet, pushUnavailable } from './PushSheet';
+import { restoreRoom } from './RemovedRoomsSheet';
 
 /** 닉네임이 '나' 그대로면 '나' 를 두 번 적지 않는다. */
 const hostLabel = (name: string): string =>
@@ -259,29 +261,44 @@ function RoomBell({
   );
 }
 
-/** 목록에서 지우면 무엇을 잃는지. 계정에 합치지 않은 방은 이 기기에서만 지워진다. */
+/** 어디에서 지워지는지. 계정에 합치지 않은 방은 이 기기에서만 지워진다. */
 function removeQuestion(room: RecentRoom): string {
   const state = account.roomState(room.roomId);
-  const lost = room.hostKey
-    ? '총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.'
-    : '다시 들어오려면 초대 링크가 필요해요.';
-  return state === null || state === 'local'
-    ? `이 기기의 목록에서 지울까요? 방은 남지만, ${lost}`
-    : `계정과 이 기기의 목록에서 지울까요? 방은 남지만, ${lost}`;
+  const place = state === null || state === 'local' ? '이 기기의' : '계정과 이 기기의';
+  return `${place} 목록에서 지울까요? 방은 남고, 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간 복구할 수 있어요.`;
 }
 
 function RecentRoomList({
   list,
   alerts,
   onGuide,
-  onRemove,
 }: {
   list: readonly RecentRoom[];
   alerts: RoomAlerts;
   onGuide: () => void;
-  onRemove: () => void;
 }) {
   const [asking, setAsking] = useState<string | null>(null);
+
+  const remove = (room: RecentRoom): void => {
+    const bell = alerts.bells.get(room.roomId);
+    const target = alerts.rooms.find((item) => item.roomId === room.roomId);
+    const left = push.leave(room.roomId, room.hostKey);
+    account.removeRoom(room.roomId);
+    showToast(
+      `목록에서 지웠어요. 내 계정 > 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간 복구할 수 있어요.`,
+      {
+        label: '되돌리기',
+        run: () => {
+          restoreRoom(room.roomId);
+          // 지우면서 끈 알림도 다시 켠다.
+          if (bell?.on && target) {
+            void left.then(() => push.setRooms([{ ...target, ...bell }], true));
+          }
+        },
+      },
+    );
+  };
+
   if (list.length === 0) return null;
   const visits = visitLabels(list);
   return (
@@ -315,7 +332,11 @@ function RecentRoomList({
                 type="button"
                 aria-label={`${room.title || '방'} 목록에서 지우기`}
                 className={`flex size-11 shrink-0 items-center justify-center rounded-xl text-sub ${PRESS}`}
-                onClick={() => setAsking(asking === room.roomId ? null : room.roomId)}
+                onClick={() => {
+                  // 앞서 지운 방의 안내가 물음을 가리지 않게 닫는다. 그 방은 보관함에서 복구한다.
+                  toasts.close();
+                  setAsking(asking === room.roomId ? null : room.roomId);
+                }}
               >
                 <Trash2 aria-hidden size={18} />
               </button>
@@ -327,10 +348,7 @@ function RecentRoomList({
                 onCancel={() => setAsking(null)}
                 onConfirm={() => {
                   setAsking(null);
-                  void push.leave(room.roomId, room.hostKey);
-                  rooms.remove(room.roomId);
-                  showToast('목록에서 지웠어요.');
-                  onRemove();
+                  remove(room);
                 }}
               />
             )}
@@ -439,10 +457,14 @@ export function HomePage() {
     return form.title !== '' || form.names.length > 0 || form.input !== '';
   });
   const signedIn = useAccount();
-  // 계정에서 새 목록을 받으면 useAccount 가 다시 그린다.
-  const [, redraw] = useState(0);
+  // 방을 지우거나 되돌리거나 계정에서 새 목록을 받으면 useAccount 가 다시 그린다.
   const recent = rooms.list();
   const [accountOpen, setAccountOpen] = useState(false);
+  const openAccount = (): void => {
+    // '되돌리기' 안내가 시트의 '지운 방 보관함'을 가리지 않게 한다.
+    toasts.close();
+    setAccountOpen(true);
+  };
   const alerts = useRoomAlerts(recent);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const navigate = useNavigate();
@@ -474,7 +496,7 @@ export function HomePage() {
               aria-haspopup="dialog"
               aria-label={signedIn.username === null ? '로그인' : `내 계정 ${signedIn.username}`}
               className="flex min-h-11 min-w-0 items-center gap-1.5 text-sm font-semibold text-sub"
-              onClick={() => setAccountOpen(true)}
+              onClick={openAccount}
             >
               <CircleUserRound aria-hidden size={20} className="shrink-0" />
               <span className="truncate">{signedIn.username ?? '로그인'}</span>
@@ -483,9 +505,7 @@ export function HomePage() {
         </div>
         <p className="mt-2 text-sm text-sub">모임·여행 정산을 가볍게</p>
       </header>
-      {signedIn.username === null && recent.length > 0 && (
-        <LoginNudge onOpen={() => setAccountOpen(true)} />
-      )}
+      {signedIn.username === null && recent.length > 0 && <LoginNudge onOpen={openAccount} />}
       <Link to="/quick" className={MENU_CLASS} onClick={openQuick}>
         <Zap aria-hidden className="shrink-0 text-accent" />
         <MenuLabel
@@ -515,12 +535,7 @@ export function HomePage() {
         )}
       </div>
       <PasteLink />
-      <RecentRoomList
-        list={recent}
-        alerts={alerts}
-        onGuide={() => setAlertsOpen(true)}
-        onRemove={() => redraw((count) => count + 1)}
-      />
+      <RecentRoomList list={recent} alerts={alerts} onGuide={() => setAlertsOpen(true)} />
       <InstallGuide />
       {resuming && <ResumeQuickSheet onClose={() => setResuming(false)} />}
       {alertsOpen && <PushSheet alerts={alerts} onClose={() => setAlertsOpen(false)} />}

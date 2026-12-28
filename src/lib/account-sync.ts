@@ -1,5 +1,5 @@
 /**
- * 로그인한 계정과 이 기기의 최근 방 목록·저장한 계좌·자주 쓰는 참여자·새 방 기본 설정·내 Gemini API 키를
+ * 로그인한 계정과 이 기기의 최근 방 목록·지운 방 보관함·저장한 계좌·자주 쓰는 참여자·새 방 기본 설정·내 Gemini API 키를
  * 맞춘다(BACKEND_0C.md §12).
  *
  * - 로그인하지 않았으면 아무 요청도 하지 않는다. 방 화면은 늘 이 기기의 목록만 읽는다.
@@ -10,15 +10,22 @@
  */
 import { ApiError } from './api';
 import type { ApiClient } from './api';
-import type { AccountView, SyncedRoom } from './api-types';
+import type { AccountView } from './api-types';
 import { remoteGeminiKey } from './gemini-key-store';
 import type { GeminiKeyStore } from './gemini-key-store';
 import { hasLocalGrouping, loadGrouping } from './group-preference';
 import { isToken } from './ids';
 import { mergePeople, remotePeople } from './people';
 import type { PeopleStore } from './people';
-import { MAX_RECENT_ROOMS, roomPriority } from './recent-rooms';
+import { fromSynced, MAX_RECENT_ROOMS, roomPriority, toSynced } from './recent-rooms';
 import type { RecentRoom, RecentRooms } from './recent-rooms';
+import {
+  createRemovedRooms,
+  fromSyncedRemoved,
+  mergeRemoved,
+  toSyncedRemoved,
+} from './removed-rooms';
+import type { RemovedRoom, RemovedScope } from './removed-rooms';
 import {
   fromSyncedDefaults,
   hasLocalDefaults,
@@ -42,6 +49,8 @@ interface SyncState {
   readonly known: readonly string[];
   /** 로그인하기 전부터 이 기기에 있었고 합치기를 고르지 않은 방. */
   readonly held: readonly string[];
+  /** 지운 방 보관함에서 뺐다고 알려야 하는 방. 넣을 방은 보관함에 표시(unsent)가 있다. */
+  readonly dropped: readonly string[];
   /** 이 기기의 계좌, 자주 쓰는 참여자, 설정을 계정으로 옮겨야 한다. */
   readonly presets: boolean;
   /** 새 방 기본 설정을 보내야 한다. */
@@ -66,6 +75,8 @@ export interface AccountSnapshot {
   readonly hasRecoveryCode: boolean | null;
   /** 계정에 합치지 않은 방의 수. */
   readonly heldRooms: number;
+  /** 계정에 합치지 않은, 이 기기의 지운 방 보관함에 있는 방의 수. */
+  readonly localRemoved: number;
   /** 이 기기에만 있는 계좌나 자주 쓰는 참여자가 있다. */
   readonly localPresets: boolean;
   /** 이 기기에만 있는 새 방 기본 설정이 있다. */
@@ -94,30 +105,15 @@ const tokens = (value: unknown): string[] => (Array.isArray(value) ? value.filte
 const without = (list: readonly string[], id: string): string[] =>
   list.filter((item) => item !== id);
 
-const toSynced = (room: RecentRoom): SyncedRoom => ({
-  room_id: room.roomId,
-  title: room.title,
-  ...(room.inviteKey !== undefined && { invite_key: room.inviteKey }),
-  ...(room.hostKey !== undefined && { host_key: room.hostKey }),
-  ...(room.myMemberId !== undefined && { my_member_id: room.myMemberId }),
-  visited_at: room.visitedAt,
-});
-
-const fromSynced = (room: SyncedRoom): RecentRoom => ({
-  roomId: room.room_id,
-  title: room.title,
-  ...(room.invite_key !== undefined && { inviteKey: room.invite_key }),
-  ...(room.host_key !== undefined && { hostKey: room.host_key }),
-  ...(room.my_member_id !== undefined && { myMemberId: room.my_member_id }),
-  visitedAt: room.visited_at,
-});
-
 /** 다시 보내도 결과가 같은 거절. 401 은 로그인이 끝난 것이고 429 는 잠시 뒤 다시 보낸다. */
 const isRejected = (error: unknown): boolean =>
   error instanceof ApiError &&
   error.status >= 400 &&
   error.status < 500 &&
   ![401, 426, 429].includes(error.status);
+
+/** 보관함에서 뺄 방을 한 번에 보내는 수. 서버의 상한(MAX_REMOVED_DROPS)과 같다. */
+const MAX_DROPS = 100;
 
 /** 이름을 입력하는 동안 글자마다 보내지 않는다. */
 const DEFAULTS_DELAY_MS = 500;
@@ -135,6 +131,7 @@ export function createAccountSync({
   now = Date.now,
 }: AccountSyncOptions) {
   const listeners = new Set<() => void>();
+  const removedRooms = createRemovedRooms(storage, now);
   /** 시작했거나 기다리는 동기화의 수. */
   let running = 0;
   let wipes = 0;
@@ -144,6 +141,7 @@ export function createAccountSync({
   if (!hasSession()) {
     storage.remove(STORAGE_KEYS.accountDefaults);
     storage.remove(STORAGE_KEYS.accountGroupAmounts);
+    removedRooms.forgetAccount();
   }
 
   const read = (): SyncState | null => {
@@ -156,6 +154,7 @@ export function createAccountSync({
       removed: tokens(value.removed),
       known: tokens(value.known),
       held: tokens(value.held),
+      dropped: tokens(value.dropped),
       // 예전 화면은 로그인한 기기에도 계좌를 적어 두었다(account 표시). 계정으로 옮기고 기기에서 지운다.
       presets: value.presets === true || typeof value.account === 'boolean',
       defaults: value.defaults === true,
@@ -163,6 +162,9 @@ export function createAccountSync({
       syncedAt: typeof value.syncedAt === 'number' ? value.syncedAt : null,
     };
   };
+
+  const unsentRooms = (): RemovedRoom[] =>
+    removedRooms.list('account').filter((room) => room.unsent === true);
 
   const takeSnapshot = (): AccountSnapshot => {
     const state = read();
@@ -173,6 +175,8 @@ export function createAccountSync({
         state !== null &&
         (state.saved.length > 0 ||
           state.removed.length > 0 ||
+          state.dropped.length > 0 ||
+          unsentRooms().length > 0 ||
           state.presets ||
           state.defaults ||
           state.grouping),
@@ -180,6 +184,7 @@ export function createAccountSync({
       syncedAt: state?.syncedAt ?? null,
       hasRecoveryCode: state ? hasRecoveryCode : null,
       heldRooms: held.length > 0 ? rooms.list().filter((r) => held.includes(r.roomId)).length : 0,
+      localRemoved: state ? removedRooms.list('local').length : 0,
       localPresets: savedAccounts.hasLocal() || people.hasLocal(),
       localSettings:
         (storage.read(STORAGE_KEYS.accountDefaults) === null && hasLocalDefaults(storage)) ||
@@ -202,13 +207,15 @@ export function createAccountSync({
 
   const hasLocalData = (): boolean =>
     rooms.list().length > 0 ||
+    removedRooms.list('local').length > 0 ||
     savedAccounts.hasLocal() ||
     people.hasLocal() ||
     hasLocalDefaults(storage) ||
     hasLocalGrouping(storage);
 
-  /** 로그인한 동안 이 기기에 적어 둔 계정의 설정. */
+  /** 로그인한 동안 이 기기에 적어 둔 계정의 설정과 지운 방. */
   const dropAccountSettings = (): void => {
+    removedRooms.forgetAccount();
     storage.remove(STORAGE_KEYS.accountDefaults);
     storage.remove(STORAGE_KEYS.accountGroupAmounts);
   };
@@ -235,6 +242,7 @@ export function createAccountSync({
       removed: [],
       known: [],
       held: merge ? [] : here,
+      dropped: [],
       presets: merge,
       defaults: false,
       grouping: false,
@@ -242,6 +250,7 @@ export function createAccountSync({
     };
     storage.write(STORAGE_KEYS.accountSync, state);
     forgetAccountData();
+    if (merge) removedRooms.moveToAccount();
   };
 
   /** 이 기기의 목록은 그대로 둔다. */
@@ -294,6 +303,26 @@ export function createAccountSync({
     }
   };
 
+  /** 옛 서버가 거절하면 계정에 두지 못한 방을 이 기기의 보관함에 남긴다. */
+  const pushRemoved = async (withDrops: boolean): Promise<void> => {
+    for (let state = read(); state; state = read()) {
+      const dropped = withDrops ? state.dropped.slice(0, MAX_DROPS) : [];
+      const sent = unsentRooms();
+      if (sent.length === 0 && dropped.length === 0) return;
+      const reply = await settle(
+        api.putSettings({ removed_rooms: { put: sent.map(toSyncedRemoved), drop: dropped } }),
+      );
+      const before = new Set(sent.map((room) => JSON.stringify(room)));
+      for (const room of unsentRooms()) {
+        // 보내는 사이에 또 바뀐 방은 표시를 남겨 다시 보낸다.
+        if (!before.has(JSON.stringify(room))) continue;
+        removedRooms.drop('account', [room.roomId]);
+        removedRooms.put(reply ? 'account' : 'local', { ...room, unsent: false });
+      }
+      update((latest) => ({ dropped: latest.dropped.filter((id) => !dropped.includes(id)) }));
+    }
+  };
+
   const pushDefaults = async (): Promise<void> => {
     while (read()?.defaults === true) {
       const current = () => toSyncedDefaults(loadRoomDefaults(storage));
@@ -311,9 +340,31 @@ export function createAccountSync({
     }
   };
   const push = async (): Promise<void> => {
+    // 도중에 끊겨도 방 키가 계정의 목록과 보관함 가운데 한 곳에는 남게, 넣기를 먼저 하고 빼기를 나중에 한다.
+    await pushRemoved(false);
     await pushRooms();
+    await pushRemoved(true);
     await pushDefaults();
     await pushGrouping();
+  };
+
+  /** 아직 보내지 않은 이 기기의 변경은 그대로 두고 나머지는 계정의 것을 따른다. */
+  const applyRemoved = (
+    { settings }: AccountView,
+    before: ReadonlyMap<string, RemovedRoom>,
+    local: ReadonlyMap<string, RecentRoom>,
+  ): void => {
+    if (!settings?.removed_rooms || settings.unreadable) return;
+    const dropped = read()?.dropped ?? [];
+    const unsent = unsentRooms();
+    const mine = new Set([...dropped, ...unsent.map((room) => room.roomId)]);
+    const remote = settings.removed_rooms
+      .filter((room) => !mine.has(room.room_id))
+      .map((room) => {
+        const { authorKey } = before.get(room.room_id) ?? local.get(room.room_id) ?? {};
+        return { ...fromSyncedRemoved(room), ...(authorKey !== undefined && { authorKey }) };
+      });
+    removedRooms.replace('account', [...unsent, ...remote]);
   };
 
   const apply = (view: AccountView): void => {
@@ -341,7 +392,15 @@ export function createAccountSync({
       .map((room) => ({ ...local.get(room.room_id), ...fromSynced(room) }))
       .sort(roomPriority)
       .slice(0, Math.max(0, MAX_RECENT_ROOMS - localOnly.length));
-    rooms.replace([...merged, ...localOnly]);
+    const before = new Map(removedRooms.list('account').map((room) => [room.roomId, room]));
+    rooms.replace(
+      [...merged, ...localOnly].map((room) => {
+        // 다른 기기에서 되돌린 방도 이 기기에서 올린 지출을 계속 고칠 수 있게 한다.
+        const authorKey = room.authorKey ?? before.get(room.roomId)?.authorKey;
+        return { ...room, ...(authorKey !== undefined && { authorKey }) };
+      }),
+    );
+    applyRemoved(view, before, local);
 
     hasRecoveryCode = view.has_recovery_code;
     savedAccounts.setRemote(remoteAccounts(view));
@@ -387,6 +446,45 @@ export function createAccountSync({
       }
     }
     update(() => ({ presets: false }));
+  };
+
+  /** 두 보관함에서 찾는다. 둘 다 있으면 계정의 것으로 보고 빠진 키를 이 기기의 것에서 채운다. */
+  const findRemoved = (roomId: string) => {
+    const pick = (scope: RemovedScope): RemovedRoom | undefined =>
+      removedRooms.list(scope).find((room) => room.roomId === roomId);
+    const [mine, here] = [read() ? pick('account') : undefined, pick('local')];
+    const room = mine && here ? mergeRemoved(mine, here) : (mine ?? here);
+    return room && { room, scope: mine ? ('account' as const) : ('local' as const) };
+  };
+  /** 두 보관함에서 뺀다. 계정에도 알린다. */
+  const dropRemoved = (roomIds: readonly string[]): void => {
+    const inAccount = removedRooms
+      .list('account')
+      .map((room) => room.roomId)
+      .filter((id) => roomIds.includes(id));
+    removedRooms.drop('local', roomIds);
+    removedRooms.drop('account', roomIds);
+    if (inAccount.length > 0) {
+      update((state) => ({ dropped: [...new Set([...state.dropped, ...inAccount])] }));
+    }
+  };
+  /** 목록에 다시 들어온 방은 보이지 않는다. 목록에 총무 키가 없고 보관함에 있으면 남겨 되찾게 한다. */
+  const listRemoved = (): RemovedRoom[] => {
+    const here = new Map(rooms.list().map((room) => [room.roomId, room]));
+    const found = new Map<string, RemovedRoom>();
+    for (const room of [
+      ...(read() ? removedRooms.list('account') : []),
+      ...removedRooms.list('local'),
+    ]) {
+      const other = found.get(room.roomId);
+      found.set(room.roomId, other ? mergeRemoved(other, room) : room);
+    }
+    return [...found.values()]
+      .filter(({ roomId, hostKey }) => {
+        const listed = here.get(roomId);
+        return !listed || (hostKey !== undefined && listed.hostKey === undefined);
+      })
+      .sort((a, b) => b.removedAt - a.removedAt);
   };
 
   /** 요청은 한 번에 하나씩. 앞선 것이 실패해도 다음 것은 한다. */
@@ -501,6 +599,52 @@ export function createAccountSync({
       if (pending) return running > 0 ? 'saving' : 'local';
       return state.known.includes(roomId) && !state.held.includes(roomId) ? 'saved' : 'local';
     },
+    /** 지운 방 보관함. 최근에 지운 것부터. */
+    listRemoved,
+    /** 최근 방 목록에서 보관함으로 옮긴다. 계정에 합치지 않은 방은 이 기기의 보관함에 둔다. */
+    removeRoom(roomId: string): void {
+      const room = rooms.get(roomId);
+      if (!room) return;
+      const state = read();
+      const removed = { ...room, removedAt: now() };
+      if (state && !state.held.includes(roomId)) {
+        removedRooms.put('account', { ...removed, unsent: true });
+        update((latest) => ({ dropped: without(latest.dropped, roomId) }));
+      } else {
+        removedRooms.put('local', removed);
+      }
+      rooms.remove(roomId);
+      notify();
+    },
+    /** 보관함에서 최근 방 목록으로 되돌린다. 목록이 가득 차면 다른 방이 밀려나므로 되돌리지 않는다. */
+    restoreRoom(roomId: string): 'restored' | 'full' | 'missing' {
+      const found = findRemoved(roomId);
+      if (!found) return 'missing';
+      const listed = rooms.get(roomId);
+      if (!listed && rooms.list().length >= MAX_RECENT_ROOMS) return 'full';
+      // 합치기를 고르지 않은 방은 되돌려도 계정에 보내지 않는다.
+      if (found.scope === 'local') {
+        update((state) => ({ held: [...without(state.held, roomId), roomId] }));
+      }
+      dropRemoved([roomId]);
+      rooms.restore({ ...found.room, ...listed });
+      notify();
+      return 'restored';
+    },
+    /** 보관함에서 되돌릴 수 없게 지운다. 서버에서 삭제한 방도 여기서 뺀다. */
+    purgeRemoved(roomId: string): void {
+      dropRemoved([roomId]);
+      background(false);
+      notify();
+    },
+    emptyRemoved(): void {
+      dropRemoved([
+        ...removedRooms.list('local').map((room) => room.roomId),
+        ...removedRooms.list('account').map((room) => room.roomId),
+      ]);
+      background(false);
+      notify();
+    },
     /** 로그인했으면 계정에도 저장한다. 연결이 없으면 표시가 남아 다음에 보낸다. */
     changeRoomDefaults(patch: Partial<RoomDefaults>): void {
       const next = { ...loadRoomDefaults(storage), ...patch };
@@ -577,6 +721,7 @@ export function createAccountSync({
           held: [],
           presets: true,
         }));
+        removedRooms.moveToAccount();
         await run(true);
       }),
     /** forget 이면 이 기기의 데이터도 지운다. 계정에 모두 보낸 뒤에만 지운다. */
@@ -607,6 +752,8 @@ export function createAccountSync({
     deleteAccount: (password: string): Promise<void> =>
       enqueue(async () => {
         await api.deleteAccount(password);
+        // 계정과 함께 지운다. 보내지 못한 것도 이 기기에 남기지 않는다.
+        removedRooms.clearAccount();
         end();
       }),
   };

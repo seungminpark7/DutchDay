@@ -2,11 +2,13 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import {
+  addExpense,
   allowClipboard,
   confirmIn,
   copied,
   createRoom,
   expectCleanLayout,
+  expenseRow,
   FAKE_ACCOUNT,
   openSettings,
   PAY_LINK,
@@ -138,7 +140,7 @@ test('합치기를 고르면 비로그인 방과 계좌를 다른 브라우저�
   await laptop.page.goto('/');
   await laptop.page.getByRole('button', { name: '제주 여행 목록에서 지우기' }).click();
   await expect(laptop.page.getByRole('alertdialog')).toContainText(
-    '계정과 이 기기의 목록에서 지울까요? 방은 남지만, 총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.',
+    '계정과 이 기기의 목록에서 지울까요? 방은 남고, 지운 방 보관함에서 30일간 복구할 수 있어요.',
   );
   await confirmIn(laptop.page, '목록에서 지우기');
   await expect(roomLink(laptop.page)).toBeHidden();
@@ -214,8 +216,13 @@ test('로그인한 채 만든 방은 계정에 저장됐다고 알리고 초대 
   await page.getByRole('button', { name: '총무 링크 복사 (백업용)' }).click();
   await expect.poll(() => copied(page)).toContain(room.hostKey);
 
-  // 확인한 안내는 동기화한 뒤에 다시 열어도 나오지 않는다.
+  // 지출을 적어도 확인하기 전에는 남는다.
   const title = page.getByRole('heading', { name: '방이 만들어졌어요' });
+  await addExpense(page, '30000', '저녁');
+  await expect(expenseRow(page, '저녁')).toBeVisible();
+  await expect(title).toBeVisible();
+
+  // 확인한 안내는 동기화한 뒤에 다시 열어도 나오지 않는다.
   await page.getByRole('button', { name: '확인했어요' }).click();
   await expect(title).toHaveCount(0);
   const synced = page.waitForResponse(

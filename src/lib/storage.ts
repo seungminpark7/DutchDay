@@ -1,5 +1,5 @@
 /**
- * localStorage 에는 최근 방 목록, 빠른 정산 임시 저장, 작성 중 폼, 진행 중인 키 재발급,
+ * localStorage 에는 최근 방 목록과 지운 방 보관함, 빠른 정산 임시 저장, 작성 중 폼, 진행 중인 키 재발급,
  * 영수증 인식 사용 코드, 승인 요청 알림을 켠 방의 표시(push-marks.ts), 계정에 아직 못 보낸 변경의 표시, 새 방 기본 설정, 로그인하지 않은 사용자가
  * 저장한 계좌·자주 쓰는 참여자·Gemini API 키, '같은 금액 묶어 보기'의 마지막 선택만 둔다. 서버 응답은 저장하지 않으며, 글자 값은 계좌번호 꼴을 가린 뒤 쓴다.
  * 계좌번호를 가리지 않는 것은 사용자가 직접 저장한 savedAccount 하나뿐이다(saved-account.ts).
@@ -75,6 +75,10 @@ export function createJsonStorage(backend: KeyValueStore | null): JsonStorage {
 
 export const STORAGE_KEYS = {
   rooms: 'dutchday:rooms:v1',
+  /** 목록에서 지운 방(removed-rooms.ts). */
+  removedRooms: 'dutchday:removed-rooms:v1',
+  /** 로그인한 계정의 지운 방. 로그아웃하면 지운다. */
+  accountRemovedRooms: 'dutchday:account-removed-rooms:v1',
   quickDraft: 'dutchday:quick-draft:v1',
   createForm: 'dutchday:create-form:v1',
   /** 방마다 `:<roomId>` 를 붙인다. */

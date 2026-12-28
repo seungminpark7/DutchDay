@@ -295,7 +295,7 @@ test('첫 화면 문구와 최근 방 지우기 안내', async ({ page }) => {
 
   await page.getByRole('button', { name: '제주 여행 목록에서 지우기' }).click();
   await expect(page.getByRole('alertdialog')).toContainText(
-    '이 기기의 목록에서 지울까요? 방은 남지만, 총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.',
+    '이 기기의 목록에서 지울까요? 방은 남고, 지운 방 보관함에서 30일간 복구할 수 있어요.',
   );
   // 취소하면 그대로다.
   await confirmIn(page, '취소');
