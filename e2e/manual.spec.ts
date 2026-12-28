@@ -110,8 +110,9 @@ test('로그인한 계정 시트에서는 내 설정 바로 아래에 있다', a
   const last = sheet.getByRole('button', { name: '영수증 · 음성 입력 설정' });
   const [above, below] = [await last.boundingBox(), await help.boundingBox()];
   if (!above || !below) throw new Error('버튼 자리');
-  expect(below.width).toBe(above.width);
-  expect(below.height).toBe(above.height);
+  // Firefox 는 자리에 따라 소수점 아래가 조금 다르다.
+  expect(below.width).toBeCloseTo(above.width, 1);
+  expect(below.height).toBeCloseTo(above.height, 1);
   expect(below.y - (above.y + above.height)).toBeLessThan(40);
   await expectCleanLayout(page, '내 계정');
   await help.click();
