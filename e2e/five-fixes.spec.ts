@@ -227,8 +227,10 @@ test('거절을 누르면 두 버튼 줄이 확인 물음으로 바뀌고, 취�
 
   const approve = page.getByRole('button', { name: '승인: 택시' });
   const reject = page.getByRole('button', { name: '거절: 택시' });
-  // 카드가 떠오르는 움직임과 겹치지 않게 두 버튼을 한 번에 잰다.
-  const rowTop = await approve.evaluate((element) => {
+  // WebKit 은 잴 때마다 움직임을 다시 계산하므로, 카드가 다 떠오른 뒤에 두 버튼을 잰다.
+  const rowTop = await approve.evaluate(async (element) => {
+    const moving = element.closest('section')!.getAnimations();
+    await Promise.all(moving.map((animation) => animation.finished));
     const sibling = element.parentElement!.querySelector('[aria-label^="거절"]')!;
     return sibling.getBoundingClientRect().top - element.getBoundingClientRect().top;
   });
