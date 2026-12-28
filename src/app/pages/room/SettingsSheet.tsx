@@ -194,10 +194,11 @@ function LinkSection({ session }: { session: RoomSession }) {
       // 주소에 남은 옛 키를 지운다. 새 키는 저장돼 있다.
       replaceSheetUrl(`${window.location.pathname}${window.location.search}#/room/${roomId}`);
       setDone(target);
-      reload();
+      // 새 버전을 받기 전에 다른 링크를 또 만들면 내가 한 일이 충돌로 보인다.
+      await reload();
     } catch (caught) {
       setError(writeMessage(caught));
-      if (caught instanceof ApiError && caught.status === 409) reload();
+      if (caught instanceof ApiError && caught.status === 409) await reload();
     } finally {
       running.current = false;
       setBusy(false);

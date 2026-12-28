@@ -40,6 +40,7 @@ export function useRoom(roomId: string) {
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(state);
   const refreshing = useRef<Promise<RoomView | undefined> | null>(null);
+  const reloaded = useRef<(() => void)[]>([]);
 
   useEffect(() => {
     latest.current = state;
@@ -47,7 +48,7 @@ export function useRoom(roomId: string) {
 
   useEffect(() => {
     let cancelled = false;
-    openRoom(accessDependencies, roomId).then(
+    const loaded = openRoom(accessDependencies, roomId).then(
       (access) => {
         if (cancelled) return;
         if (access.status === 'nokey') setState({ status: 'nokey' });
@@ -58,19 +59,28 @@ export function useRoom(roomId: string) {
         if (!cancelled) setState({ status: 'error', message: loadMessage(error) });
       },
     );
+    void loaded.then(() => {
+      // 그만둔 확인은 뒤따르는 확인이 대신 알린다.
+      if (!cancelled) for (const done of reloaded.current.splice(0)) done();
+    });
     return () => {
       cancelled = true;
     };
   }, [roomId, attempt]);
 
-  /** 키부터 다시 확인한다. */
-  const reload = useCallback(() => {
-    setAttempt((value) => value + 1);
-  }, []);
+  /** 키부터 다시 확인한다. 화면에 반영하면 끝나므로, 기다린 뒤의 쓰기는 옛 버전을 보내지 않는다. */
+  const reload = useCallback(
+    () =>
+      new Promise<void>((done) => {
+        reloaded.current.push(done);
+        setAttempt((value) => value + 1);
+      }),
+    [],
+  );
 
   const retry = useCallback(() => {
     setState({ status: 'loading' });
-    reload();
+    void reload();
   }, [reload]);
 
   const fetchView = useCallback(async (): Promise<RoomView | undefined> => {
@@ -81,7 +91,7 @@ export function useRoom(roomId: string) {
       // 총무를 넘긴 결과를 아직 모르거나 다른 탭에서 넘기기를 끝냈으면 키부터 다시 확인한다.
       const handover = handovers.get(roomId);
       if (handover?.next || (current.handingOver && !handover)) {
-        reload();
+        await reload();
         return view;
       }
       // revision 이 같으면 그대로 두고, 늦게 도착한 옛 응답은 버린다.
@@ -93,7 +103,7 @@ export function useRoom(roomId: string) {
       return view;
     } catch (error) {
       if (error instanceof ApiError) {
-        if (error.status === 401 || error.status === 403) reload();
+        if (error.status === 401 || error.status === 403) await reload();
         if (error.status === 404) setState({ status: 'error', message: error.message });
       }
       // 연결 실패는 보던 화면을 그대로 둔다.

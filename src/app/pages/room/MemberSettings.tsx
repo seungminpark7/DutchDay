@@ -394,9 +394,9 @@ export function MemberSettings({
   // 넘기고 나면 총무 키가 바뀌므로 키부터 다시 확인한다.
   const handing = useWrite({
     ...session,
-    refresh: () => {
-      reload();
-      return Promise.resolve(undefined);
+    refresh: async () => {
+      await reload();
+      return undefined;
     },
   });
   const nameWrite = useWrite(session);
