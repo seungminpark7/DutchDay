@@ -239,6 +239,7 @@ describe('방: 여러 건 확인', () => {
           keys: { inviteKey: 'i' },
           isHost,
           me: HOST,
+          keepMe: vi.fn(),
           refresh,
           reload: vi.fn(),
         }}

@@ -1,3 +1,4 @@
+import { strFromU8, unzipSync } from 'fflate';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MANUAL_PARTS, MANUAL_PPTX, MANUAL_SECTIONS } from '../../data/manual';
@@ -39,6 +40,17 @@ describe('매뉴얼 검색', () => {
     ['캡처', 'add-expense'],
     ['복구', 'account'],
     ['비번', 'account'],
+    ['복구', 'removed-rooms'],
+    ['되돌리기', 'removed-rooms'],
+    ['보관함', 'data-retention'],
+    ['휴지통', 'data-retention'],
+    ['Google API', 'account'],
+    ['Google API', 'add-expense'],
+    ['구글 API', 'account'],
+    ['Gemini', 'account'],
+    ['Gemini API', 'account'],
+    ['Gemini API 키', 'add-expense'],
+    ['제미나이', 'account'],
     ['환율', 'expense-tools'],
     ['환전', 'expense-tools'],
     ['선입금', 'prepaid'],
@@ -49,6 +61,17 @@ describe('매뉴얼 검색', () => {
     ['무료', 'choose-mode'],
   ])('같은 뜻의 말로도 찾는다: %s → %s', (query, id) => {
     expect(find(query)).toContain(id);
+  });
+
+  it.each(['보관함', '지운 방 보관함', '휴지통', '되돌리기'])(
+    '지운 방을 찾는 말은 보관함 항목이 맨 앞이다: %s',
+    (query) => {
+      expect(find(query)[0]).toBe('removed-rooms');
+    },
+  );
+
+  it('비밀번호의 다른 말로는 지운 방 보관함을 찾지 않는다', () => {
+    expect(find('비번')).not.toContain('removed-rooms');
   });
 
   it('적은 말이 그대로 있는 항목을 동의어로 찾은 항목보다 앞에 둔다', () => {
@@ -94,9 +117,9 @@ describe('매뉴얼 자료', () => {
     }
   });
 
-  it('public/manual 에는 쓰는 그림 13장과 원본 PPTX 만 있다', () => {
+  it('public/manual 에는 쓰는 그림 14장과 원본 PPTX 만 있다', () => {
     const images = MANUAL_SECTIONS.flatMap(({ image }) => (image ? [image] : []));
-    expect(images).toHaveLength(13);
+    expect(images).toHaveLength(14);
     const used = [MANUAL_PPTX.href, ...images.map(({ src }) => src)].map((path) =>
       decodeURIComponent(path).replace('/manual/', ''),
     );
@@ -104,6 +127,24 @@ describe('매뉴얼 자료', () => {
     for (const { src } of images) {
       const head = readFileSync(`public${src}`).subarray(0, 12).toString('latin1');
       expect(head).toMatch(/^RIFF[\s\S]{4}WEBP$/);
+    }
+  });
+
+  it('PPTX 원본은 v3 이고 웹과 같은 말을 쓴다', () => {
+    expect(MANUAL_PPTX.fileName).toBe('DutchDay_사용자_매뉴얼_v3.pptx');
+    const files = unzipSync(readFileSync(`public/manual/${MANUAL_PPTX.fileName}`), {
+      filter: ({ name }) => /^ppt\/(slides|notesSlides)\/[^/]+\.xml$/.test(name),
+    });
+    const pages = Object.values(files).map((file) =>
+      [...strFromU8(file).matchAll(/<a:t>([^<]*)/g)].map(([, text]) => text).join(''),
+    );
+    const all = pages.join('\n');
+    expect(all).toContain('내 Google API 키를 등록해 AI 입력을 켜요');
+    expect(all).not.toMatch(/gemini/i);
+    const page = pages.find((text) => text.includes('항목어떻게 보관하나요?'));
+    expect(page).toContain('지운 방 보관함목록에서 지운 방을 30일간, 최대 30개 보관해요');
+    for (const { title } of MANUAL_SECTIONS.filter(({ part }) => part === 'account')) {
+      expect(all).toContain(title);
     }
   });
 });

@@ -58,6 +58,7 @@ const open = async (pay: Pick<TransferSheetView, 'accounts' | 'kakaopay'>) => {
     keys: { hostKey: 'h', inviteKey: 'i' },
     isHost: true,
     me: HOST,
+    keepMe: vi.fn(),
     refresh: vi.fn(() => Promise.resolve(view)),
     reload: vi.fn(),
   };

@@ -4,8 +4,8 @@
  */
 
 export const MANUAL_PPTX = {
-  href: `/manual/${encodeURIComponent('DutchDay_사용자_매뉴얼_v2.pptx')}`,
-  fileName: 'DutchDay_사용자_매뉴얼_v2.pptx',
+  href: `/manual/${encodeURIComponent('DutchDay_사용자_매뉴얼_v3.pptx')}`,
+  fileName: 'DutchDay_사용자_매뉴얼_v3.pptx',
   size: '2MB',
 } as const;
 
@@ -127,7 +127,12 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
         text: '팀원과 모임 명단을 저장해 두고 한 번에 불러와요.',
       },
       { title: '새 방 기본 설정', text: '내 이름, 금액 맞춤, 메시지 옵션의 기본값을 정해요.' },
-      { title: '영수증 · 음성 입력 설정', text: '내 Gemini API 키를 등록해 AI 입력을 켜요.' },
+      { title: '영수증 · 음성 입력 설정', text: '내 Google API 키를 등록해 AI 입력을 켜요.' },
+      {
+        title: '지운 방 보관함',
+        text: '최근 정산 방 목록에서 지운 방을 30일 안에 되찾아요.',
+      },
+      { title: '사용자 매뉴얼 · 도움말', text: '이 매뉴얼을 열어 궁금한 기능을 찾아요.' },
       {
         title: '복구 코드 다시 만들기',
         text: '코드를 새로 받아요. 기기 로그아웃과 계정 삭제도 이 아래에 있어요.',
@@ -147,6 +152,8 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
       '자주 쓰는 참여자 · 그룹',
       '새 방 기본 설정',
       '영수증 · 음성 입력 설정',
+      '지운 방 보관함',
+      '사용자 매뉴얼 · 도움말',
       '복구 코드 다시 만들기',
       '다른 기기 모두 로그아웃',
       '로그아웃',
@@ -154,7 +161,7 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
     ],
     image: image(
       'account',
-      '내 계정 화면. 내 설정 메뉴 4개와 복구 코드, 로그아웃, 계정 삭제 버튼이 보인다',
+      '내 계정 화면. 내 설정 메뉴 4개와 지운 방 보관함, 사용자 매뉴얼 · 도움말, 복구 코드 버튼이 보인다',
     ),
   },
   {
@@ -195,6 +202,38 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
       '새 방 기본 설정 화면. 금액 맞춤 단위와 방식, 송금 횟수 줄이기, 총무 승인, 메시지 기본값이 보인다',
       436,
       912,
+    ),
+  },
+  {
+    id: 'removed-rooms',
+    part: 'account',
+    title: '지운 방 보관함',
+    summary: '최근 정산 방 목록에서 지운 방을 30일간, 최대 30개까지 되찾을 수 있어요.',
+    steps: [
+      { title: '되돌리기', text: '방을 지운 직후 화면 아래 안내에서 누르면 바로 돌아와요.' },
+      {
+        title: '보관함 열기',
+        text: '홈 오른쪽 위의 ‘로그인’이나 내 아이디를 누르고 ‘지운 방 보관함’을 골라요.',
+      },
+      { title: '복구', text: '최근 정산 방 목록으로 되돌려요. 총무 권한도 그대로예요.' },
+      {
+        title: '영구 삭제 · 전체 비우기',
+        text: '하나씩 또는 한꺼번에 보관함에서 지워요. 링크가 없으면 다시 들어갈 수 없어요.',
+      },
+    ],
+    compare: {
+      title: '지운 방은 어디에 보관되나요?',
+      items: [
+        { title: '로그인하지 않았다면', text: '이 기기의 브라우저에만 저장해요.' },
+        { title: '로그인했다면', text: '계정에 암호화해 저장하고 기기끼리 이어져요.' },
+      ],
+    },
+    note: '서버에서 삭제·만료된 방은 복구해도 열리지 않아요. ‘방 즉시 삭제’로 지운 방은 보관함에 들어가지 않아요.',
+    keywords: ['보관함', '휴지통', '복구', '되돌리기', '지운 방', '삭제 취소', '최근 방'],
+    buttonLabels: ['되돌리기', '지운 방 보관함', '복구', '영구 삭제', '전체 비우기'],
+    image: image(
+      'removed-rooms',
+      '지운 방 보관함 화면. 지운 방 2개에 남은 날과 복구, 영구 삭제 버튼이 있고 아래에 전체 비우기 버튼이 보인다',
     ),
   },
   {
@@ -356,7 +395,7 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
         text: '자세한 옵션을 한곳에서 펼쳐서 정해요.',
       },
     ],
-    note: '영수증·음성 입력은 로그인한 뒤 ‘내 설정’에 내 Gemini API 키를 등록하면 무료 할당량 안에서 쓸 수 있어요.',
+    note: '영수증·음성 입력은 로그인한 뒤 ‘내 설정’에 내 Google API 키를 등록하면 무료 할당량 안에서 쓸 수 있어요.',
     keywords: ['영수증', 'OCR', '캡처', '사진', '카메라', '말로 적기', '음성', '결제 내역'],
     buttonLabels: ['영수증 촬영', '사진 선택', '분할 결제', '추가하기'],
     image: image(
@@ -597,6 +636,10 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
       },
       { title: '삭제한 방', text: '서버 백업에 최대 7일 남았다가 지워져요.' },
       {
+        title: '지운 방 보관함',
+        text: '목록에서 지운 방은 30일간, 최대 30개까지 보관해요. 로그인하지 않으면 이 기기에만, 로그인하면 계정에 암호화해 동기화해요. 서버에서 삭제·만료된 방은 복구해도 열리지 않아요.',
+      },
+      {
         title: '푸시 알림',
         text: '알림 주소만 저장하고 이름·금액·계좌는 넣지 않아요. 홈이나 방 설정에서 바로 꺼요.',
       },
@@ -605,8 +648,19 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
         text: '방을 수정·확정·삭제할 권한이 담겨 있어요. 새어 나갔다면 새 링크로 바꿔요.',
       },
     ],
-    keywords: ['삭제', '보관', '기간', '개인정보', '90일', '30일', '백업', '보안'],
-    buttonLabels: ['방 즉시 삭제'],
+    keywords: [
+      '삭제',
+      '보관',
+      '기간',
+      '개인정보',
+      '90일',
+      '30일',
+      '백업',
+      '보안',
+      '보관함',
+      '휴지통',
+    ],
+    buttonLabels: ['방 즉시 삭제', '지운 방 보관함'],
   },
   {
     id: 'recommended-flow',

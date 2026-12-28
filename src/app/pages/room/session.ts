@@ -12,6 +12,8 @@ export interface RoomSession {
   readonly isHost: boolean;
   /** 내 멤버 ID. 고르지 않았으면 빈 값. */
   readonly me: string;
+  /** 고르지 않아 방장 본인으로 보던 '나'를 지금 사람으로 정해 둔다. 총무를 넘겨도 '나'는 그대로다. */
+  readonly keepMe: () => void;
   readonly refresh: () => Promise<RoomView | undefined>;
   readonly reload: () => void;
 }

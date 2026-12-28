@@ -72,7 +72,7 @@
   1. 모든 기능·수정 PR은 `main` 병합 전에 반드시 작업 브랜치로 Preview(https://dutchday-preview.aroli77.workers.dev)에 먼저 배포해 검증합니다.
   2. 사용자의 Preview 확인과 명시적 승인 전에는 `main` 병합(Production 자동 배포)을 실행하지 않습니다.
 - 사용자 매뉴얼 동기화 제안 규칙:
-  - 앱 내 웹 매뉴얼(`/#/manual`, `src/data/manual.ts`, `public/manual/*.webp`)과 원본 PPTX(`public/manual/DutchDay_사용자_매뉴얼_v2.pptx`, Google Drive `0.Personal/Etc` 보관본)를 함께 운영합니다. 기능 추가·수정, UI·버튼명 변경, 보관·보안 정책 변경, 또는 추후 광고 삽입·유료화 등 기존 매뉴얼 문구("광고 없이 0원" 등)와 어긋날 수 있는 변경이 논의되거나 구현될 때는, 작업 완료 보고 또는 착수 안내 시점에 매뉴얼 페이지와 원본 PPTX의 수정·동기화가 필요한지 사용자에게 먼저 제안합니다.
+  - 앱 내 웹 매뉴얼(`/#/manual`, `src/data/manual.ts`, `public/manual/*.webp`)과 원본 PPTX(`public/manual/DutchDay_사용자_매뉴얼_v3.pptx`, Google Drive `0.Personal/Etc` 보관본)를 함께 운영합니다. 기능 추가·수정, UI·버튼명 변경, 보관·보안 정책 변경, 또는 추후 광고 삽입·유료화 등 기존 매뉴얼 문구("광고 없이 0원" 등)와 어긋날 수 있는 변경이 논의되거나 구현될 때는, 작업 완료 보고 또는 착수 안내 시점에 매뉴얼 페이지와 원본 PPTX의 수정·동기화가 필요한지 사용자에게 먼저 제안합니다.
   - 실제 매뉴얼 파일과 Google Drive 원본은 사용자의 승인 후에 수정합니다.
 - Google Drive 동기화는 압축 없이 `rclone copy`로 디렉터리 구조를 유지합니다.
 - 다음 검증을 모두 통과한 뒤에만 완료로 보고합니다.

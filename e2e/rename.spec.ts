@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import {
   addExpense,
+  confirmIn,
   createRoom,
   expectCleanLayout,
   expenseRow,
@@ -132,4 +133,37 @@ test('참여자 설정은 한 번에 한 사람만 펼쳐진다', async ({ page 
 
   await second.getByRole('button', { name: '수진 닫기' }).click();
   await expect(settings.getByLabel('새 이름')).toHaveCount(0);
+});
+
+test('총무를 넘겨도 나는 새 총무로 옮겨 가지 않는다', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors = watchErrors(page);
+  const room = await createRoom(page);
+  // 내 이름을 고르지 않은 기기로 만든다. 이때는 총무를 나로 본다.
+  await page.evaluate((id) => {
+    const key = 'dutchday:rooms:v1';
+    const list = JSON.parse(localStorage.getItem(key) ?? '[]') as Record<string, unknown>[];
+    for (const saved of list) if (saved.roomId === id) delete saved.myMemberId;
+    localStorage.setItem(key, JSON.stringify(list));
+  }, room.roomId);
+  await page.reload();
+  let settings = await openSettings(page);
+  await expect(member(settings, '지영')).toContainText('나');
+
+  const card = await manageMember(settings, '민수');
+  await card.getByRole('button', { name: '총무 넘기기' }).click();
+  await checkLayout(page, settings, '총무 넘기기 확인');
+  await confirmIn(card, '넘기기');
+
+  const check = async (): Promise<void> => {
+    await expect(member(settings, '민수').getByText('총무', { exact: true })).toBeVisible();
+    await expect(member(settings, '민수').getByText('나', { exact: true })).toHaveCount(0);
+    await expect(member(settings, '지영').getByText('나', { exact: true })).toBeVisible();
+    await expect(member(settings, '지영').getByText('총무', { exact: true })).toHaveCount(0);
+  };
+  await check();
+  await page.reload();
+  settings = await openSettings(page);
+  await check();
+  expect(errors).toEqual([]);
 });
