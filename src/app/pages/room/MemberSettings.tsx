@@ -383,7 +383,7 @@ export function MemberSettings({
   /** 참여자가 자기 계좌를 총무에게 보내는 시트를 연다. */
   onRequest: (memberId: string) => void;
 }) {
-  const { roomId, view, keys, isHost, me } = session;
+  const { roomId, view, keys, isHost, me, keepMe } = session;
   const { room, members, transfers, settlement } = view;
   const waiting = view.expenses.filter(isPending);
   const { busy, error, run } = useWrite(session);
@@ -608,9 +608,11 @@ export function MemberSettings({
                             poolLeft > 0
                               ? ` 남은 회비 ${formatWon(poolLeft)}도 직접 전해 주고, '미리 보낸 돈'으로 적어 주세요.`
                               : ''
-                          }`}
+                          }\n정산의 총무 역할만 옮기고, 총무 링크 권한은 그대로 유지돼요. 권한까지 넘기려면 총무 링크를 새로 만들어 전해 주세요.`}
                           confirmLabel="넘기기"
-                          onConfirm={() =>
+                          onConfirm={() => {
+                            // 응답을 못 받아도 서버에서는 넘어갔을 수 있어 보내기 전에 정해 둔다.
+                            keepMe();
                             void run(() =>
                               api.patchRoom(
                                 roomId,
@@ -618,8 +620,8 @@ export function MemberSettings({
                                 { opId: createToken(), version: room.version },
                                 { host_member_id: member.member_id },
                               ),
-                            )
-                          }
+                            );
+                          }}
                         >
                           총무 넘기기
                         </ConfirmButton>

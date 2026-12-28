@@ -365,6 +365,7 @@ describe('같은 금액 묶어 보기', () => {
             keys: { hostKey: 'h', inviteKey: 'i' },
             isHost: true,
             me: HOST,
+            keepMe: vi.fn(),
             refresh: vi.fn(() => Promise.resolve(shown)),
             reload: vi.fn(),
           }}
@@ -499,6 +500,7 @@ describe('같은 금액 묶어 보기', () => {
           keys: { hostKey: 'h', inviteKey: 'i' },
           isHost: true,
           me: HOST,
+          keepMe: vi.fn(),
           refresh: vi.fn(() => Promise.resolve(shown)),
           reload: vi.fn(),
         }}
@@ -557,6 +559,7 @@ describe('송금 목록의 순서', () => {
           keys: { hostKey: 'h', inviteKey: 'i' },
           isHost: true,
           me: HOST,
+          keepMe: vi.fn(),
           refresh: vi.fn(() => Promise.resolve(view)),
           reload: vi.fn(),
         }}

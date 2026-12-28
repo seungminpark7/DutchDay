@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import {
   addExpense,
+  confirmIn,
   createRoom,
   expectCleanLayout,
   expenseRow,
@@ -132,4 +133,41 @@ test('참여자 설정은 한 번에 한 사람만 펼쳐진다', async ({ page 
 
   await second.getByRole('button', { name: '수진 닫기' }).click();
   await expect(settings.getByLabel('새 이름')).toHaveCount(0);
+});
+
+test('총무를 넘겨도 나는 그대로이고 총무 링크 권한도 남는다', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors = watchErrors(page);
+  const room = await createRoom(page);
+  // 내 이름을 고르지 않은 기기로 만든다. 이때는 총무를 나로 본다.
+  await page.evaluate((id) => {
+    const key = 'dutchday:rooms:v1';
+    const list = JSON.parse(localStorage.getItem(key) ?? '[]') as Record<string, unknown>[];
+    for (const saved of list) if (saved.roomId === id) delete saved.myMemberId;
+    localStorage.setItem(key, JSON.stringify(list));
+  }, room.roomId);
+  await page.reload();
+  let settings = await openSettings(page);
+  await expect(member(settings, '지영')).toContainText('나');
+
+  const card = await manageMember(settings, '민수');
+  await card.getByRole('button', { name: '총무 넘기기' }).click();
+  await expect(card.getByRole('alertdialog', { name: '확인' })).toContainText(
+    '정산의 총무 역할만 옮기고, 총무 링크 권한은 그대로 유지돼요. 권한까지 넘기려면 총무 링크를 새로 만들어 전해 주세요.',
+  );
+  await checkLayout(page, settings, '총무 넘기기 확인');
+  await confirmIn(card, '넘기기');
+
+  const check = async (): Promise<void> => {
+    await expect(member(settings, '민수').getByText('총무', { exact: true })).toBeVisible();
+    await expect(member(settings, '민수').getByText('나', { exact: true })).toHaveCount(0);
+    await expect(member(settings, '지영').getByText('나', { exact: true })).toBeVisible();
+    await expect(member(settings, '지영').getByText('총무', { exact: true })).toHaveCount(0);
+  };
+  await check();
+  await page.reload();
+  settings = await openSettings(page);
+  await check();
+  await expect(settings.getByRole('button', { name: '방 설정 저장' })).toBeVisible();
+  expect(errors).toEqual([]);
 });

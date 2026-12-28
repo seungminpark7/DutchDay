@@ -114,12 +114,19 @@ function Room({ roomId }: { roomId: string }) {
   );
   // 고르지 않은 총무는 방장 본인으로 본다.
   const me = chosen?.member_id ?? (ready?.isHost && !myId ? hostId(members) : '');
+  const chooseMe = (memberId: string): void => {
+    rooms.remember({ roomId, myMemberId: memberId });
+    setMyId(memberId);
+  };
   const session: RoomSession | null = ready && {
     roomId,
     view: ready.view,
     keys: ready.keys,
     isHost: ready.isHost,
     me,
+    keepMe: () => {
+      if (!myId && me !== '') chooseMe(me);
+    },
     refresh,
     reload,
   };
@@ -128,8 +135,7 @@ function Room({ roomId }: { roomId: string }) {
   const close = (): void => setOverlay(null);
 
   const pickName = (memberId: string): void => {
-    rooms.remember({ roomId, myMemberId: memberId });
-    setMyId(memberId);
+    chooseMe(memberId);
     // 이름을 고르려고 잠시 가렸던 지출 작성은 이어서 보여 준다.
     if (overlay?.type === 'name') close();
   };

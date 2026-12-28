@@ -78,6 +78,7 @@ const sessionOf = (view: RoomView, patch: Partial<RoomSession> = {}): RoomSessio
   keys: { inviteKey: 'i' },
   isHost: false,
   me: AMY,
+  keepMe: vi.fn(),
   refresh: vi.fn(() => Promise.resolve(view)),
   reload: vi.fn(),
   ...patch,

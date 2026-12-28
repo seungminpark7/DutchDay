@@ -146,5 +146,11 @@ describe('매뉴얼 자료', () => {
     for (const { title } of MANUAL_SECTIONS.filter(({ part }) => part === 'account')) {
       expect(all).toContain(title);
     }
+    const settings = pages.find((text) => text.includes('총무를 위한 방 설정금액'));
+    expect(settings ?? all).toContain(
+      '총무 넘기기는 역할만 옮겨요. 권한은 총무 링크를 새로 만들어 전해 주세요',
+    );
+    const web = MANUAL_SECTIONS.find(({ id }) => id === 'room-settings');
+    expect(JSON.stringify(web)).toContain('정산의 총무 역할만 옮겨요');
   });
 });
