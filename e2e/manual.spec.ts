@@ -244,9 +244,9 @@ test('그림 14장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어�
           gap: Math.max(...gaps.map(Math.abs)),
           offCenter: Math.abs(outer.left + outer.right - card.left - card.right) / 2,
           ratio: inner.width / inner.height,
+          width: outer.width,
+          height: outer.height,
           look: [
-            outer.width,
-            outer.height,
             style.borderTopWidth,
             style.borderTopLeftRadius,
             style.borderBottomRightRadius,
@@ -262,8 +262,18 @@ test('그림 14장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어�
       expect(offCenter).toBeLessThan(0.1);
       expect(Math.abs(ratio - 390 / 844)).toBeLessThan(0.001);
     }
-    expect(new Set(frames.map(({ look }) => look)).size).toBe(1);
-    expect(frames[0]!.look).toMatch(/ 8px 24px 24px hidden hidden true$/);
+    // 같은 크기도 세로 위치에 따라 끝자리가 다르게 나온다(Firefox). 0.5px 까지는 같은 크기로 본다.
+    for (const side of ['width', 'height'] as const) {
+      const sizes = frames.map((frame) => frame[side]);
+      const [min, max] = [Math.min(...sizes), Math.max(...sizes)];
+      expect(
+        max - min,
+        `화면 ${width}px 틀 14개의 ${side}: 최소 ${min}px, 최대 ${max}px`,
+      ).toBeLessThanOrEqual(0.5);
+    }
+    expect([...new Set(frames.map(({ look }) => look))]).toEqual([
+      '8px 24px 24px hidden hidden true',
+    ]);
     await expectCleanLayout(page, `매뉴얼 그림 ${width}px`);
   }
 });
