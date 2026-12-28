@@ -86,7 +86,7 @@ test('로그인하지 않아도 계정 시트에서 들어가 찾고, 뒤로가�
   expect(errors).toEqual([]);
 });
 
-test('로그인한 계정 시트에서는 내 설정 바로 아래에 있다', async ({ page }) => {
+test('로그인한 계정 시트에서는 내 설정 아래 지운 방 보관함 다음에 있다', async ({ page }) => {
   const errors = watchAll(page);
   const username = `m${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(0, 20);
   await page.goto('/');
@@ -108,12 +108,30 @@ test('로그인한 계정 시트에서는 내 설정 바로 아래에 있다', a
   const sheet = page.getByRole('dialog', { name: username });
   const help = sheet.getByRole('button', { name: HELP });
   const last = sheet.getByRole('button', { name: '영수증 · 음성 입력 설정' });
-  const [above, below] = [await last.boundingBox(), await help.boundingBox()];
-  if (!above || !below) throw new Error('버튼 자리');
-  // Firefox 는 자리에 따라 소수점 아래가 조금 다르다.
-  expect(below.width).toBeCloseTo(above.width, 1);
-  expect(below.height).toBeCloseTo(above.height, 1);
-  expect(below.y - (above.y + above.height)).toBeLessThan(40);
+  const removed = sheet.getByRole('button', { name: /^지운 방 보관함/ });
+  await expect(removed).toBeVisible();
+  // 시트가 올라오는 동안 재면 버튼마다 다른 순간의 자리가 나온다.
+  await sheet.evaluate((element) =>
+    Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+  );
+  const rows = [
+    await last.boundingBox(),
+    await removed.boundingBox(),
+    await help.boundingBox(),
+  ].map((box) => {
+    if (!box) throw new Error('버튼 자리');
+    return box;
+  });
+  for (const [index, below] of rows.entries()) {
+    const above = rows[index - 1];
+    if (!above) continue;
+    // Firefox 는 자리에 따라 소수점 아래가 조금 다르다.
+    expect(below.width).toBeCloseTo(above.width, 1);
+    expect(below.height).toBeCloseTo(above.height, 1);
+    const gap = below.y - (above.y + above.height);
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(40);
+  }
   await expectCleanLayout(page, '내 계정');
   await help.click();
   await expect(heading(page)).toBeVisible();
