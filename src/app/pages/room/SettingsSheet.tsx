@@ -491,7 +491,7 @@ export function SettingsSheet({
             {signedIn ? (
               <>
                 <li>
-                  저장한 계좌(최대 5개), 자주 쓰는 참여자, 새 방 기본 설정, 내 Gemini API 키, 최근
+                  저장한 계좌(최대 5개), 자주 쓰는 참여자, 새 방 기본 설정, 내 Google API 키, 최근
                   방 목록은 내 계정에 암호화해 저장해요.
                 </li>
                 <li>
@@ -506,7 +506,7 @@ export function SettingsSheet({
                   참여자는 이 기기의 브라우저에 저장해요. 언제든 지울 수 있어요.
                 </li>
                 <li>
-                  로그인(선택)하면 계좌, 자주 쓰는 참여자, 새 방 기본 설정, 내 Gemini API 키, 최근
+                  로그인(선택)하면 계좌, 자주 쓰는 참여자, 새 방 기본 설정, 내 Google API 키, 최근
                   방 목록을 계정에 암호화해 저장해요.
                 </li>
                 <li>

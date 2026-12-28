@@ -491,8 +491,8 @@ function SignedIn({
       {help}
       <p className="text-sm text-sub">
         최근 정산 방과 지운 방 보관함(방 이름과 링크), 저장한 계좌, 자주 쓰는 참여자, 새 방 기본
-        설정, 내 API 키를 이 계정에 암호화해 저장해요. 다른 기기에서 같은 아이디로 로그인하면 그대로
-        이어져요.
+        설정, 내 Google API 키를 이 계정에 암호화해 저장해요. 다른 기기에서 같은 아이디로 로그인하면
+        그대로 이어져요.
       </p>
       <div className="flex items-center justify-between gap-3">
         <p role="status" className="min-w-0 flex-1 text-sm font-semibold">

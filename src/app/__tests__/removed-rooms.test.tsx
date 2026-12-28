@@ -2,16 +2,17 @@
 /** 홈에서 방을 지우고 되돌리기, 계정 시트의 지운 방 보관함. */
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createToken } from '../../lib/ids';
 import { MAX_RECENT_ROOMS } from '../../lib/recent-rooms';
-import { ToastHost } from '../components/Toast';
+import { TOAST_ACTION_MS, ToastHost } from '../components/Toast';
 import { HomePage } from '../pages/HomePage';
 import { account, rooms, storage } from '../services';
 import { toasts } from '../toasts';
 
 afterEach(async () => {
   cleanup();
+  vi.restoreAllMocks();
   // 닫힌 시트가 걸어 둔 history 정리를 window 가 있는 동안 끝낸다.
   await new Promise((done) => setTimeout(done, 0));
   storage.clear();
@@ -56,7 +57,7 @@ it('지우면 되돌리기 안내가 뜨고, 누르면 총무 권한 그대로 �
   confirm('목록에서 지우기');
   expect(link('제주 여행')).toBeNull();
   expect(toasts.get()?.message).toBe(
-    '목록에서 지웠어요. 내 계정 > 지운 방 보관함에서 30일간 복구할 수 있어요.',
+    '목록에서 지웠어요. 로그인 > 지운 방 보관함에서 30일간 복구할 수 있어요.',
   );
   // 홈에는 보관함을 두지 않는다.
   expect(screen.queryByText('지운 방 보관함')).toBeNull();
@@ -64,6 +65,20 @@ it('지우면 되돌리기 안내가 뜨고, 누르면 총무 권한 그대로 �
   expect(link('제주 여행')?.textContent).toContain('총무');
   expect(rooms.get(roomId)).toEqual(before);
   expect(toasts.get()?.message).toBe('최근 정산 방으로 되돌렸어요.');
+});
+
+it('로그인했으면 안내가 내 계정을 가리킨다. 8초 동안 떠 있다', () => {
+  addRoom('제주 여행');
+  const signedIn = { ...account.getSnapshot(), username: 'jiyoung' };
+  vi.spyOn(account, 'getSnapshot').mockReturnValue(signedIn);
+  open();
+  expect(button('내 계정 jiyoung')).toBeTruthy();
+  removeFromHome('제주 여행');
+  expect(toasts.get()?.message).toBe(
+    '목록에서 지웠어요. 내 계정 > 지운 방 보관함에서 30일간 복구할 수 있어요.',
+  );
+  expect(toasts.get()?.action?.label).toBe('되돌리기');
+  expect(TOAST_ACTION_MS).toBe(8000);
 });
 
 it('보관함: 건수와 남은 날, 총무 표시를 보여 주고 복구·영구 삭제·전체 비우기를 한다', () => {

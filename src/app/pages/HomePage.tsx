@@ -284,8 +284,10 @@ function RecentRoomList({
     const target = alerts.rooms.find((item) => item.roomId === room.roomId);
     const left = push.leave(room.roomId, room.hostKey);
     account.removeRoom(room.roomId);
+    // 홈 오른쪽 위 버튼의 이름을 따른다. 로그인하지 않았으면 '로그인'이다.
+    const entry = account.getSnapshot().username === null ? '로그인' : '내 계정';
     showToast(
-      `목록에서 지웠어요. 내 계정 > 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간 복구할 수 있어요.`,
+      `목록에서 지웠어요. ${entry} > 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간 복구할 수 있어요.`,
       {
         label: '되돌리기',
         run: () => {

@@ -162,18 +162,49 @@ test('주소의 검색어와 항목으로 바로 들어온다', async ({ page })
   expect(errors).toEqual([]);
 });
 
-test('PPTX 원본은 누를 때 내려받고, 그림 13장이 모두 열린다', async ({ page }) => {
+test('지운 방 보관함을 찾아가고, API 키는 Google API 로 적는다', async ({ page }) => {
   const errors = watchAll(page);
   await page.goto('/#/manual');
+  await expect(page.locator('#account')).toContainText('내 Google API 키를 등록해');
+  await expect(page.locator('#add-expense')).toContainText('내 Google API 키를 등록하면');
+  await expect(page.locator('main')).not.toContainText(/gemini/i);
+
+  const results = page.getByRole('region', { name: '검색 결과' });
+  for (const word of ['휴지통', '복구']) {
+    await search(page).fill(word);
+    await expectCleanLayout(page, `매뉴얼 검색: ${word}`);
+    await results.getByRole('button', { name: /기본 설정\s*지운 방 보관함/ }).click();
+    await expect(page.locator('#removed-rooms')).toBeFocused();
+    await expectScrolledTo(page, 'removed-rooms');
+  }
+  await search(page).fill('Gemini');
+  await expect(results.getByRole('button', { name: /지출 추가: 직접·사진·음성/ })).toContainText(
+    'Google API',
+  );
+
+  await page.goto('/#/manual#account');
+  const picture = page.locator('#account').getByRole('img', { name: /지운 방 보관함/ });
+  await picture.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() => picture.evaluate((element: HTMLImageElement) => element.naturalWidth))
+    .toBe(435);
+  expect(errors).toEqual([]);
+});
+
+test('PPTX 원본은 누를 때 내려받고, 그림 14장이 모두 열린다', async ({ page }) => {
+  const errors = watchAll(page);
+  await page.goto('/#/manual');
+  const href = await page.getByRole('link', { name: /PPTX 원본 내려받기/ }).getAttribute('href');
+  expect((await page.request.get(href ?? '')).status()).toBe(200);
   const waiting = page.waitForEvent('download');
   await page.getByRole('link', { name: /PPTX 원본 내려받기/ }).click();
   const download = await waiting;
-  expect(download.suggestedFilename().normalize('NFC')).toBe('DutchDay_사용자_매뉴얼_v2.pptx');
-  const original = readFileSync('public/manual/DutchDay_사용자_매뉴얼_v2.pptx');
+  expect(download.suggestedFilename().normalize('NFC')).toBe('DutchDay_사용자_매뉴얼_v3.pptx');
+  const original = readFileSync('public/manual/DutchDay_사용자_매뉴얼_v3.pptx');
   expect(readFileSync(await download.path()).equals(original)).toBe(true);
 
   const images = page.locator('main img');
-  await expect(images).toHaveCount(13);
+  await expect(images).toHaveCount(14);
   for (const image of await images.all()) {
     await expect(image).toHaveAttribute('loading', 'lazy');
     await image.scrollIntoViewIfNeeded();

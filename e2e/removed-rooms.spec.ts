@@ -118,7 +118,10 @@ for (const signedIn of [false, true]) {
 
     await removeFromHome(page);
     await expect(
-      page.getByText('내 계정 > 지운 방 보관함에서 30일간 복구할 수 있어요.'),
+      page.getByText(
+        `목록에서 지웠어요. ${signedIn ? '내 계정' : '로그인'} > 지운 방 보관함에서 30일간 복구할 수 있어요.`,
+        { exact: true },
+      ),
     ).toBeVisible();
     await expectCleanLayout(page, '되돌리기 안내');
     await page.getByRole('button', { name: '되돌리기' }).click();
