@@ -10,6 +10,8 @@ export interface RoomSession {
   readonly view: RoomView;
   readonly keys: RoomKeys;
   readonly isHost: boolean;
+  /** 총무를 넘겼고, 새 총무 링크를 아직 전달하지 않았다. */
+  readonly handingOver: boolean;
   /** 내 멤버 ID. 고르지 않았으면 빈 값. */
   readonly me: string;
   /** 고르지 않아 방장 본인으로 보던 '나'를 지금 사람으로 정해 둔다. 총무를 넘겨도 '나'는 그대로다. */

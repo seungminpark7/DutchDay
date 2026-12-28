@@ -45,6 +45,7 @@ const session = (view: RoomView = sampleView()): RoomSession => ({
   view,
   keys: { hostKey: 'h', inviteKey: 'i' },
   isHost: true,
+  handingOver: false,
   me: HOST,
   keepMe: vi.fn(),
   refresh: vi.fn(() => Promise.resolve(view)),

@@ -138,6 +138,15 @@ export function createRecentRooms(storage: JsonStorage, now: () => number = Date
       save([merged, ...list().filter((item) => item.roomId !== room.roomId)]);
       if (worthSyncing(previous, merged)) onChange(room.roomId, 'saved');
     },
+    /** 총무 키를 버린다. 계정에도 다시 보내, 서버가 이미 무효인 옛 키를 지우게 한다. */
+    dropHostKey(roomId: string): void {
+      const room = get(roomId);
+      if (room?.hostKey === undefined) return;
+      const kept = toRecord({ ...room, hostKey: undefined, showKeyGuide: undefined });
+      if (!kept) return;
+      save([kept, ...list().filter((item) => item.roomId !== roomId)]);
+      onChange(roomId, 'saved');
+    },
     /** 지운 방을 되돌린다. 연 시각도 그대로 두어 있던 자리로 돌아간다. */
     restore(room: RecentRoom): void {
       save([room, ...list().filter((item) => item.roomId !== room.roomId)]);

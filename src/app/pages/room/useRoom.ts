@@ -4,7 +4,7 @@ import { ApiError } from '../../../lib/api';
 import type { RoomKeys } from '../../../lib/api';
 import type { RoomView } from '../../../lib/api-types';
 import { openRoom } from '../../../lib/room-access';
-import { accessDependencies, api } from '../../services';
+import { accessDependencies, api, handovers } from '../../services';
 
 export type RoomState =
   | { status: 'loading' }
@@ -17,6 +17,7 @@ export type RoomState =
       isHost: boolean;
       rejectedLink: boolean;
       staleHostKey: boolean;
+      handingOver: boolean;
     };
 
 const DENIED = '초대 링크가 맞지 않아요. 새 링크를 받아 다시 들어와 주세요.';
@@ -77,6 +78,12 @@ export function useRoom(roomId: string) {
     if (current.status !== 'ready') return undefined;
     try {
       const view = await api.getRoom(roomId, current.keys);
+      // 총무를 넘긴 결과를 아직 모르거나 다른 탭에서 넘기기를 끝냈으면 키부터 다시 확인한다.
+      const handover = handovers.get(roomId);
+      if (handover?.next || (current.handingOver && !handover)) {
+        reload();
+        return view;
+      }
       // revision 이 같으면 그대로 두고, 늦게 도착한 옛 응답은 버린다.
       setState((previous) =>
         previous.status === 'ready' && view.room.revision > previous.view.room.revision

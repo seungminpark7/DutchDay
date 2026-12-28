@@ -46,7 +46,16 @@ import { pushPermission } from '../push';
 import { useRoomAlerts } from '../push-hooks';
 import type { RoomAlerts } from '../push-hooks';
 import { leaveSheetHistory } from '../sheet-history';
-import { account, api, pendingLinks, push, rooms, storage, tabStorage } from '../services';
+import {
+  account,
+  api,
+  isHostRoom,
+  pendingLinks,
+  push,
+  rooms,
+  storage,
+  tabStorage,
+} from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 import { showToast, toasts } from '../toasts';
 import { AccountSheet } from './AccountSheet';
@@ -314,12 +323,12 @@ function RecentRoomList({
             >
               <span className="truncate">{room.title || '이름을 아직 못 불러온 방'}</span>
               {/* 총무 표시는 날짜 줄에 둬 방 이름이 첫 줄을 다 쓰게 한다. */}
-              {(visits.has(room.roomId) || room.hostKey) && (
+              {(visits.has(room.roomId) || isHostRoom(room)) && (
                 <span className="flex min-w-0 items-center gap-1.5 text-xs font-normal text-sub">
                   {visits.has(room.roomId) && (
                     <span className="truncate">{visits.get(room.roomId)}</span>
                   )}
-                  {room.hostKey && (
+                  {isHostRoom(room) && (
                     <span className="shrink-0 rounded-full bg-page px-2 py-0.5 font-semibold text-accent">
                       총무
                     </span>

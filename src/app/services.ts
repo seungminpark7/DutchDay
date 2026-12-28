@@ -1,10 +1,12 @@
 import { SIGNED_IN_COOKIE } from '../lib/account';
 import { createAccountSync } from '../lib/account-sync';
 import { createApiClient } from '../lib/api';
+import { createHandoverStore } from '../lib/handover';
 import { createGeminiKey } from '../lib/gemini-key-store';
 import { createOcrCode } from '../lib/ocr-code';
 import { createPushMarks } from '../lib/push-marks';
 import { createRecentRooms } from '../lib/recent-rooms';
+import type { RecentRoom } from '../lib/recent-rooms';
 import { createReissueStore } from '../lib/reissue';
 import { createPendingLinks } from '../lib/room-access';
 import { createPeople } from '../lib/people';
@@ -28,6 +30,10 @@ export const storage = createJsonStorage(browserStore(() => window.localStorage)
 export const rooms = createRecentRooms(storage);
 export const ocrCode = createOcrCode(storage);
 export const reissues = createReissueStore(storage);
+export const handovers = createHandoverStore(storage);
+/** 이 기기에 총무 권한이 있는 방. 넘긴 뒤 새 총무 링크를 전달하기 전까지는 아직 총무다. */
+export const isHostRoom = ({ roomId, hostKey }: RecentRoom): boolean =>
+  hostKey !== undefined || handovers.get(roomId)?.hostKey !== undefined;
 /** 확인 전의 링크 키는 이 탭에만 둔다. */
 export const tabStorage = createJsonStorage(browserStore(() => window.sessionStorage));
 export const pendingLinks = createPendingLinks(tabStorage);
@@ -63,7 +69,7 @@ export const account = createAccountSync({
   },
 });
 
-export const accessDependencies = { api, rooms, pending: pendingLinks, reissues };
+export const accessDependencies = { api, rooms, pending: pendingLinks, reissues, handovers };
 
 /** 이벤트가 화면보다 먼저 올 수 있어 앱을 읽자마자 듣는다. */
 export const install = createInstallFlow(window);

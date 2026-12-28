@@ -7,12 +7,13 @@ import { buildClonePlan } from '../../lib/clone';
 import { buildExpenseBody, emptySheetForm, selectableMembers } from '../../lib/expense-form';
 import type { SheetForm } from '../../lib/expense-form';
 import { publishRoom } from '../../lib/flows';
+import { createHandoverStore, finishHandover, handOver } from '../../lib/handover';
 import { createToken } from '../../lib/ids';
 import { addMembers, createDraft, emptyForm, planPromotion, submitExpense } from '../../lib/quick';
 import { createRecentRooms } from '../../lib/recent-rooms';
 import { createReissueStore, reissueKeys } from '../../lib/reissue';
 import { createPendingLinks, openRoom } from '../../lib/room-access';
-import { transferGap } from '../../lib/room-view';
+import { hostId, transferGap } from '../../lib/room-view';
 import { createJsonStorage } from '../../lib/storage';
 import { memoryStore } from '../../lib/__tests__/memory';
 import worker from '../index';
@@ -53,6 +54,7 @@ function device() {
     rooms: createRecentRooms(storage),
     pending: createPendingLinks(createJsonStorage(memoryStore())),
     reissues: createReissueStore(storage),
+    handovers: createHandoverStore(storage),
   };
   return {
     ...deps,
@@ -174,6 +176,160 @@ describe('키 재발급', () => {
     expect(reopened).toMatchObject({ isHost: true, staleHostKey: false });
     expect(phone.rooms.get(room.roomId)?.hostKey).not.toBe(room.hostKey);
     expect(phone.reissues.get(room.roomId)).toBeUndefined();
+  });
+});
+
+describe('총무 넘기기', () => {
+  async function hostDevice() {
+    const room = await RoomClient.create(harness.env, 3);
+    const [me, amy, bob] = room.members as [string, string, string];
+    const phone = device();
+    phone.pending.put({ roomId: room.roomId, inviteKey: room.inviteKey, hostKey: room.hostKey });
+    phone.rooms.remember({ roomId: room.roomId, myMemberId: me });
+    const access = await open(phone, room.roomId);
+    const give = (to: string, { keys, view } = access): Promise<void> =>
+      handOver(phone.deps, room.roomId, keys, view.room.version, to);
+    /** 지금 서버의 총무와, 이 기기가 전달할 새 총무 키. */
+    const delivering = async () => {
+      const opened = await open(phone, room.roomId);
+      return { ...opened, host: hostId(opened.view.members), key: opened.keys.hostKey };
+    };
+    return { room, phone, access, give, delivering, me, amy, bob };
+  }
+
+  it('역할과 키가 함께 바뀌고, 전달하면 이 기기는 참여자가 된다', async () => {
+    const { room, phone, give, delivering, me, amy } = await hostDevice();
+    await give(amy);
+    // 새 키는 목록에 없어 계정으로 가지 않는다. 새로고침해도 전달하는 중이다.
+    expect(phone.rooms.get(room.roomId)?.hostKey).toBeUndefined();
+    const pending = await delivering();
+    expect(pending).toMatchObject({ isHost: true, handingOver: true, host: amy });
+    expect(pending.key).not.toBe(room.hostKey);
+    expect(phone.rooms.get(room.roomId)?.hostKey).toBeUndefined();
+    expect((await room.call('POST', '/lock', { key: 'host', revision: 2, body: {} })).status).toBe(
+      403,
+    );
+
+    expect(await finishHandover(phone.deps, room.roomId)).toBe(true);
+    expect(phone.local.dump()).not.toContain(pending.key);
+    expect(phone.local.dump()).not.toContain(room.hostKey);
+    expect(await delivering()).toMatchObject({
+      isHost: false,
+      handingOver: false,
+      staleHostKey: false,
+      key: undefined,
+    });
+    expect(phone.rooms.get(room.roomId)).toMatchObject({
+      myMemberId: me,
+      inviteKey: room.inviteKey,
+    });
+
+    const newHost = device();
+    newHost.pending.put({
+      roomId: room.roomId,
+      inviteKey: room.inviteKey,
+      ...(pending.key !== undefined && { hostKey: pending.key }),
+    });
+    expect(await open(newHost, room.roomId)).toMatchObject({ isHost: true, handingOver: false });
+    expect(newHost.rooms.get(room.roomId)?.hostKey).toBe(pending.key);
+  });
+
+  it.each(['before', 'after'] as const)(
+    '응답을 %s 에서 잃고 다시 누르면 이어서 넘긴다',
+    async (mode) => {
+      const { phone, room, give, delivering, amy } = await hostDevice();
+      phone.loseNext(mode);
+      await expect(give(amy)).rejects.toThrow(ApiError);
+      const key = phone.handovers.get(room.roomId)?.next?.hostKey;
+      expect(key).toBeDefined();
+      await give(amy);
+      expect(await delivering()).toMatchObject({ handingOver: true, host: amy, key });
+    },
+  );
+
+  it('응답을 잃고 새로고침해도 넘어갔으면 전달 카드로 이어진다', async () => {
+    const { phone, room, give, delivering, amy } = await hostDevice();
+    phone.loseNext('after');
+    await expect(give(amy)).rejects.toThrow(ApiError);
+    const key = phone.handovers.get(room.roomId)?.next?.hostKey;
+    expect(await delivering()).toMatchObject({ isHost: true, handingOver: true, host: amy, key });
+    expect(phone.rooms.get(room.roomId)?.hostKey).toBeUndefined();
+    expect(phone.handovers.get(room.roomId)).toEqual({ hostKey: key });
+  });
+
+  it('보내지 못했으면 총무 그대로이고, 방이 바뀐 뒤에는 쓰지 않은 키를 버린다', async () => {
+    const { phone, room, access, give, delivering, me, amy } = await hostDevice();
+    phone.loseNext('before');
+    await expect(give(amy)).rejects.toThrow(ApiError);
+    // 늦게 도착할 수 있는 동안에는 남긴다.
+    expect(await delivering()).toMatchObject({ handingOver: false, host: me, key: room.hostKey });
+    expect(phone.handovers.get(room.roomId)?.next).toBeDefined();
+    await phone.api.patchRoom(
+      room.roomId,
+      access.keys,
+      { opId: createToken(), version: access.view.room.version },
+      { title: '새 이름' },
+    );
+    expect(await delivering()).toMatchObject({ handingOver: false, host: me, key: room.hostKey });
+    expect(phone.handovers.get(room.roomId)).toBeUndefined();
+  });
+
+  it('응답을 잃은 뒤 다른 사람에게 넘겨도 키를 잃지 않는다', async () => {
+    const { phone, room, give, delivering, amy, bob } = await hostDevice();
+    phone.loseNext('after');
+    await expect(give(amy)).rejects.toThrow(ApiError);
+    const key = phone.handovers.get(room.roomId)?.next?.hostKey;
+    // 앞의 요청이 이미 적용돼 이번 것은 거절된다. 키는 살아 있다.
+    await expect(give(bob)).rejects.toThrow(ApiError);
+    expect(await delivering()).toMatchObject({ handingOver: true, host: amy, key });
+  });
+
+  it('전달하기 전에는 다시 넘기거나 내가 맡을 수 있고, 앞서 만든 키는 막힌다', async () => {
+    const { phone, room, give, delivering, me, amy, bob } = await hostDevice();
+    await give(amy);
+    const first = await delivering();
+    // 다시 넘기는 응답을 잃었으면 화면의 링크가 옛것일 수 있어 끝내지 않는다.
+    phone.loseNext('after');
+    await expect(give(bob, first)).rejects.toThrow(ApiError);
+    expect(await finishHandover(phone.deps, room.roomId)).toBe(false);
+    const second = await delivering();
+    expect(second).toMatchObject({ handingOver: true, host: bob });
+    expect(second.key).not.toBe(first.key);
+    await expect(
+      phone.api.getRoom(room.roomId, { hostKey: first.key as string }),
+    ).rejects.toMatchObject({ status: 401 });
+
+    await give(me, second);
+    const back = await delivering();
+    expect(back).toMatchObject({ isHost: true, handingOver: false, host: me });
+    expect(back.key).not.toBe(second.key);
+    expect(phone.rooms.get(room.roomId)?.hostKey).toBe(back.key);
+    expect(phone.handovers.get(room.roomId)).toBeUndefined();
+  });
+
+  it('내가 보낸 새 총무 링크를 이 기기에서 눌러도 전달하는 중 그대로다', async () => {
+    const { phone, room, give, delivering, amy } = await hostDevice();
+    await give(amy);
+    const { key } = await delivering();
+    phone.pending.put({ roomId: room.roomId, ...(key !== undefined && { hostKey: key }) });
+    expect(await delivering()).toMatchObject({ handingOver: true, rejectedLink: false, key });
+    expect(phone.rooms.get(room.roomId)?.hostKey).toBeUndefined();
+    phone.pending.put({ roomId: room.roomId, hostKey: room.hostKey });
+    expect(await delivering()).toMatchObject({ handingOver: true, rejectedLink: true, key });
+  });
+
+  it('새 총무가 링크를 다시 만들었으면 넘기기가 끝난 것으로 본다', async () => {
+    const { phone, room, give, delivering, amy } = await hostDevice();
+    await give(amy);
+    const { key, view } = await delivering();
+    await phone.api.reissueKeys(
+      room.roomId,
+      { hostKey: key as string },
+      { opId: createToken(), version: view.room.version },
+      { new_host_key: createToken() },
+    );
+    expect(await delivering()).toMatchObject({ isHost: false, handingOver: false });
+    expect(phone.handovers.get(room.roomId)).toBeUndefined();
   });
 });
 
