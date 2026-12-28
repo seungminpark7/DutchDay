@@ -92,7 +92,12 @@ export const MANUAL_SECTIONS: readonly ManualSection[] = [
     part: 'start',
     title: '어떤 방식으로 시작할까요?',
     summary: '오늘 한 번이면 빠른 정산, 함께 계속 적어야 하면 공유 방이 맞아요.',
-    steps: [],
+    steps: [
+      {
+        title: '무료 웹앱',
+        text: '설치도 가입도 필요 없어요. 광고와 결제 없이 모든 기능이 0원이에요.',
+      },
+    ],
     compare: {
       title: '빠른 정산과 정산 방',
       items: [

@@ -46,6 +46,7 @@ describe('매뉴얼 검색', () => {
     ['엑셀', 'share-result'],
     ['보관', 'data-retention'],
     ['삭제', 'data-retention'],
+    ['무료', 'choose-mode'],
   ])('같은 뜻의 말로도 찾는다: %s → %s', (query, id) => {
     expect(find(query)).toContain(id);
   });
