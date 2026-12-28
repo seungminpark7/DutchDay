@@ -1,0 +1,263 @@
+/**
+ * 사용자 매뉴얼. 찾기는 받아 둔 자료 안에서만 한다.
+ * 주소: /#/manual, /#/manual?q=<검색어>, /#/manual#<항목 id>
+ */
+import { Download, Search, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import type { Location } from 'react-router-dom';
+import { MANUAL_PARTS, MANUAL_PPTX, MANUAL_SECTIONS } from '../../data/manual';
+import type { ManualCompare, ManualSection, ManualStep } from '../../data/manual';
+import { isBlankQuery, searchManual } from '../../lib/manual-search';
+import { HomeLink } from '../components/HomeLink';
+import { BUTTON_STYLES, INPUT_CLASS } from '../components/ui';
+
+/** 옮겨 간 항목을 강조해 두는 시간. */
+const FLASH_MS = 2000;
+
+const partLabel = (section: ManualSection): string =>
+  MANUAL_PARTS.find(({ id }) => id === section.part)?.label ?? '';
+
+const queryOf = (location: Location): string => new URLSearchParams(location.search).get('q') ?? '';
+
+const targetOf = (location: Location): ManualSection | undefined =>
+  MANUAL_SECTIONS.find(({ id }) => `#${id}` === location.hash);
+
+/** ‘버튼 이름’ 뒤의 조사가 다음 줄로 떨어지지 않게 붙인다(U+2060). */
+const glue = (text: string): string => text.replace(/’(?=[가-힣])/g, '’\u2060');
+
+function Steps({ steps, ordered }: { steps: readonly ManualStep[]; ordered: boolean }) {
+  const List = ordered ? 'ol' : 'ul';
+  return (
+    <List className="flex flex-col gap-3">
+      {steps.map(({ title, text }, index) => (
+        <li key={title} className="flex gap-3">
+          {ordered && (
+            <span
+              aria-hidden
+              className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-white"
+            >
+              {index + 1}
+            </span>
+          )}
+          <div className="min-w-0">
+            <p className="font-semibold">{title}</p>
+            <p className="text-sm text-sub">{glue(text)}</p>
+          </div>
+        </li>
+      ))}
+    </List>
+  );
+}
+
+function Compare({ compare: { title, items } }: { compare: ManualCompare }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h4 className="font-bold">{glue(title)}</h4>
+      <dl className="grid grid-cols-2 gap-2">
+        {items.map((item, index) => (
+          <div key={item.title} className="rounded-xl bg-page p-3">
+            <dt className={`font-semibold ${index === 0 ? 'text-accent' : 'text-receive'}`}>
+              {item.title}
+            </dt>
+            <dd className="mt-1 text-sm">{glue(item.text)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function SectionCard({ section, flash }: { section: ManualSection; flash: boolean }) {
+  const { id, title, summary, steps, ordered = false, compare, note, image } = section;
+  return (
+    <section
+      id={id}
+      tabIndex={-1}
+      aria-labelledby={`${id}-title`}
+      data-flash={flash || undefined}
+      className={`flex scroll-mt-[calc(env(safe-area-inset-top)+8.5rem)] flex-col gap-4 rounded-2xl bg-card p-4 ring-2 outline-none transition-shadow duration-500 ${
+        flash ? 'ring-accent' : 'ring-transparent'
+      }`}
+    >
+      <div>
+        <h3 id={`${id}-title`} className="text-lg font-bold">
+          {title}
+        </h3>
+        <p className="mt-1 text-sm text-sub">{glue(summary)}</p>
+      </div>
+      {steps.length > 0 && <Steps steps={steps} ordered={ordered} />}
+      {compare && <Compare compare={compare} />}
+      {note !== undefined && <p className="rounded-xl bg-page p-3 text-sm">{glue(note)}</p>}
+      {image && (
+        // 크기를 적어 두어 늦게 받아도 아래 항목이 밀리지 않는다.
+        <img
+          {...image}
+          loading="lazy"
+          decoding="async"
+          className="mx-auto h-auto w-full max-w-64"
+        />
+      )}
+    </section>
+  );
+}
+
+function Results({ query, onPick }: { query: string; onPick: (section: ManualSection) => void }) {
+  const hits = searchManual(MANUAL_SECTIONS, query);
+  return (
+    <section aria-label="검색 결과" className="flex flex-col gap-2">
+      <p role="status" className="text-sm font-semibold text-sub">
+        {hits.length > 0
+          ? `${hits.length}개 항목을 찾았어요.`
+          : '찾는 내용이 없어요. 다른 말로 찾아 보세요.'}
+      </p>
+      {hits.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {hits.map(({ section, excerpt }) => (
+            <li key={section.id}>
+              <button
+                type="button"
+                className="flex w-full flex-col gap-1 rounded-2xl bg-card p-4 text-left"
+                onClick={() => onPick(section)}
+              >
+                <span className="text-sm font-semibold text-accent">{partLabel(section)}</span>
+                <span className="font-bold">{section.title}</span>
+                <span className="text-sm text-sub">{glue(excerpt)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function ManualPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const input = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState(() => queryOf(location));
+  /** 결과 목록을 보는 중. 항목으로 옮겨 가면 검색어는 남기고 본문을 보인다. */
+  const [searching, setSearching] = useState(() => targetOf(location) === undefined);
+  // 결과를 누르거나 주소를 바꾸면 그 주소대로 다시 맞춘다.
+  const [seen, setSeen] = useState(location);
+  if (seen !== location) {
+    setSeen(location);
+    setQuery(queryOf(location));
+    setSearching(targetOf(location) === undefined);
+  }
+  /** 강조를 끝낸 주소. 같은 항목을 다시 골라도 새 주소라 다시 강조한다. */
+  const [settled, setSettled] = useState<Location | null>(null);
+  const target = targetOf(location);
+  const showResults = searching && !isBlankQuery(query);
+
+  // 홈에서 내려 둔 스크롤이 남지 않게 위에서 시작한다.
+  useEffect(() => {
+    // scrollTo 가 Promise 를 돌려주는 브라우저가 있다. 돌려주면 React 가 정리 함수로 부르므로 감싼다.
+    window.scrollTo(0, 0);
+  }, []);
+
+  useEffect(() => {
+    const id = targetOf(location)?.id;
+    const section = id === undefined ? null : document.getElementById(id);
+    if (!section) return;
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView?.({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+    const timer = window.setTimeout(() => setSettled(location), FLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, [location]);
+
+  const pick = (section: ManualSection): void => {
+    // 히스토리를 쌓지 않아 뒤로가기 한 번이면 매뉴얼을 나간다.
+    void navigate(
+      { search: `?${new URLSearchParams({ q: query.trim() }).toString()}`, hash: `#${section.id}` },
+      { replace: true },
+    );
+  };
+
+  return (
+    <main className="flex flex-col gap-3">
+      <header className="sticky top-0 z-10 -mx-4 -mt-[env(safe-area-inset-top)] bg-page px-4 pt-[env(safe-area-inset-top)] pb-2">
+        <div className="flex items-center gap-1 py-2">
+          <HomeLink />
+          <h1 className="text-xl font-bold">사용자 매뉴얼</h1>
+        </div>
+        <form
+          role="search"
+          className="relative"
+          onSubmit={(event) => {
+            event.preventDefault();
+            // 키보드를 내려 결과가 보이게 한다.
+            input.current?.blur();
+          }}
+        >
+          <Search
+            aria-hidden
+            size={20}
+            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sub"
+          />
+          <input
+            ref={input}
+            type="text"
+            inputMode="search"
+            enterKeyHint="search"
+            aria-label="매뉴얼 검색"
+            placeholder="예: 영수증, 총무 링크, 환율"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={50}
+            className={`${INPUT_CLASS} px-11! text-ink`}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setSearching(true);
+              window.scrollTo(0, 0);
+            }}
+            onFocus={() => setSearching(true)}
+          />
+          {query !== '' && (
+            <button
+              type="button"
+              aria-label="검색어 지우기"
+              className="absolute top-0 right-0 flex size-11 items-center justify-center text-sub"
+              onClick={() => {
+                setQuery('');
+                input.current?.focus();
+              }}
+            >
+              <X aria-hidden size={20} />
+            </button>
+          )}
+        </form>
+      </header>
+      {showResults ? (
+        <Results query={query} onPick={pick} />
+      ) : (
+        <>
+          <a
+            href={MANUAL_PPTX.href}
+            download={MANUAL_PPTX.fileName}
+            className={`flex items-center justify-center gap-2 rounded-xl px-4 ${BUTTON_STYLES.secondary}`}
+          >
+            <Download aria-hidden size={18} />
+            PPTX 원본 내려받기 ({MANUAL_PPTX.size})
+          </a>
+          {MANUAL_PARTS.map((part) => (
+            <section key={part.id} aria-label={part.label} className="flex flex-col gap-3 pt-3">
+              <h2 className="text-lg font-bold text-accent">{part.label}</h2>
+              {MANUAL_SECTIONS.filter((section) => section.part === part.id).map((section) => (
+                <SectionCard
+                  key={section.id}
+                  section={section}
+                  flash={section === target && settled !== location}
+                />
+              ))}
+            </section>
+          ))}
+        </>
+      )}
+    </main>
+  );
+}

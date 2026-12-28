@@ -23,7 +23,8 @@ export const pwaOptions: Partial<VitePWAOptions> = {
     importScripts: ['/push-sw.js'],
     globPatterns: ['**/*.{js,css,html,png,webmanifest}'],
     // 화면이 쓰지 않는 심볼 원본은 미리 내려받지 않는다. 홈의 로고는 오프라인에서도 보여야 한다.
-    globIgnores: ['dutchday-symbol-transparent.png'],
+    // 매뉴얼의 화면 그림과 PPTX 는 열거나 누를 때만 받는다.
+    globIgnores: ['dutchday-symbol-transparent.png', 'manual/**'],
     // HashRouter 라서 화면 주소는 모두 "/" 다. SPA 폴백을 두지 않는다.
     navigateFallback: null,
     runtimeCaching: [

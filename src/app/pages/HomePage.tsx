@@ -445,6 +445,12 @@ export function HomePage() {
   const [accountOpen, setAccountOpen] = useState(false);
   const alerts = useRoomAlerts(recent);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const navigate = useNavigate();
+  const openManual = async (): Promise<void> => {
+    setAccountOpen(false);
+    await leaveSheetHistory();
+    await navigate('/manual');
+  };
   return (
     <main className="flex flex-col gap-3">
       <header className="py-5">
@@ -518,7 +524,13 @@ export function HomePage() {
       <InstallGuide />
       {resuming && <ResumeQuickSheet onClose={() => setResuming(false)} />}
       {alertsOpen && <PushSheet alerts={alerts} onClose={() => setAlertsOpen(false)} />}
-      {accountOpen && <AccountSheet account={signedIn} onClose={() => setAccountOpen(false)} />}
+      {accountOpen && (
+        <AccountSheet
+          account={signedIn}
+          onClose={() => setAccountOpen(false)}
+          onManual={() => void openManual()}
+        />
+      )}
     </main>
   );
 }
