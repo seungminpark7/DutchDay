@@ -4,7 +4,7 @@
  */
 import { ChevronRight } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import {
   isNewUsername,
   NEW_USERNAME_PROBLEM,
@@ -416,21 +416,25 @@ const SETTINGS = [
 ] as const;
 type Setting = (typeof SETTINGS)[number]['id'];
 
+/** 다른 화면이나 시트를 여는 한 줄. */
+function MenuRow({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <Button className="flex items-center justify-between gap-3 text-left" {...props}>
+      {children}
+      <ChevronRight aria-hidden size={16} className="shrink-0 text-sub" />
+    </Button>
+  );
+}
+
 /** 방에 들어가지 않고 고치는 것들. */
 function MySettings({ onOpen }: { onOpen: (setting: Setting) => void }) {
   return (
     <section aria-label="내 설정" className="flex flex-col gap-2 border-b border-line pb-3">
       <h3 className="font-bold">내 설정</h3>
       {SETTINGS.map(({ id, label }) => (
-        <Button
-          key={id}
-          aria-haspopup="dialog"
-          className="flex items-center justify-between gap-3 text-left"
-          onClick={() => onOpen(id)}
-        >
+        <MenuRow key={id} aria-haspopup="dialog" onClick={() => onOpen(id)}>
           {label}
-          <ChevronRight aria-hidden size={16} className="shrink-0 text-sub" />
-        </Button>
+        </MenuRow>
       ))}
     </section>
   );
@@ -447,9 +451,12 @@ function SignedIn({
   onCode,
   onDone,
   onOpen,
+  help,
 }: {
   state: AccountSnapshot;
   onOpen: (setting: Setting) => void;
+  /** '내 설정' 바로 아래에 놓는 매뉴얼 버튼. */
+  help: ReactNode;
   onCode: (code: string) => void;
   onDone: () => void;
 }) {
@@ -479,6 +486,7 @@ function SignedIn({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <MySettings onOpen={onOpen} />
+      {help}
       <p className="text-sm text-sub">
         최근 정산 방(방 이름과 링크), 저장한 계좌, 자주 쓰는 참여자, 새 방 기본 설정, 내 API 키를 이
         계정에 암호화해 저장해요. 다른 기기에서 같은 아이디로 로그인하면 그대로 이어져요.
@@ -604,9 +612,12 @@ type View = 'home' | 'recover' | 'code';
 export function AccountSheet({
   account: state,
   onClose,
+  onManual,
 }: {
   account: AccountSnapshot;
   onClose: () => void;
+  /** 매뉴얼로 옮긴다. 지출을 적다가 연 시트에서는 적던 것이 사라지므로 넘기지 않는다. */
+  onManual?: () => void;
 }) {
   // 로그인·로그아웃이 끝나고 닫히기 전에 반대쪽 화면이 비치지 않게, 열 때의 상태를 유지한다.
   const [username] = useState(state.username);
@@ -641,6 +652,8 @@ export function AccountSheet({
     }
   };
 
+  const help = onManual && <MenuRow onClick={onManual}>사용자 매뉴얼 · 도움말</MenuRow>;
+
   const content = (): ReactNode => {
     if (view === 'code') {
       return (
@@ -654,7 +667,15 @@ export function AccountSheet({
       );
     }
     if (username !== null) {
-      return <SignedIn state={state} onCode={showCode} onDone={onClose} onOpen={setSetting} />;
+      return (
+        <SignedIn
+          state={state}
+          onCode={showCode}
+          onDone={onClose}
+          onOpen={setSetting}
+          help={help}
+        />
+      );
     }
     if (view === 'recover') {
       return (
@@ -669,18 +690,21 @@ export function AccountSheet({
       );
     }
     return (
-      <SignInForm
-        recovered={recovered}
-        onForgot={(name) => {
-          setForgotten(name);
-          setView('recover');
-        }}
-        onCode={(value) => {
-          setRecovered('');
-          showCode(value);
-        }}
-        onDone={onClose}
-      />
+      <>
+        <SignInForm
+          recovered={recovered}
+          onForgot={(name) => {
+            setForgotten(name);
+            setView('recover');
+          }}
+          onCode={(value) => {
+            setRecovered('');
+            showCode(value);
+          }}
+          onDone={onClose}
+        />
+        {help && <div className="flex flex-col border-t border-line pt-3">{help}</div>}
+      </>
     );
   };
 

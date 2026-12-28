@@ -1,0 +1,174 @@
+/** 사용자 매뉴얼: 계정 시트에서 들어가 찾고, 항목으로 옮겨 가고, 원본을 내려받는다. */
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { createRoom, expectCleanLayout, openSettings, watchErrors } from './helpers';
+
+/** 콘솔 오류, CSP 위반, 4xx·5xx 를 모두 모은다. */
+function watchAll(page: Page): string[] {
+  const errors = watchErrors(page);
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+  });
+  return errors;
+}
+
+const HELP = '사용자 매뉴얼 · 도움말';
+const heading = (page: Page) => page.getByRole('heading', { level: 1, name: '사용자 매뉴얼' });
+const search = (page: Page) => page.getByRole('textbox', { name: '매뉴얼 검색' });
+
+/** 항목의 윗변이 붙어 있는 머리글 바로 아래까지 올라왔다. */
+const expectScrolledTo = (page: Page, id: string) =>
+  expect
+    .poll(() =>
+      page.evaluate((target) => {
+        const top = document.getElementById(target)?.getBoundingClientRect().top;
+        const bottom = document.querySelector('main > header')?.getBoundingClientRect().bottom;
+        if (top === undefined || bottom === undefined) return false;
+        const end = window.scrollY + window.innerHeight >= document.body.scrollHeight - 2;
+        return top >= bottom - 1 && (top - bottom < 40 || end);
+      }, id),
+    )
+    .toBe(true);
+
+test('로그인하지 않아도 계정 시트에서 들어가 찾고, 뒤로가기로 홈에 돌아온다', async ({ page }) => {
+  const errors = watchAll(page);
+  const files: string[] = [];
+  page.on('request', (request) => files.push(new URL(request.url()).pathname));
+  await page.goto('/');
+  await expect(page.getByText(HELP)).toHaveCount(0);
+  // 매뉴얼의 코드와 그림은 열기 전에 받지 않는다.
+  expect(files.filter((path) => /manual/i.test(path))).toEqual([]);
+
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: '로그인' });
+  await expectCleanLayout(page, '로그인 시트');
+  await sheet.getByRole('button', { name: HELP }).click();
+  await expect(heading(page)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe('#/manual');
+  await expect(page.getByRole('heading', { level: 2 })).toHaveCount(5);
+  await expectCleanLayout(page, '매뉴얼');
+  // 아래쪽 그림과 PPTX 는 아직 받지 않았다.
+  expect(files.some((path) => path.includes('room-settings.webp'))).toBe(false);
+  expect(files.some((path) => path.endsWith('.pptx'))).toBe(false);
+
+  await search(page).fill('총무링크');
+  const results = page.getByRole('region', { name: '검색 결과' });
+  await expect(results.getByRole('status')).toContainText('개 항목을 찾았어요.');
+  await expectCleanLayout(page, '매뉴얼 검색 결과');
+  await results.getByRole('button', { name: /방 만들고 친구 초대하기/ }).click();
+  await expect(results).toHaveCount(0);
+  const target = page.locator('#create-room');
+  await expect(target).toHaveAttribute('data-flash', 'true');
+  await expect(target).toBeFocused();
+  await expectScrolledTo(page, 'create-room');
+  expect(new URL(page.url()).hash).toMatch(/^#\/manual\?q=.+#create-room$/);
+  await expect(target).not.toHaveAttribute('data-flash');
+  await expect(target.getByRole('img')).toHaveJSProperty('complete', true);
+
+  await search(page).fill('우주선');
+  await expect(page.getByText('찾는 내용이 없어요.')).toBeVisible();
+  await page.getByRole('button', { name: '검색어 지우기' }).click();
+  await expect(target).toBeVisible();
+
+  // 항목을 골라도 히스토리는 쌓이지 않는다.
+  await page.goBack();
+  await expect(page.getByRole('button', { name: /여행·모임 정산 방/ })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goForward();
+  await expect(heading(page)).toBeVisible();
+  await page.getByRole('link', { name: '홈으로' }).click();
+  await expect(page.getByRole('button', { name: '로그인', exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('로그인한 계정 시트에서는 내 설정 바로 아래에 있다', async ({ page }) => {
+  const errors = watchAll(page);
+  const username = `m${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(0, 20);
+  await page.goto('/');
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+  const sign = page.getByRole('dialog', { name: '로그인' });
+  await sign.getByRole('button', { name: '새 계정', exact: true }).click();
+  await sign.getByLabel('아이디').fill(username);
+  await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
+  await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
+  await sign.getByRole('button', { name: '새 계정 만들기' }).click();
+  const panel = page.getByRole('region', { name: '복구 코드' });
+  await expect(panel).toBeVisible();
+  // 복구 코드를 보관하기 전에는 다른 화면으로 나가는 버튼을 두지 않는다.
+  await expect(page.getByRole('button', { name: HELP })).toHaveCount(0);
+  await panel.getByRole('checkbox', { name: '보관했어요' }).check();
+  await panel.getByRole('button', { name: '완료' }).click();
+
+  await page.getByRole('button', { name: `내 계정 ${username}` }).click();
+  const sheet = page.getByRole('dialog', { name: username });
+  const help = sheet.getByRole('button', { name: HELP });
+  const last = sheet.getByRole('button', { name: '영수증 · 음성 입력 설정' });
+  const [above, below] = [await last.boundingBox(), await help.boundingBox()];
+  if (!above || !below) throw new Error('버튼 자리');
+  // Firefox 는 자리에 따라 소수점 아래가 조금 다르다.
+  expect(below.width).toBeCloseTo(above.width, 1);
+  expect(below.height).toBeCloseTo(above.height, 1);
+  expect(below.y - (above.y + above.height)).toBeLessThan(40);
+  await expectCleanLayout(page, '내 계정');
+  await help.click();
+  await expect(heading(page)).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('button', { name: `내 계정 ${username}` })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('주소의 검색어와 항목으로 바로 들어온다', async ({ page }) => {
+  const errors = watchAll(page);
+  await page.goto(`/#/manual?q=${encodeURIComponent('n빵')}`);
+  await expect(search(page)).toHaveValue('n빵');
+  await expect(
+    page.getByRole('region', { name: '검색 결과' }).getByRole('button').first(),
+  ).toBeVisible();
+
+  await page.goto('/#/manual#data-retention');
+  await expect(page.locator('#data-retention')).toHaveAttribute('data-flash', 'true');
+  await expectScrolledTo(page, 'data-retention');
+  await page.reload();
+  await expectScrolledTo(page, 'data-retention');
+
+  // 바로 들어왔어도 '홈으로'는 홈이다.
+  await page.getByRole('link', { name: '홈으로' }).click();
+  await expect(page.getByRole('button', { name: '로그인', exact: true })).toBeVisible();
+  await page.goto('/#/manual#no-such-section');
+  await expect(heading(page)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('PPTX 원본은 누를 때 내려받고, 그림 13장이 모두 열린다', async ({ page }) => {
+  const errors = watchAll(page);
+  await page.goto('/#/manual');
+  const waiting = page.waitForEvent('download');
+  await page.getByRole('link', { name: /PPTX 원본 내려받기/ }).click();
+  const download = await waiting;
+  expect(download.suggestedFilename().normalize('NFC')).toBe('DutchDay_사용자_매뉴얼_v2.pptx');
+  const original = readFileSync('public/manual/DutchDay_사용자_매뉴얼_v2.pptx');
+  expect(readFileSync(await download.path()).equals(original)).toBe(true);
+
+  const images = page.locator('main img');
+  await expect(images).toHaveCount(13);
+  for (const image of await images.all()) {
+    await expect(image).toHaveAttribute('loading', 'lazy');
+    await image.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+      .toBeGreaterThan(400);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('방 설정과 홈 화면에는 매뉴얼 버튼을 두지 않는다', async ({ page }) => {
+  await createRoom(page);
+  const settings = await openSettings(page);
+  await expect(settings.getByRole('heading').first()).toBeVisible();
+  await expect(page.getByText(/매뉴얼/)).toHaveCount(0);
+});

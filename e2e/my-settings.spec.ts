@@ -134,6 +134,8 @@ async function signUp(page: Page, prefix: string): Promise<() => Promise<void>> 
   const panel = page.getByRole('region', { name: '복구 코드' });
   await panel.getByRole('checkbox', { name: '보관했어요' }).check();
   await panel.getByRole('button', { name: '완료' }).click();
+  // 시트의 히스토리를 되돌리기 전에 다른 주소를 열면 그 이동이 끊긴다.
+  await sheetsSettled(page);
   return async () => {
     await page.getByRole('button', { name: `내 계정 ${username}` }).click();
   };

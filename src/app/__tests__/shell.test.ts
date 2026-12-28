@@ -17,6 +17,12 @@ describe('PWA 설정', () => {
     expect(test('/assets/index.js')).toBe(false);
   });
 
+  it('매뉴얼의 그림과 PPTX 는 미리 내려받지 않는다', () => {
+    const { globIgnores = [], globPatterns = [] } = pwaOptions.workbox ?? {};
+    expect(globIgnores).toContain('manual/**');
+    expect(globPatterns.join()).not.toMatch(/webp|pptx/);
+  });
+
   it('사용자가 누르기 전에는 새로고침하지 않는다', () => {
     const reload = vi.fn();
     const gate = createReloadGate(reload);
