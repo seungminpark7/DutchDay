@@ -124,9 +124,13 @@ describe('매뉴얼 자료', () => {
       decodeURIComponent(path).replace('/manual/', ''),
     );
     expect(readdirSync('public/manual').sort()).toEqual(used.sort());
-    for (const { src } of images) {
-      const head = readFileSync(`public${src}`).subarray(0, 12).toString('latin1');
-      expect(head).toMatch(/^RIFF[\s\S]{4}WEBP$/);
+    for (const { src, width, height } of images) {
+      const file = readFileSync(`public${src}`);
+      expect(file.subarray(0, 21).toString('latin1')).toMatch(/^RIFF[\s\S]{4}WEBPVP8L[\s\S]{4}\/$/);
+      // 무손실 webp 는 서명 바로 뒤에 너비와 높이를 1 뺀 14비트씩으로 적는다.
+      const size = file.readUInt32LE(21);
+      expect([(size & 0x3fff) + 1, ((size >> 14) & 0x3fff) + 1]).toEqual([780, 1688]);
+      expect([width, height]).toEqual([780, 1688]);
     }
   });
 
@@ -143,6 +147,11 @@ describe('매뉴얼 자료', () => {
     expect(all).not.toMatch(/gemini/i);
     const page = pages.find((text) => text.includes('항목어떻게 보관하나요?'));
     expect(page).toContain('지운 방 보관함목록에서 지운 방을 30일간, 최대 30개 보관해요');
+    const settings = pages.find((text) => text.includes('방 화면 오른쪽 위의 톱니바퀴를'));
+    const handover = MANUAL_SECTIONS.find(({ id }) => id === 'room-settings')?.steps.find(
+      ({ title }) => title === '총무 넘기기',
+    );
+    expect(settings).toContain(handover!.title + handover!.text.replace(/ (?=‘)|\.$/g, ''));
     for (const { title } of MANUAL_SECTIONS.filter(({ part }) => part === 'account')) {
       expect(all).toContain(title);
     }

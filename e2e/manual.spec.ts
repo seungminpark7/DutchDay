@@ -187,7 +187,7 @@ test('지운 방 보관함을 찾아가고, API 키는 Google API 로 적는다'
   await picture.scrollIntoViewIfNeeded();
   await expect
     .poll(() => picture.evaluate((element: HTMLImageElement) => element.naturalWidth))
-    .toBe(435);
+    .toBe(780);
   expect(errors).toEqual([]);
 });
 
@@ -209,10 +209,73 @@ test('PPTX 원본은 누를 때 내려받고, 그림 14장이 모두 열린다',
     await expect(image).toHaveAttribute('loading', 'lazy');
     await image.scrollIntoViewIfNeeded();
     await expect
-      .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
-      .toBeGreaterThan(400);
+      .poll(() =>
+        image.evaluate((element: HTMLImageElement) => [
+          element.naturalWidth,
+          element.naturalHeight,
+        ]),
+      )
+      .toEqual([780, 1688]);
   }
   expect(errors).toEqual([]);
+});
+
+test('그림 14장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어간다', async ({ page }) => {
+  await page.goto('/#/manual');
+  const images = page.locator('main img');
+  await expect(images).toHaveCount(14);
+  for (const width of [280, 320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const frames = await images.evaluateAll((elements) =>
+      elements.map((image) => {
+        const frame = image.parentElement!;
+        const style = getComputedStyle(frame);
+        const outer = frame.getBoundingClientRect();
+        const card = frame.parentElement!.getBoundingClientRect();
+        const inner = image.getBoundingClientRect();
+        // 테두리 안쪽 네 변과 그림 네 변의 차이.
+        const gaps = [
+          inner.left - outer.left - parseFloat(style.borderLeftWidth),
+          inner.top - outer.top - parseFloat(style.borderTopWidth),
+          outer.right - inner.right - parseFloat(style.borderRightWidth),
+          outer.bottom - inner.bottom - parseFloat(style.borderBottomWidth),
+        ];
+        return {
+          gap: Math.max(...gaps.map(Math.abs)),
+          offCenter: Math.abs(outer.left + outer.right - card.left - card.right) / 2,
+          ratio: inner.width / inner.height,
+          width: outer.width,
+          height: outer.height,
+          look: [
+            style.borderTopWidth,
+            style.borderTopLeftRadius,
+            style.borderBottomRightRadius,
+            style.overflowX,
+            style.overflowY,
+            style.backgroundColor === style.borderTopColor,
+          ].join(' '),
+        };
+      }),
+    );
+    for (const { gap, offCenter, ratio } of frames) {
+      expect(gap).toBeLessThan(0.1);
+      expect(offCenter).toBeLessThan(0.1);
+      expect(Math.abs(ratio - 390 / 844)).toBeLessThan(0.001);
+    }
+    // 같은 크기도 세로 위치에 따라 끝자리가 다르게 나온다(Firefox). 0.5px 까지는 같은 크기로 본다.
+    for (const side of ['width', 'height'] as const) {
+      const sizes = frames.map((frame) => frame[side]);
+      const [min, max] = [Math.min(...sizes), Math.max(...sizes)];
+      expect(
+        max - min,
+        `화면 ${width}px 틀 14개의 ${side}: 최소 ${min}px, 최대 ${max}px`,
+      ).toBeLessThanOrEqual(0.5);
+    }
+    expect([...new Set(frames.map(({ look }) => look))]).toEqual([
+      '8px 24px 24px hidden hidden true',
+    ]);
+    await expectCleanLayout(page, `매뉴얼 그림 ${width}px`);
+  }
 });
 
 test('방 설정과 홈 화면에는 매뉴얼 버튼을 두지 않는다', async ({ page }) => {
