@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { StrictMode, useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { StrictMode, useLayoutEffect, useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Sheet } from '../components/Sheet';
 import { leaveSheetHistory, noteScreen, replaceSheetUrl } from '../sheet-history';
 
@@ -45,7 +45,25 @@ const start = async (ui = <Demo />) => {
   await settle();
 };
 
+/** WebKit 처럼 history.go 의 popstate 가 늦게 오게 한다. */
+const delayGo = (ms: number) => {
+  const go = window.history.go.bind(window.history);
+  return vi
+    .spyOn(window.history, 'go')
+    .mockImplementation((steps) => void setTimeout(() => go(steps), ms));
+};
+/** 닫는 움직임 없이 바로 닫히게 한다. */
+const reduceMotion = () =>
+  vi
+    .spyOn(window, 'matchMedia')
+    .mockImplementation(
+      (query) => ({ matches: query.includes('prefers-reduced-motion') }) as MediaQueryList,
+    );
+
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
 afterEach(async () => {
+  vi.restoreAllMocks();
   cleanup();
   await settle();
 });
@@ -99,6 +117,33 @@ describe('시트와 뒤로가기', () => {
     expect(window.location.hash).toBe('#/here');
   });
 
+  it('화면이 바뀐 바로 그 순간의 뒤로가기도 지금 화면의 onClose 를 부른다', async () => {
+    const closed: string[] = [];
+    /** 화면을 바꾼 commit 안에서, useEffect 가 돌기 전에 뒤로가기가 온다. */
+    function BackNow({ view }: { view: string }) {
+      useLayoutEffect(() => {
+        if (view !== '복구 코드') return;
+        window.history.replaceState({ idx: 1 }, '');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }, [view]);
+      return null;
+    }
+    const ui = (view: string) => (
+      <>
+        <Sheet title="계정" onClose={() => closed.push(view)}>
+          {view}
+        </Sheet>
+        <BackNow view={view} />
+      </>
+    );
+    window.history.pushState({ idx: 1 }, '', '#/here');
+    const { rerender } = render(ui('가입'));
+    await settle();
+    expect(depth()).toBe(1);
+    rerender(ui('복구 코드'));
+    expect(closed).toEqual(['복구 코드']);
+  });
+
   it('연 채로 주소를 바꾸면 아래 엔트리에도 옮긴다', async () => {
     await start();
     replaceSheetUrl('#/changed');
@@ -118,7 +163,7 @@ describe('시트와 뒤로가기', () => {
     window.history.pushState(null, '', '#/before');
     window.history.pushState({ idx: 1 }, '', '#/here');
     window.history.pushState({ idx: 1, dutchdaySheet: 1 }, '', '#/here');
-    noteScreen();
+    noteScreen('default');
     await settle();
     expect(depth()).toBe(0);
     await back();
@@ -141,5 +186,85 @@ describe('시트와 뒤로가기', () => {
     await back();
     expect(dialog('지출 추가')).toBeNull();
     expect(depth()).toBe(0);
+  });
+});
+
+describe('popstate 가 늦게 올 때', () => {
+  beforeEach(() => void reduceMotion());
+
+  it('닫는 동안 여러 번 맞춰도 한 칸만 되돌린다', async () => {
+    await start();
+    const go = delayGo(60);
+    fireEvent.click(closeButton('계정'));
+    // popstate 가 오기 전에는 엔트리가 아직 시트의 것이다. 이때 또 되돌리면 이전 화면으로 나간다.
+    await wait(20);
+    expect(depth()).toBe(1);
+    noteScreen('default');
+    await wait(20);
+    noteScreen('default');
+    await wait(120);
+    expect(go.mock.calls).toEqual([[-1]]);
+    expect(depth()).toBe(0);
+    expect(window.location.hash).toBe('#/here');
+  });
+
+  it('닫자마자 다시 연 시트는 엔트리를 하나만 갖고, 뒤로가기 한 번에 닫힌다', async () => {
+    await start();
+    const go = delayGo(40);
+    fireEvent.click(closeButton('계정'));
+    await wait(10);
+    press('열기');
+    await wait(120);
+    expect(go.mock.calls).toEqual([[-1]]);
+    expect(dialog('계정')).toBeTruthy();
+    expect(depth()).toBe(1);
+    await back();
+    expect(dialog('계정')).toBeNull();
+    expect(window.location.hash).toBe('#/here');
+    await back();
+    expect(window.location.hash).toBe('#/before');
+  });
+
+  it('연달아 열고 닫아도 마지막 상태만 남는다', async () => {
+    await start();
+    delayGo(15);
+    for (let turn = 0; turn < 4; turn += 1) {
+      fireEvent.click(closeButton('계정'));
+      await wait(turn * 6);
+      press('열기');
+      await wait(turn * 6);
+    }
+    fireEvent.click(closeButton('계정'));
+    await wait(150);
+    expect(dialog('계정')).toBeNull();
+    expect(depth()).toBe(0);
+    expect(window.location.hash).toBe('#/here');
+    await back();
+    expect(window.location.hash).toBe('#/before');
+  });
+
+  it('겹친 시트를 함께 닫으면 두 칸을 한 번에 되돌린다', async () => {
+    await start();
+    press('기본 설정');
+    await settle();
+    const go = delayGo(40);
+    fireEvent.click(closeButton('새 방 기본 설정'));
+    fireEvent.click(closeButton('계정'));
+    await wait(120);
+    expect(go.mock.calls).toEqual([[-2]]);
+    expect(depth()).toBe(0);
+    expect(window.location.hash).toBe('#/here');
+  });
+
+  it('다른 화면으로 옮기기 전 정리는 늦은 popstate 까지 기다린다', async () => {
+    await start();
+    delayGo(40);
+    let done = false;
+    const left = leaveSheetHistory().then(() => (done = true));
+    await wait(15);
+    expect(done).toBe(false);
+    await left;
+    expect(depth()).toBe(0);
+    expect(window.location.hash).toBe('#/here');
   });
 });

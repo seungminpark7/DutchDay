@@ -119,6 +119,117 @@ describe('홈으로 돌아오기', () => {
   });
 });
 
+/** 닫는 움직임 없이 바로 닫히게 한다. */
+const reduceMotion = () =>
+  vi
+    .spyOn(window, 'matchMedia')
+    .mockImplementation(
+      (query) => ({ matches: query.includes('prefers-reduced-motion') }) as MediaQueryList,
+    );
+
+describe('화면을 옮기는 순간의 시트', () => {
+  beforeEach(() => void reduceMotion());
+
+  const dialog = () => screen.queryByRole('dialog');
+  const openAccount = async () => {
+    fireEvent.click(screen.getByRole('button', { name: '로그인' }));
+    await settle();
+    expect(state()?.dutchdaySheet).toBe(1);
+  };
+  const closeAccount = () =>
+    fireEvent.click(dialog()!.querySelector<HTMLButtonElement>('[aria-label="닫기"]')!);
+
+  it('빠른 정산에서 홈으로 오자마자 시트를 열고 닫아도 홈에 머문다', async () => {
+    await open('#/');
+    toQuick();
+    await settle();
+    fireEvent.click(homeLink());
+    await waitFor(() => expect(home()).toBeTruthy());
+    // 화면을 옮긴 뒤의 정리를 기다리지 않는다.
+    fireEvent.click(screen.getByRole('button', { name: '로그인' }));
+    closeAccount();
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(home()).toBeTruthy();
+    expect(state()?.idx).toBe(0);
+    expect(state()?.dutchdaySheet ?? 0).toBe(0);
+
+    await openAccount();
+    closeAccount();
+    await settle();
+    expect(home()).toBeTruthy();
+    expect(await back()).toBe('#/before');
+  });
+
+  it.each([1, 5, 20])(
+    '시트를 되돌리기 시작하고 %ims 뒤에 화면을 옮겨도 주소와 화면이 어긋나지 않는다',
+    async (ms) => {
+      await open('#/');
+      await openAccount();
+      const link = screen.getByRole('link', { name: /빠른 정산/ });
+      const go = window.history.go.bind(window.history);
+      vi.spyOn(window.history, 'go').mockImplementationOnce((steps) => {
+        go(steps);
+        setTimeout(() => fireEvent.click(link), ms);
+      });
+      closeAccount();
+      await new Promise((done) => setTimeout(done, 100));
+      expect(dialog()).toBeNull();
+      expect(home() === null).toBe(window.location.hash === '#/quick');
+      expect(state()?.dutchdaySheet ?? 0).toBe(0);
+    },
+  );
+
+  it('되돌리는 사이에 옮긴 화면이 되돌려지면 화면도 주소를 따른다', async () => {
+    await open('#/');
+    await openAccount();
+    const link = screen.getByRole('link', { name: /빠른 정산/ });
+    const go = window.history.go.bind(window.history);
+    // Chromium 과 WebKit 은 부를 때의 자리에서 되돌릴 곳을 정하므로, 그 사이에 쌓은 엔트리까지 되돌린다.
+    vi.spyOn(window.history, 'go').mockImplementationOnce((steps = 0) => {
+      fireEvent.click(link);
+      go(steps - 1);
+    });
+    closeAccount();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(window.location.hash).toBe('#/');
+    expect(home()).toBeTruthy();
+    // 다음 이동도 제대로 된다.
+    toQuick();
+    await settle();
+    expect(window.location.hash).toBe('#/quick');
+    expect(home()).toBeNull();
+    expect(state()?.idx).toBe(1);
+  });
+
+  it('화면을 옮기면서 되돌리기가 취소돼도 다음 시트가 뒤로가기로 닫힌다', async () => {
+    await open('#/');
+    await openAccount();
+    const link = screen.getByRole('link', { name: /빠른 정산/ });
+    const go = window.history.go.bind(window.history);
+    // jsdom 은 pushState 가 앞서 예약한 history.go 를 취소한다.
+    vi.spyOn(window.history, 'go').mockImplementationOnce((steps) => {
+      go(steps);
+      fireEvent.click(link);
+    });
+    closeAccount();
+    await new Promise((done) => setTimeout(done, 1100));
+    expect(window.location.hash).toBe('#/quick');
+    expect(home()).toBeNull();
+
+    fireEvent.click(homeLink());
+    await waitFor(() => expect(home()).toBeTruthy());
+    await settle();
+    await openAccount();
+    // 시트를 닫는 popstate 는 다른 곳에 알리지 않는다.
+    window.history.back();
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(home()).toBeTruthy();
+    expect(state()?.idx).toBe(0);
+  });
+});
+
 function Home() {
   return <Link to={ROOM.slice(1)}>방</Link>;
 }

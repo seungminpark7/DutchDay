@@ -37,6 +37,31 @@ test('방의 설정 시트는 뒤로가기로 닫히고 방에 남는다', async
   await expect(page.getByRole('button', { name: /여행·모임 정산 방/ })).toBeVisible();
 });
 
+test('복구 코드가 막 나타난 순간의 뒤로가기에도 코드가 남는다', async ({ page }) => {
+  await page.goto('/#/quick');
+  await page.goto('/');
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+  const account = page.getByRole('dialog').first();
+  await account.getByRole('button', { name: '새 계정', exact: true }).click();
+  await account.getByLabel('아이디').fill(`now${Date.now().toString(36)}`);
+  await account.getByLabel('비밀번호', { exact: true }).fill('e2e-password');
+  await account.getByLabel('비밀번호 확인', { exact: true }).fill('e2e-password');
+  // 화면에 그려지자마자, React 의 뒷일이 끝나기 전에 뒤로 간다.
+  await page.evaluate(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('[aria-label="복구 코드"]')) return;
+      observer.disconnect();
+      window.history.back();
+      (window as { wentBack?: boolean }).wentBack = true;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await account.getByRole('button', { name: '새 계정 만들기' }).click();
+  await page.waitForFunction(() => (window as { wentBack?: boolean }).wentBack === true);
+  await expect(account.getByText("먼저 복구 코드를 보관하고 '보관했어요'를")).toBeVisible();
+  await expect(account.getByRole('region', { name: '복구 코드' })).toBeVisible();
+  await sheetDepth(page).toBe(1);
+});
+
 test('겹친 시트는 뒤로가기 한 번에 맨 위 하나만 닫힌다', async ({ page }) => {
   await page.goto('/#/quick');
   await page.goto('/');
