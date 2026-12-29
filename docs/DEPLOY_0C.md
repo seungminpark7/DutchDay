@@ -15,7 +15,7 @@
 
 ## 0. 기본 배포 순서 (모든 기능·수정 PR)
 
-1. 작업 브랜치에서 로컬 검증을 통과한 뒤 PR을 만들고, PR의 CI와 `E2E (manual)`을 통과시킨다.
+1. 작업 브랜치에서 로컬 검증을 통과한 뒤 PR을 만들고, PR의 CI와 `E2E (manual)`을 통과시킨다. E2E가 실패하면 실패한 테스트의 trace와 스크린샷이 그 실행의 artifact(`e2e-failures-…`)로 7일 동안 남는다.
 2. **모든 기능·수정 PR은 `main` 병합 전에 반드시 작업 브랜치로 Preview(https://dutchday-preview.aroli77.workers.dev)에 먼저 배포해 검증한다.** `Deploy Preview (manual)`을 작업 브랜치에서 실행한다(§3).
 3. **사용자의 Preview 확인 및 명시적 승인 전에는 `main` 병합(Production 자동 배포)을 실행하지 않는다.** 병합은 곧 Production 배포다(§4).
 

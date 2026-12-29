@@ -23,6 +23,20 @@ jobs:
 
       - run: npx --no-install playwright install --with-deps chromium webkit firefox
 
-      - run: npm run test:e2e
+      - id: e2e
+        run: npm run test:e2e
         env:
           WRANGLER_SEND_METRICS: 'false'
+
+      # Playwright 는 실패한 테스트의 trace 와 스크린샷만 남긴다. 성공한 실행에서는 이 단계를 건너뛴다.
+      # 내려받아 npx playwright show-trace <trace.zip> 으로 연다.
+      - name: Upload traces and screenshots of failed tests
+        if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-failures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+          # trace.zip 과 PNG 는 이미 압축돼 있다.
+          compression-level: 0
