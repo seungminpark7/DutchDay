@@ -215,6 +215,10 @@ test('로그인 쿠키가 응답보다 늦게 보여도 가입하면 바로 로�
   await page.goto('/');
   const name = newName();
   await join(page, name);
+  // 시트의 엔트리를 되돌리는 중에 새로고침하면 브라우저가 새로고침을 취소한다.
+  await page.waitForFunction(
+    () => !(window.history.state as { dutchdaySheet?: number } | null)?.dutchdaySheet,
+  );
   expect(new URL(page.url()).hash).not.toBe('#/quick');
   await page.reload();
   await expect(mine(page, name)).toBeVisible();
