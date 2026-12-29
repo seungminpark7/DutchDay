@@ -11,6 +11,7 @@ import { createReissueStore } from '../lib/reissue';
 import { createPendingLinks } from '../lib/room-access';
 import { createPeople } from '../lib/people';
 import { createSavedAccounts } from '../lib/saved-account';
+import { createSessionMarker } from '../lib/session-marker';
 import { createJsonStorage } from '../lib/storage';
 import type { KeyValueStore } from '../lib/storage';
 import { createInstallFlow } from './install';
@@ -43,7 +44,10 @@ export const api = createApiClient(undefined, { onUpgradeRequired: () => void up
 
 export const push = createPushControl(api, createPushMarks(storage));
 
-const hasSession = (): boolean => document.cookie.split('; ').includes(`${SIGNED_IN_COOKIE}=1`);
+const session = createSessionMarker(() =>
+  document.cookie.split('; ').includes(`${SIGNED_IN_COOKIE}=1`),
+);
+const hasSession = session.has;
 export const savedAccounts = createSavedAccounts(storage, api, hasSession);
 export const people = createPeople(storage, api, hasSession);
 export const geminiKey = createGeminiKey(storage, api, hasSession);
@@ -58,6 +62,7 @@ export const account = createAccountSync({
   people,
   geminiKey,
   hasSession,
+  noteSession: session.note,
   forgetSession: () => {
     const secure = window.location.protocol === 'https:' ? '; Secure' : '';
     document.cookie = `${SIGNED_IN_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
