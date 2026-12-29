@@ -11,6 +11,7 @@ import { MAX_RECENT_ROOMS, createRecentRooms } from '../recent-rooms';
 import { MAX_REMOVED_ROOMS, REMOVED_ROOM_TTL_MS } from '../removed-rooms';
 import { loadRoomDefaults, PLAIN_DEFAULTS, saveRoomDefaults } from '../room-defaults';
 import { createSavedAccounts, putAccount, removeAccount } from '../saved-account';
+import { COOKIE_LAG_MS, createSessionMarker } from '../session-marker';
 import { createJsonStorage, STORAGE_KEYS } from '../storage';
 import { memoryStore, token } from './memory';
 import { FAKE_ACCOUNT, KAKAO } from './view-fixture';
@@ -60,7 +61,10 @@ function device(server: Server, clock = { now: 1000 }) {
   const backend = memoryStore();
   const storage = createJsonStorage(backend);
   const rooms = createRecentRooms(storage, () => clock.now);
+  /** 서버가 정한 로그인 쿠키. */
   let signedIn = false;
+  /** 아직 화면에 보이지 않은 쿠키의 옛 값. WebKit 은 Set-Cookie 를 document.cookie 에 늦게 옮긴다. */
+  let stale: boolean | null = null;
   const call = <T>(name: string, run: () => T): Promise<T> => {
     server.calls.push(name);
     if (server.failure) return Promise.reject(server.failure);
@@ -134,7 +138,11 @@ function device(server: Server, clock = { now: 1000 }) {
       }),
   };
   const api = partial as ApiClient;
-  const hasSession = (): boolean => signedIn;
+  const session = createSessionMarker(
+    () => stale ?? signedIn,
+    () => clock.now,
+  );
+  const hasSession = session.has;
   const savedAccounts = createSavedAccounts(storage, api, hasSession);
   const people = createPeople(storage, api, hasSession);
   const geminiKey = createGeminiKey(storage, api, hasSession);
@@ -146,6 +154,7 @@ function device(server: Server, clock = { now: 1000 }) {
     people,
     geminiKey,
     hasSession,
+    noteSession: session.note,
     forgetSession: () => (signedIn = false),
     wipe: () => storage.clear(),
     now: () => clock.now,
@@ -161,6 +170,9 @@ function device(server: Server, clock = { now: 1000 }) {
     ownKey: () => geminiKey.getSnapshot().value,
     /** 세션 쿠키가 사라진다: 다른 탭의 로그아웃이나 만료. */
     expire: () => (signedIn = false),
+    /** 지금부터 바뀌는 쿠키가 늦게 보인다. */
+    holdCookie: () => void (stale = signedIn),
+    showCookie: () => void (stale = null),
     sync,
     clock,
     accounts: () => savedAccounts.getSnapshot().value.map(({ holder }) => holder),
@@ -1221,5 +1233,47 @@ describe('지운 방 보관함', () => {
     await phone.sync.sync();
     expect(phone.sync.listRemoved()).toMatchObject([{ roomId: A, hostKey: HOST }]);
     expect(server.calls.filter((name) => name === 'putSettings')).toHaveLength(1);
+  });
+});
+
+describe('로그인 쿠키가 응답보다 늦게 보일 때(WebKit)', () => {
+  it('가입하면 바로 로그인 상태가 되고 계정과 동기화한다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    phone.rooms.remember({ roomId: A, inviteKey: KEY });
+    phone.holdCookie();
+    await phone.sync.signUp('jiyoung', PASSWORD, true);
+    expect(phone.sync.getSnapshot().username).toBe('jiyoung');
+    expect(phone.savedAccounts.getSnapshot().loading).toBe(true);
+    await settled();
+    expect(server.calls).toContain('putRooms');
+    expect(server.rooms.size).toBe(1);
+
+    phone.showCookie();
+    phone.clock.now += COOKIE_LAG_MS;
+    phone.sync.refresh();
+    await settled();
+    expect(phone.sync.getSnapshot()).toMatchObject({ username: 'jiyoung', waiting: false });
+  });
+
+  it('로그인도 같고, 저장한 계좌를 이 기기에 쓰지 않는다', async () => {
+    const phone = device(new Server());
+    phone.holdCookie();
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    expect(phone.sync.getSnapshot().username).toBe('jiyoung');
+    await phone.save();
+    expect(phone.savedAccounts.hasLocal()).toBe(false);
+    expect(phone.accounts()).toEqual([ACCOUNT.holder]);
+  });
+
+  it('로그아웃하면 쿠키가 남아 보여도 이 기기의 계좌로 돌아온다', async () => {
+    const phone = device(new Server());
+    await phone.save({ holder: '이 기기' });
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    expect(phone.accounts()).toEqual([]);
+    phone.holdCookie();
+    await phone.sync.signOut({ forget: false });
+    expect(phone.sync.getSnapshot().username).toBeNull();
+    expect(phone.accounts()).toEqual(['이 기기']);
   });
 });

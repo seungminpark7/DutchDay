@@ -195,6 +195,35 @@ test('공용 기기: 합치기는 꺼져 있고, 켜지 않으면 이 기기의 
   await laptop.context.close();
 });
 
+test('로그인 쿠키가 응답보다 늦게 보여도 가입하면 바로 로그인 상태가 된다', async ({ page }) => {
+  // WebKit 은 Set-Cookie 를 document.cookie 에 수십 ms 늦게 옮긴다. 모든 엔진에서 늘 늦게 보이게 한다.
+  await page.addInitScript(() => {
+    const native = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+    if (!native?.get || !native.set) throw new Error('document.cookie');
+    const { get, set } = native;
+    let shown = get.call(document) as string;
+    Object.defineProperty(document, 'cookie', {
+      get: () => {
+        const now = get.call(document) as string;
+        if (now !== shown) setTimeout(() => (shown = now), 300);
+        return shown;
+      },
+      set: (value: string) => set.call(document, value),
+    });
+  });
+  await page.goto('/#/quick');
+  await page.goto('/');
+  const name = newName();
+  await join(page, name);
+  // 시트의 엔트리를 되돌리는 중에 새로고침하면 브라우저가 새로고침을 취소한다.
+  await page.waitForFunction(
+    () => !(window.history.state as { dutchdaySheet?: number } | null)?.dutchdaySheet,
+  );
+  expect(new URL(page.url()).hash).not.toBe('#/quick');
+  await page.reload();
+  await expect(mine(page, name)).toBeVisible();
+});
+
 test('로그인한 채 만든 방은 계정에 저장됐다고 알리고 초대 링크를 앞세운다', async ({
   page,
   context,

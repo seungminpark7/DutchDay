@@ -26,6 +26,8 @@ let returning: { readonly sheets: boolean; readonly waiting: (() => void)[] } | 
 let goingHome: Promise<void> | undefined;
 /** 마지막으로 본 화면의 라우터 순번. */
 let lastIndex = 0;
+/** 라우터가 마지막으로 그린 화면의 키(location.key). */
+let shown: string | undefined;
 let timer: number | undefined;
 /** 시트 아래 화면의 라우터 순번과 주소. 되돌아간 곳이 같은 화면인지 가린다. */
 let screen: { idx: unknown; url: string } = { idx: undefined, url: '' };
@@ -40,6 +42,12 @@ const depth = (): number => {
 const screenIndex = (): number => {
   const idx = state()?.idx;
   return typeof idx === 'number' ? idx : 0;
+};
+
+/** 지금 엔트리의 라우터 키. 시트의 엔트리는 아래 화면의 것을 그대로 갖는다. */
+const screenKey = (): string => {
+  const key = state()?.key;
+  return typeof key === 'string' ? key : 'default';
 };
 
 const atHome = (): boolean => /^(#\/?)?(\?.*)?$/.test(window.location.hash);
@@ -69,11 +77,23 @@ const later = (): void => {
   timer ??= window.setTimeout(sync, 0);
 };
 
+/** 되감은 popstate 가 오지 않으면 기다리기를 그만둔다. */
+const REWIND_MS = 1000;
+
 /** 열린 시트의 엔트리를 되돌린다. */
 function back(steps: number): void {
   remember();
-  returning = { sheets: true, waiting: [] };
+  const mine = { sheets: true, waiting: [] as (() => void)[] };
+  returning = mine;
   window.history.go(-steps);
+  window.setTimeout(() => {
+    // 아직 시트의 엔트리면 늦을 뿐이다. 여기서 또 되돌리면 이전 화면으로 나간다. 그 사이에 옮긴 화면이
+    // 되돌리기를 취소한 때에만 그만 기다린다.
+    if (returning !== mine || depth() > 0) return;
+    returning = undefined;
+    mine.waiting.forEach((done) => done());
+    later();
+  }, REWIND_MS);
 }
 
 /** 그 사이에 주소를 바꿨으면(옛 키 지우기) 아래 엔트리에도 옮긴다. */
@@ -93,7 +113,8 @@ window.addEventListener(
       const { sheets, waiting } = returning;
       returning = undefined;
       if (sheets) {
-        event.stopImmediatePropagation();
+        // 되돌리는 사이에 라우터가 화면을 옮겼으면 그 이동은 되돌려졌다. 라우터에도 알린다.
+        if (shown === undefined || shown === screenKey()) event.stopImmediatePropagation();
         keepUrl();
       } else if (screenIndex() > 0 || !atHome()) {
         // 홈이 아닌 화면은 잠깐도 그리지 않는다. 곧 홈으로 바꾼다.
@@ -130,9 +151,16 @@ export function openSheetEntry(close: () => void): () => void {
   };
 }
 
-/** 라우터가 화면을 옮긴 뒤에 부른다. 순번을 적어 두고, 남은 시트 엔트리가 있으면 정리한다. */
-export function noteScreen(): void {
+/**
+ * 라우터가 화면을 옮긴 뒤에 그 화면의 키로 부른다. 순번을 적어 두고, 남은 시트 엔트리가 있으면 정리한다.
+ * 시트를 되돌리는 사이에 옮긴 화면이면 히스토리는 이미 아래 화면에 있다. 라우터가 지금 주소를 다시 읽게 한다.
+ */
+export function noteScreen(key: string): void {
+  shown = key;
   lastIndex = screenIndex();
+  if (!returning && !goingHome && key !== screenKey()) {
+    window.dispatchEvent(new PopStateEvent('popstate', { state: state() }));
+  }
   later();
 }
 
@@ -153,9 +181,6 @@ export function leaveSheetHistory(): Promise<void> {
   // 이미 되돌리던 것이 있었으면 남은 엔트리까지 이어서 되돌린다.
   return new Promise<void>((done) => returning?.waiting.push(done)).then(leaveSheetHistory);
 }
-
-/** 되감은 popstate 가 오지 않으면 기다리기를 그만둔다. */
-const REWIND_MS = 1000;
 
 /** 화면 엔트리를 steps 만큼 되감는다. 닿지 못하면 false. */
 function rewind(steps: number): Promise<boolean> {

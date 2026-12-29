@@ -35,7 +35,7 @@ const ManualPage = lazy(() =>
 /** 화면이 바뀔 때마다 히스토리 순번을 적어 둔다. */
 function HistoryTracker() {
   const location = useLocation();
-  useEffect(() => noteScreen(), [location]);
+  useEffect(() => noteScreen(location.key), [location]);
   return null;
 }
 

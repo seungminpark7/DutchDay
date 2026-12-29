@@ -27,7 +27,9 @@ export default defineConfig({
     timezoneId: 'Asia/Seoul',
     // 요청을 가로채 볼 수 있게 서비스 워커는 끈다. /api/* 는 워커도 캐시하지 않는다.
     serviceWorkers: 'block',
+    // 실패한 테스트의 것만 test-results/ 에 남는다. CI 는 실패한 실행에서만 올린다(.github/workflows/e2e.yml).
     trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
   },
   projects: [
     { name: 'chromium-mobile', use: { ...CHROMIUM, ...MOBILE } },

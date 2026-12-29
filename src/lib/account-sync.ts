@@ -98,8 +98,10 @@ export interface AccountSyncOptions {
   readonly savedAccounts: SavedAccountStore;
   readonly people: PeopleStore;
   readonly geminiKey: GeminiKeyStore;
-  /** 서버가 준 표시용 쿠키가 있는지. */
+  /** 로그인했는지. 서버가 준 표시용 쿠키로 안다(session-marker.ts). */
   readonly hasSession: () => boolean;
+  /** 서버가 로그인·로그아웃을 마쳤다고 답했다. 쿠키가 늦게 보여도 hasSession 이 바로 따른다. */
+  readonly noteSession: (signedIn: boolean) => void;
   /** 표시용 쿠키를 지운다. 세션 쿠키는 HttpOnly 라 서버만 지울 수 있다. */
   readonly forgetSession: () => void;
   /** 이 기기에 저장한 것을 모두 지운다. */
@@ -132,6 +134,7 @@ export function createAccountSync({
   people,
   geminiKey,
   hasSession,
+  noteSession,
   forgetSession,
   wipe,
   now = Date.now,
@@ -261,6 +264,7 @@ export function createAccountSync({
 
   /** 이 기기의 목록은 그대로 둔다. */
   const end = (): void => {
+    noteSession(false);
     storage.remove(STORAGE_KEYS.accountSync);
     forgetAccountData();
   };
@@ -601,6 +605,7 @@ export function createAccountSync({
       // 남은 로그아웃이 새 세션의 쿠키를 지우지 않게 먼저 끝낸다.
       await finishSignOut();
       const reply = await request();
+      noteSession(true);
       begin(reply.username, merge);
       return reply;
     });
