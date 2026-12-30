@@ -119,6 +119,17 @@ describe('송금 시트의 QR', () => {
     expect(tabs()).toBeNull();
   });
 
+  it.each(['토스증권', '산업', '산림조합'])(
+    '토스를 지원하지 않는 %s 계좌는 토스 버튼 없이 복사만 준다',
+    async (bank) => {
+      await open({ accounts: [account(bank)], kakaopay: [] });
+      expect(screen.queryByRole('link', { name: '토스로 송금' })).toBeNull();
+      expect(query('QR 보여주기')).toBeNull();
+      expect(query('계좌번호 복사')).toBeTruthy();
+      expect(screen.getByText(`${bank} ${FAKE_ACCOUNT}`)).toBeTruthy();
+    },
+  );
+
   it.each([
     'https://qr.kakaopay.com.evil.test/TestLink0000',
     'http://qr.kakaopay.com/TestLink0000',

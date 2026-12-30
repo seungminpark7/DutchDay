@@ -407,7 +407,7 @@ D1 스키마와 `CLIENT_VERSION`은 바꾸지 않았다. 방 조회에 `ocr_enab
 | 취소(`DELETE`) | 초대, 요청한 기기만(아니면 403 `ACCOUNT_REQUEST_NOT_MINE`) | 1 | `account_request.cancel` |
 
 - 승인·거절·취소의 `base_version`은 늘 1이라 `X-Base-Version`을 받지 않는다. 동시에 들어오면 하나만 성공하고 나머지는 409 `ACCOUNT_REQUEST_CHANGED`다. 화면은 409를 받으면 방을 다시 읽는다.
-- **요청**: 계좌와 링크는 멤버 수정과 같은 함수로 검사하고, 은행은 `src/lib/banks.ts`의 `BANKS`만 받는다. 상한은 `src/worker/limits.ts`의 `ACCOUNT_REQUEST_LIMITS`이며 guard가 커밋 시점에 센다.
+- **요청**: 계좌와 링크는 멤버 수정과 같은 함수로 검사하고, 은행 이름은 목록에 없는 증권사·기관도 받되 앞뒤 공백·제어 문자 없는 1~20자여야 한다(화면의 목록은 `src/lib/banks.ts`의 `BANKS`). 상한은 `src/worker/limits.ts`의 `ACCOUNT_REQUEST_LIMITS`이며 guard가 커밋 시점에 센다.
 
 | 상한 | 값 | 오류 |
 | --- | --- | --- |

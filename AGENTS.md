@@ -40,6 +40,7 @@
 - `python3 scripts/scan_secrets.py`는 Git이 추적하는 파일만 검사합니다. 새 파일은 스테이징한 뒤 검사합니다.
 - 계좌번호와 서버 응답은 localStorage 에 저장하지 않습니다. 저장은 `src/lib/storage.ts` 를 거칩니다. PWA 는 `prompt` 방식이며 `/api/*` 를 캐시하지 않습니다. Service Worker 는 `generateSW`로 만들고, 푸시 처리만 `public/push-sw.js`를 `importScripts`로 더합니다. 그 파일에서 요청을 가로채거나 캐시하지 않습니다.
   - 예외는 로그인하지 않은 사용자가 직접 저장한 계좌와 자주 쓰는 참여자(`src/lib/preset-store.ts`의 전용 키), 로그인한 계정의 최근 방 목록과 지운 방 보관함, 새 방 기본 설정(‘같은 금액 묶어 보기’ 선택 포함)뿐입니다. 계정의 지운 방 보관함은 로그아웃하면 기기에서 지웁니다. 로그인한 동안 계좌와 참여자는 메모리와 계정에만 두고 localStorage 에 쓰지 않습니다.
+  - `dutchday:handover:v1`(`src/lib/handover.ts`)도 예외입니다. 총무를 넘길 때 새 총무 키를 전달할 때까지 이 기기의 localStorage 에만 두며(최근 방 목록·계정에는 넣지 않음), '전달했어요'를 누르거나 서버가 그 키를 쓰지 않는다고 확인하면 지웁니다.
 - 방 키는 헤더로만 받고 DB에는 SHA-256 해시만 저장합니다. 방의 전체 계좌번호와 카카오페이 링크는 `transfer-sheet` API만 반환합니다.
   - 예외는 총무 전용 계좌 요청 조회 `GET /api/rooms/:id/account-requests`입니다. 방장키로 부를 때만 승인 대기 요청의 원문과 그 참여자의 지금 계좌 원문을 반환합니다. 방 조회의 `account_requests`는 총무와 요청한 기기에만 끝 4자리로 보냅니다.
   - 예외는 로그인한 사용자가 자기 계정에 동기화한 방 키(지운 방 보관함 포함), 내 계좌, 자주 쓰는 참여자, 새 방 기본 설정, 내 Gemini API 키뿐입니다. `src/worker/vault.ts`로 암호화한 값만 DB에 넣고 본인 세션의 `GET /api/account`만 반환합니다.
@@ -49,6 +50,7 @@
 - 이 기기의 데이터를 계정에 합치는 것은 사용자가 고른 때에만 합니다(기본값 꺼짐).
 - 화면의 확인은 `src/app/components/Confirm.tsx`로 받습니다. `window.confirm`·`alert`·`prompt`를 쓰지 않습니다(ESLint가 차단).
 - 정적 자산의 보안 헤더는 `public/_headers`에 둡니다. `script-src`에 인라인이나 외부 주소를 허용하지 않습니다.
+- 사용자 화면·오류 안내·매뉴얼의 표기는 'Google API'로 통일합니다. 'Gemini'는 주석과 기술 식별자(`GEMINI_API_KEY`, `X-Gemini-Api-Key`)에만 남깁니다.
 - `GEMINI_API_KEY`는 브라우저로 보내지 않습니다. 말로 적기는 `/api/voice/token`의 일회용 토큰만 쓰고, 모델·지시문·함수는 토큰에 묶습니다. 음성은 저장하지 않으며 끝나면 마이크를 바로 끕니다.
 - 내 Gemini API 키는 로그인 전용입니다. 계정에만 저장하고 화면에서는 메모리에만 두며(localStorage 에 쓰지 않음), 로그아웃하면 바로 잊습니다. 비로그인 사용자의 사용 코드 방식은 그대로 둡니다.
 - 사용자가 등록한 Gemini API 키는 인식 요청의 `X-Gemini-Api-Key` 헤더로만 받아 그 요청에만 씁니다. 위 계정 동기화의 암호문 말고는 DB에 저장하지 않으며, 로그와 오류 응답에 남기지 않습니다. 계정 암호화는 서버가 하므로 화면에 '서버에서도 볼 수 없다'고 쓰지 않습니다.

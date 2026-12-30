@@ -151,6 +151,17 @@ describe('요청과 조회', () => {
     expect((await client.call('GET', `/account-requests/${requestId}`)).status).toBe(405);
   });
 
+  it.each(['토스증권', 'iM뱅크', '산림조합', '가'.repeat(20)])(
+    '목록의 기관과 직접 적은 이름을 받아 승인까지 간다: %s',
+    async (bank_name) => {
+      const client = await RoomClient.create(h.env);
+      const sent = await client.requestAccount(1, { bank: { ...BANK, bank_name } });
+      expect(sent.status).toBe(201);
+      expect((await approve(client, sent.requestId)).status).toBe(200);
+      expect((await memberRow(client, 1))?.bank_name).toBe(bank_name);
+    },
+  );
+
   it('잘못된 본문은 고치지 않고 거부한다', async () => {
     const client = await RoomClient.create(h.env);
     const cases: [Record<string, unknown>, string][] = [
@@ -158,7 +169,12 @@ describe('요청과 조회', () => {
       [{ bank: null }, 'INVALID_INPUT'],
       [{ kakaopay_link: null }, 'INVALID_INPUT'],
       [{ bank: BANK, kakaopay_link: null }, 'INVALID_INPUT'],
-      [{ bank: { ...BANK, bank_name: '테스트은행' } }, 'INVALID_INPUT'],
+      [{ bank: { ...BANK, bank_name: '' } }, 'INVALID_INPUT'],
+      [{ bank: { ...BANK, bank_name: '   ' } }, 'INVALID_INPUT'],
+      [{ bank: { ...BANK, bank_name: ' 신한' } }, 'INVALID_INPUT'],
+      [{ bank: { ...BANK, bank_name: '가'.repeat(21) } }, 'INVALID_INPUT'],
+      [{ bank: { ...BANK, bank_name: '신한\u0007' } }, 'INVALID_INPUT'],
+      [{ bank: { ...BANK, bank_name: '신한\n은행' } }, 'INVALID_INPUT'],
       [{ bank: { ...BANK, account_no: '000' } }, 'INVALID_INPUT'],
       [{ bank: { ...BANK, account_holder: ' 공백' } }, 'INVALID_INPUT'],
       [{ bank: { bank_name: '신한' } }, 'INVALID_INPUT'],

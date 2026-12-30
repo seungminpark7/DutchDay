@@ -24,7 +24,8 @@ export function requestContent(
   const link = form.kakaopayLink.trim();
   const accountNo = form.accountNo.trim();
   const holder = form.holder.trim();
-  const noAccount = form.bank === '' && accountNo === '' && holder === '';
+  const bank = form.bank.trim();
+  const noAccount = bank === '' && accountNo === '' && holder === '';
   if (noAccount && link === '') return { problem: '계좌나 카카오페이 링크를 적어 주세요.' };
   if (link !== '' && !isKakaoPayLink(link)) return { problem: KAKAO_LINK_PROBLEM };
   const problem = noAccount ? null : accountProblem(form);
@@ -32,7 +33,7 @@ export function requestContent(
   return {
     content: {
       ...(!noAccount && {
-        bank: { bank_name: form.bank, account_no: accountNo, account_holder: holder },
+        bank: { bank_name: bank, account_no: accountNo, account_holder: holder },
       }),
       ...(link !== '' && { kakaopay_link: link }),
     },

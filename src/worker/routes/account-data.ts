@@ -4,6 +4,7 @@
  * 설정은 vault.ts 로 암호화해 넣는다.
  */
 import type { SyncedDefaults, SyncedRemovedRoom } from '../../lib/api-types';
+import { BANK_NAME_MAX } from '../../lib/banks';
 import { isGeminiKey } from '../../lib/gemini-key';
 import {
   ALIAS_MAX,
@@ -334,7 +335,7 @@ function parseAccount(value: unknown): StoredAccount {
   return {
     id: asToken(fields.id, 'id'),
     alias: fields.alias === '' ? '' : asText(fields.alias, 'alias', ALIAS_MAX),
-    bank_name: asText(fields.bank_name, 'bank_name', 20),
+    bank_name: asText(fields.bank_name, 'bank_name', BANK_NAME_MAX),
     account_no: asBankAccount(fields.account_no),
     account_holder: asText(fields.account_holder, 'account_holder', 30),
     kakaopay_link: fields.kakaopay_link == null ? null : asKakaoPayLink(fields.kakaopay_link),

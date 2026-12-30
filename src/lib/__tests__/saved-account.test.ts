@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { ApiClient } from '../api';
+import type { SyncedAccount } from '../api-types';
 import { MAX_SAVED_ACCOUNTS } from '../preset-limits';
 import { PresetError } from '../preset-store';
+import { createJsonStorage } from '../storage';
 import {
   accountLabel,
   aliasProblem,
+  createSavedAccounts,
   mergeAccounts,
   parseSavedAccounts,
   putAccount,
@@ -66,7 +70,8 @@ describe('저장한 계좌', () => {
       null,
       '글자',
       [],
-      { ...ACCOUNT, bank: '없는은행' },
+      { ...ACCOUNT, bank: '가'.repeat(21) },
+      { ...ACCOUNT, bank: '은행\u0007' },
       { ...ACCOUNT, accountNo: 1 },
     ]) {
       expect(parseSavedAccounts(broken)).toEqual([]);
@@ -75,6 +80,36 @@ describe('저장한 계좌', () => {
       { ...ACCOUNT, kakaopayLink: 'https://evil.test/x', alias: '가'.repeat(21) },
     ]);
     expect(account).toMatchObject({ kakaopayLink: '', alias: '' });
+  });
+
+  it('증권사와 직접 적은 은행 이름도 저장하고 다시 읽는다', () => {
+    const saved = [
+      { ...ACCOUNT, bank: '토스증권' },
+      { ...ACCOUNT, bank: ' 산림조합 ', accountNo: nth(1).accountNo },
+    ].reduce<SavedAccounts>(putAccount, []);
+    expect(saved.map((account) => account.bank)).toEqual(['토스증권', '산림조합']);
+    expect(parseSavedAccounts(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+  });
+
+  it('로그인하면 직접 적은 은행 이름이 계정으로 가고 그대로 돌아온다', async () => {
+    const sent: SyncedAccount[][] = [];
+    const api = {
+      getAccount: vi.fn(() =>
+        Promise.resolve({
+          saved_accounts: { version: sent.length, accounts: sent.at(-1) ?? [], unreadable: false },
+        }),
+      ),
+      putSavedAccounts: vi.fn((_version: number, accounts: SyncedAccount[]) => {
+        sent.push(accounts);
+        return Promise.resolve({ version: sent.length });
+      }),
+    } as unknown as ApiClient;
+    const first = createSavedAccounts(createJsonStorage(null), api, () => true);
+    await first.change((now) => putAccount(now, { ...ACCOUNT, bank: '산림조합' }));
+    expect(sent.at(-1)?.[0]?.bank_name).toBe('산림조합');
+    const other = createSavedAccounts(createJsonStorage(null), api, () => true);
+    await other.change((now) => now);
+    expect(other.getSnapshot().value.map((account) => account.bank)).toEqual(['산림조합']);
   });
 
   it('합칠 때 같은 계좌는 계정의 것을 쓰고, 넘친 것은 남긴다', () => {

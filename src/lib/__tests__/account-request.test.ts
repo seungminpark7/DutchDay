@@ -32,6 +32,18 @@ describe('보내는 요청', () => {
     });
   });
 
+  it('직접 적은 은행 이름은 앞뒤 빈칸을 빼고 보낸다', () => {
+    expect(requestContent({ ...BANK, bank: ' 산림조합 ', kakaopayLink: '' })).toMatchObject({
+      content: { bank: { bank_name: '산림조합' } },
+    });
+    expect(requestContent({ ...BANK, bank: '가'.repeat(21), kakaopayLink: '' })).toHaveProperty(
+      'problem',
+    );
+    expect(requestContent({ ...EMPTY_ACCOUNT, bank: '  ', kakaopayLink: KAKAO })).toEqual({
+      content: { kakaopay_link: KAKAO },
+    });
+  });
+
   it('빈 요청, 덜 적은 계좌, 다른 주소의 링크는 막는다', () => {
     expect(requestContent(EMPTY_ACCOUNT)).toHaveProperty('problem');
     expect(requestContent({ ...EMPTY_ACCOUNT, bank: '신한' })).toHaveProperty('problem');

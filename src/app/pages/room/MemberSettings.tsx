@@ -86,7 +86,7 @@ function AccountForm({
 
   const save = (): void => {
     const account = {
-      bank: form.bank,
+      bank: form.bank.trim(),
       accountNo: form.accountNo.trim(),
       holder: form.holder.trim(),
       kakaopayLink: form.kakaopayLink.trim(),
@@ -97,7 +97,7 @@ function AccountForm({
     // 계좌 칸을 건드리지 않았으면 카카오페이 링크만 바꾼다. 가려진 계좌번호를 다시 적게 하지 않는다.
     const accountUntouched =
       account.accountNo === '' &&
-      form.bank === (member.bank?.bank_name ?? '') &&
+      account.bank === (member.bank?.bank_name ?? '') &&
       form.holder === (member.bank?.account_holder ?? '');
     if (accountUntouched && account.kakaopayLink !== '' && !remember) {
       return patch({ kakaopay_link: account.kakaopayLink });
