@@ -14,7 +14,7 @@ import { SelectInput, TextInput } from './ui';
 const DIRECT = 'direct';
 
 const BANK_GROUPS = [
-  ['주요 은행 (토스 송금 지원)', TOSS_BANKS],
+  ['주요 은행', TOSS_BANKS],
   ['증권사', SECURITIES_BANKS],
   ['기타 은행 · 상호금융', OTHER_BANKS],
 ] as const;
