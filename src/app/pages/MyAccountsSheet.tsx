@@ -79,7 +79,8 @@ export function MyAccountsSheet({ onClose }: { onClose: () => void }) {
       />
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2 rounded-xl bg-page p-3">
         <h3 className="font-bold">{editing === undefined ? '계좌 추가' : '계좌 수정'}</h3>
-        <AccountFields value={form} onChange={change} />
+        {/* 수정을 그만두면 '직접 입력'을 고른 것도 처음으로 돌린다. */}
+        <AccountFields key={editing ?? 'new'} value={form} onChange={change} />
         <TextInput
           label="계좌 별칭 (선택)"
           placeholder="모임통장"

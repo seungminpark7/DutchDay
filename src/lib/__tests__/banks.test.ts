@@ -3,28 +3,61 @@ import {
   accountProblem,
   BANKS,
   changedRecently,
+  OTHER_BANKS,
   recentChangeNotice,
+  SECURITIES_BANKS,
+  TOSS_BANKS,
   tossUrl,
   transferClipboard,
 } from '../banks';
 import { isKakaoInApp, kakaoExternalUrl } from '../links';
 
 const ACCOUNT = '000-0000-0000-00';
+/** 은행 이름 칸에 잘못 적은 계좌번호. */
+const FAKE_LONG = '000000000';
 
 describe('은행과 송금', () => {
+  it('목록은 토스 12곳, 증권사, 기타 순서이고 겹치지 않는다', () => {
+    expect(TOSS_BANKS).toEqual([
+      '국민',
+      '신한',
+      '우리',
+      '하나',
+      '농협',
+      '기업',
+      '카카오뱅크',
+      '토스뱅크',
+      '케이뱅크',
+      '새마을',
+      '우체국',
+      'SC제일',
+    ]);
+    expect(SECURITIES_BANKS).toHaveLength(10);
+    expect(OTHER_BANKS).toHaveLength(11);
+    expect(BANKS).toEqual([...TOSS_BANKS, ...SECURITIES_BANKS, ...OTHER_BANKS]);
+    expect(new Set(BANKS).size).toBe(BANKS.length);
+  });
+
   it('고정 은행은 토스 주소를 만들고, 계좌번호의 하이픈은 뺀다', () => {
     expect(tossUrl('국민', ACCOUNT, 12000)).toBe(
       `supertoss://send?bank=${encodeURIComponent('국민')}&accountNo=0000000000000&amount=12000`,
     );
-    for (const bank of BANKS) expect(tossUrl(bank, ACCOUNT, 1)).not.toBeNull();
-    expect(tossUrl('모르는은행', ACCOUNT, 1)).toBeNull();
+    for (const bank of TOSS_BANKS) expect(tossUrl(bank, ACCOUNT, 1)).not.toBeNull();
+    for (const bank of [...SECURITIES_BANKS, ...OTHER_BANKS, '산림조합']) {
+      expect(tossUrl(bank, ACCOUNT, 1), bank).toBeNull();
+    }
     expect(transferClipboard('국민', ACCOUNT, 12000)).toBe(`국민 ${ACCOUNT} 12,000원`);
   });
 
   it('계좌 입력은 서버 규칙과 같이 거른다', () => {
     const input = { bank: '국민', accountNo: ACCOUNT, holder: '홍길동' };
     expect(accountProblem(input)).toBeNull();
-    expect(accountProblem({ ...input, bank: '' })).toContain('은행');
+    for (const bank of [...BANKS, '산림조합', ' 산림조합 ', '가'.repeat(20)]) {
+      expect(accountProblem({ ...input, bank }), bank).toBeNull();
+    }
+    for (const bank of ['', '   ', '가'.repeat(21), '은행\u0007', '은행\u202e', FAKE_LONG]) {
+      expect(accountProblem({ ...input, bank }), bank).toContain('은행');
+    }
     expect(accountProblem({ ...input, accountNo: '000000' })).toContain('7~20');
     expect(accountProblem({ ...input, accountNo: '000--0000000' })).toContain('7~20');
     expect(accountProblem({ ...input, holder: ' ' })).toContain('예금주');

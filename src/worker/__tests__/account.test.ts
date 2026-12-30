@@ -791,6 +791,25 @@ describe('동기화', () => {
     expect((await browser.call('GET')).body.saved_accounts.accounts).toEqual([]);
   });
 
+  it('증권사와 직접 적은 은행 이름을 동기화하고, 빈 값·20자 초과·제어 문자는 거부한다', async () => {
+    const { browser } = await member();
+    const accounts = ['토스증권', '산림조합'].map((bank_name, index) => ({
+      ...ACCOUNT,
+      id: newId('account'),
+      bank_name,
+      is_default: index === 0,
+    }));
+    const put = (body: unknown[], version: number): Promise<Reply> =>
+      browser.call('PUT', '/saved-accounts', { base_version: version, accounts: body });
+    const saved = await put(accounts, 0);
+    expect(saved.status).toBe(200);
+    expect((await browser.call('GET')).body.saved_accounts.accounts).toEqual(accounts);
+    for (const bank_name of ['', ' 산림조합', '가'.repeat(21), '산림\u0007조합']) {
+      const reply = await put([{ ...ACCOUNT, bank_name }], saved.body.version);
+      expect(reply.status, JSON.stringify(bank_name)).toBe(400);
+    }
+  });
+
   it('다른 기기가 먼저 바꾼 목록을 덮어쓰지 않는다', async () => {
     const { browser } = await member();
     for (const [path, body] of [

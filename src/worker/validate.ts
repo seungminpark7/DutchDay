@@ -1,5 +1,5 @@
 import type { BankBody } from '../lib/api-types';
-import { BANKS } from '../lib/banks';
+import { BANK_NAME_MAX } from '../lib/banks';
 import { isKakaoPayLink } from '../lib/kakaopay';
 import { fromBase64Url } from './crypto';
 import { badRequest } from './http';
@@ -136,16 +136,11 @@ export function asBankAccount(value: unknown): string {
   return value;
 }
 
-/**
- * 계좌 세 값. 총무의 직접 입력과 참여자의 요청이 함께 쓴다. listed 면 화면의 은행 목록에 있는 이름만
- * 받는다(요청은 총무가 눈으로 확인하므로 은행 이름 자리에 다른 글을 적지 못하게 한다).
- */
-export function asBank(value: unknown, { listed = false } = {}): BankBody {
+/** 계좌 세 값. 총무의 직접 입력과 참여자의 요청이 함께 쓴다. 은행 이름은 목록에 없는 곳도 받는다. */
+export function asBank(value: unknown): BankBody {
   const bank = asFields(value, 'bank', ['bank_name', 'account_no', 'account_holder']);
   return {
-    bank_name: listed
-      ? asOneOf(bank.bank_name, 'bank_name', BANKS)
-      : asText(bank.bank_name, 'bank_name', 20),
+    bank_name: asText(bank.bank_name, 'bank_name', BANK_NAME_MAX),
     account_no: asBankAccount(bank.account_no),
     account_holder: asText(bank.account_holder, 'account_holder', 30),
   };

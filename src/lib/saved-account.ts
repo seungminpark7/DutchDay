@@ -52,7 +52,7 @@ export function parseSavedAccounts(value: unknown): SavedAccounts {
   const list = (Array.isArray(value) ? value : [value]).flatMap((item: unknown) => {
     if (!isRecord(item)) return [];
     const account = {
-      bank: text(item.bank),
+      bank: text(item.bank).trim(),
       accountNo: text(item.accountNo),
       holder: text(item.holder),
     };
@@ -89,7 +89,7 @@ export const shortAccount = ({ bank, accountNo }: AccountInput): string =>
 /** 저장한 계좌를 방의 참여자 계좌로 보내는 본문. 링크가 없으면 방의 링크를 건드리지 않는다. */
 export const memberAccountPatch = (account: AccountDetails): PatchMemberBody => ({
   bank: {
-    bank_name: account.bank,
+    bank_name: account.bank.trim(),
     account_no: account.accountNo,
     account_holder: account.holder,
   },
@@ -128,7 +128,7 @@ export function putAccount(
   const next: SavedAccount = {
     id: old?.id ?? createToken(),
     alias: (input.alias ?? old?.alias ?? '').trim(),
-    bank: input.bank,
+    bank: input.bank.trim(),
     accountNo: input.accountNo.trim(),
     holder: input.holder.trim(),
     kakaopayLink: input.kakaopayLink,

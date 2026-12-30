@@ -85,7 +85,7 @@ export async function createAccountRequest(
   if (fields.bank === null || fields.kakaopay_link === null) {
     throw badRequest('계좌나 카카오페이 링크를 지우는 요청은 받지 않습니다.');
   }
-  const bank = 'bank' in fields ? asBank(fields.bank, { listed: true }) : null;
+  const bank = 'bank' in fields ? asBank(fields.bank) : null;
   const link = 'kakaopay_link' in fields ? asKakaoPayLink(fields.kakaopay_link) : null;
   if (bank === null && link === null) {
     throw badRequest('계좌와 카카오페이 링크 중 하나는 있어야 합니다.');
