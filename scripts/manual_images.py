@@ -64,6 +64,10 @@ PICTURES = {
     "Phone screenshot 20": "prepaid",
     "Phone screenshot 22": "share-result",
     "Phone screenshot 23": "room-settings",
+    "Phone screenshot sign-up": "sign-up",
+    "Phone screenshot invite": "invite",
+    "Phone screenshot receive": "receive",
+    "Phone screenshot room-links": "room-links",
 }
 
 

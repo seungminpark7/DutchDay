@@ -1,13 +1,19 @@
 /**
  * 사용자 매뉴얼. 찾기는 받아 둔 자료 안에서만 한다.
- * 주소: /#/manual, /#/manual?q=<검색어>, /#/manual#<항목 id>
+ * 주소: /#/manual, /#/manual?q=<검색어>, /#/manual#<항목 id>, /#/manual#part-<파트 id>
  */
 import { Download, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { Location } from 'react-router-dom';
 import { MANUAL_PARTS, MANUAL_PPTX, MANUAL_SECTIONS } from '../../data/manual';
-import type { ManualCompare, ManualImage, ManualSection, ManualStep } from '../../data/manual';
+import type {
+  ManualCompare,
+  ManualImage,
+  ManualPartId,
+  ManualSection,
+  ManualStep,
+} from '../../data/manual';
 import { isBlankQuery, searchManual } from '../../lib/manual-search';
 import { HomeLink } from '../components/HomeLink';
 import { BUTTON_STYLES, INPUT_CLASS } from '../components/ui';
@@ -22,6 +28,16 @@ const queryOf = (location: Location): string => new URLSearchParams(location.sea
 
 const targetOf = (location: Location): ManualSection | undefined =>
   MANUAL_SECTIONS.find(({ id }) => `#${id}` === location.hash);
+
+const partAnchor = (id: ManualPartId): string => `part-${id}`;
+
+/** 주소가 가리키는 요소. 항목이거나 파트의 제목이다. */
+const anchorOf = (location: Location): string | undefined =>
+  targetOf(location)?.id ??
+  MANUAL_PARTS.map(({ id }) => partAnchor(id)).find((anchor) => `#${anchor}` === location.hash);
+
+/** 붙어 있는 머리글(제목, 찾기, 빠른 이동)에 가리지 않는 자리. */
+const SCROLL_MARGIN = 'scroll-mt-[calc(env(safe-area-inset-top)+12rem)]';
 
 /** ‘버튼 이름’ 뒤의 조사가 다음 줄로 떨어지지 않게 붙인다(U+2060). */
 const glue = (text: string): string => text.replace(/’(?=[가-힣])/g, '’\u2060');
@@ -90,7 +106,7 @@ function SectionCard({ section, flash }: { section: ManualSection; flash: boolea
       tabIndex={-1}
       aria-labelledby={`${id}-title`}
       data-flash={flash || undefined}
-      className={`flex scroll-mt-[calc(env(safe-area-inset-top)+8.5rem)] flex-col gap-4 rounded-2xl bg-card p-4 ring-2 outline-none transition-shadow duration-500 ${
+      className={`flex ${SCROLL_MARGIN} flex-col gap-4 rounded-2xl bg-card p-4 ring-2 outline-none transition-shadow duration-500 ${
         flash ? 'ring-accent' : 'ring-transparent'
       }`}
     >
@@ -144,13 +160,13 @@ export function ManualPage() {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(() => queryOf(location));
   /** 결과 목록을 보는 중. 항목으로 옮겨 가면 검색어는 남기고 본문을 보인다. */
-  const [searching, setSearching] = useState(() => targetOf(location) === undefined);
+  const [searching, setSearching] = useState(() => anchorOf(location) === undefined);
   // 결과를 누르거나 주소를 바꾸면 그 주소대로 다시 맞춘다.
   const [seen, setSeen] = useState(location);
   if (seen !== location) {
     setSeen(location);
     setQuery(queryOf(location));
-    setSearching(targetOf(location) === undefined);
+    setSearching(anchorOf(location) === undefined);
   }
   /** 강조를 끝낸 주소. 같은 항목을 다시 골라도 새 주소라 다시 강조한다. */
   const [settled, setSettled] = useState<Location | null>(null);
@@ -164,7 +180,7 @@ export function ManualPage() {
   }, []);
 
   useEffect(() => {
-    const id = targetOf(location)?.id;
+    const id = anchorOf(location);
     const section = id === undefined ? null : document.getElementById(id);
     if (!section) return;
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
@@ -180,6 +196,11 @@ export function ManualPage() {
       { search: `?${new URLSearchParams({ q: query.trim() }).toString()}`, hash: `#${section.id}` },
       { replace: true },
     );
+  };
+
+  /** 파트의 맨 위로 간다. 찾던 말은 지우고 본문을 보인다. */
+  const jump = (id: ManualPartId): void => {
+    void navigate({ search: '', hash: `#${partAnchor(id)}` }, { replace: true });
   };
 
   return (
@@ -237,6 +258,22 @@ export function ManualPage() {
             </button>
           )}
         </form>
+        <nav aria-label="파트 바로가기" className="-mx-4 mt-2 overflow-x-auto overscroll-x-contain">
+          {/* 좁은 화면에서는 옆으로 넘긴다. 안쪽 여백이 있어야 첫 칩과 끝 칩이 화면에 붙지 않는다. */}
+          <ul className="flex w-max gap-2 px-4">
+            {MANUAL_PARTS.map(({ id, chip }) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  className="min-h-11 rounded-full border border-line bg-card px-3 text-sm font-semibold whitespace-nowrap text-accent"
+                  onClick={() => jump(id)}
+                >
+                  {chip}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </header>
       {showResults ? (
         <Results query={query} onPick={pick} />
@@ -252,7 +289,13 @@ export function ManualPage() {
           </a>
           {MANUAL_PARTS.map((part) => (
             <section key={part.id} aria-label={part.label} className="flex flex-col gap-3 pt-3">
-              <h2 className="text-lg font-bold text-accent">{part.label}</h2>
+              <h2
+                id={partAnchor(part.id)}
+                tabIndex={-1}
+                className={`${SCROLL_MARGIN} text-lg font-bold text-accent outline-none`}
+              >
+                {part.label}
+              </h2>
               {MANUAL_SECTIONS.filter((section) => section.part === part.id).map((section) => (
                 <SectionCard
                   key={section.id}
