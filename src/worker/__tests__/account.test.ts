@@ -1152,6 +1152,11 @@ describe('지운 방 보관함', () => {
     const ids = (await read(7000)).map((room) => room.room_id);
     expect(ids).toHaveLength(30);
     expect(ids).not.toContain(fresh.room_id);
+    // 넘치면 총무 키가 없는 방부터 버린다. 가장 최근에 지웠어도 총무 방을 밀어내지 않는다.
+    const guest: Record<string, unknown> = gone({ removed_at: 7500 });
+    delete guest.host_key;
+    await save(7500, [guest]);
+    expect((await read(7500)).map((room) => room.room_id)).toEqual(ids);
     // 시계가 앞선 기기가 보낸 시각은 지금으로 줄인다.
     await save(8000, [gone({ removed_at: 9e14, visited_at: 9e14 })]);
     expect((await read(8000))[0]).toMatchObject({ removed_at: 8000, visited_at: 8000 });

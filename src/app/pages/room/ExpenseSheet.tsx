@@ -288,7 +288,9 @@ export function ExpenseSheet({
 
   const focusTitle = (): void => focusField(titleInput.current);
   const submitOnEnter = (event: KeyboardEvent): void => {
-    if (isSubmitEnter(event.nativeEvent)) submit();
+    if (!isSubmitEnter(event.nativeEvent)) return;
+    event.preventDefault();
+    submit();
   };
 
   return (

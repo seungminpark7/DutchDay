@@ -257,6 +257,37 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
     return { failed, message };
   };
 
+  /** 공개키를 아는 방을 찾는다. 연결이 없으면 나머지는 묻지 않는다. */
+  const findKey = async (rooms: readonly PushRoom[]): Promise<string | undefined> => {
+    for (const room of rooms) {
+      const result = await check(room);
+      if (result.status === 'ready') return result.publicKey;
+      if (result.status === 'unknown') return undefined;
+    }
+    return undefined;
+  };
+
+  /** 지금 알림이 켜져 있는 방인지. 벨을 아직 그리지 못했어도 이 기기의 표시와 구독으로 안다. */
+  const asRinging = async (room: PushRoom): Promise<PushTarget | null> => {
+    const result = peek(room);
+    if (result?.status === 'off' || result?.status === 'denied') return null;
+    const publicKey = result?.status === 'ready' ? result.publicKey : undefined;
+    if (!(await isOn(room, publicKey).catch(() => false))) return null;
+    return { ...room, ...(publicKey !== undefined && { publicKey }) };
+  };
+
+  /** 목록에서 지운 방의 알림을 끈다. 연결이 없어 서버에 남으면 총무가 다른 기기에서 정리할 수 있다. */
+  const leave = async (roomId: string, hostKey: string | undefined): Promise<void> => {
+    if (!marks.has(roomId)) return;
+    const subscription = await current().catch(() => null);
+    if (subscription && hostKey !== undefined) {
+      await api
+        .deletePushSubscription(roomId, { hostKey }, createToken(), subscription.endpoint)
+        .catch(() => {});
+    }
+    await forget(roomId).catch(() => {});
+  };
+
   return {
     isOn,
     subscribe: allow,
@@ -306,7 +337,9 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
       changed();
       try {
         if (!on) return await each(targets, turnOff);
-        const publicKey = targets.find((target) => target.publicKey)?.publicKey;
+        // 아는 공개키가 있으면 기다리지 않는다. iOS 는 누른 직후에만 허용을 묻는다.
+        const publicKey =
+          targets.find((target) => target.publicKey)?.publicKey ?? (await findKey(targets));
         if (publicKey === undefined) {
           return { failed: targets.length, message: '방을 확인하지 못했어요.' };
         }
@@ -325,16 +358,19 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
     async roomDeleted(roomId: string): Promise<void> {
       await forget(roomId).catch(() => {});
     },
-    /** 목록에서 지운 방의 알림을 끈다. 연결이 없어 서버에 남으면 총무가 다른 기기에서 정리할 수 있다. */
-    async leave(roomId: string, hostKey: string | undefined): Promise<void> {
-      if (!marks.has(roomId)) return;
-      const subscription = await current().catch(() => null);
-      if (subscription && hostKey !== undefined) {
-        await api
-          .deletePushSubscription(roomId, { hostKey }, createToken(), subscription.endpoint)
-          .catch(() => {});
-      }
-      await forget(roomId).catch(() => {});
+    leave,
+    /** 목록에서 지운 방들의 알림을 끄고, 켜져 있던 방을 돌려준다. 되돌릴 때 setRooms 로 다시 켠다. */
+    async leaveAll(
+      gone: readonly { readonly roomId: string; readonly hostKey?: string }[],
+    ): Promise<PushTarget[]> {
+      // 끄면 표시가 사라지므로 먼저 본다.
+      const ringing = await Promise.all(
+        gone.map(({ roomId, hostKey }) =>
+          hostKey === undefined ? null : asRinging({ roomId, keys: { hostKey } }),
+        ),
+      );
+      await Promise.all(gone.map(({ roomId, hostKey }) => leave(roomId, hostKey)));
+      return ringing.filter((room) => room !== null);
     },
     /** 이 기기의 데이터를 지운다. 구독을 끝내면 서버는 다음 발송 때 410 을 받고 행을 지운다. */
     async forgetDevice(): Promise<void> {

@@ -38,16 +38,52 @@ function toRemoved(value: unknown): RemovedRoom | null {
   };
 }
 
-/** 기간이 지난 것을 버리고, 넘치면 오래전에 지운 것부터 버린다. */
+/**
+ * 기간이 지난 것을 버리고, 넘치면 총무 키가 없는 방부터, 그 안에서는 오래전에 지운 것부터 버린다. 총무 키는
+ * 잃으면 되찾을 수 없다(recent-rooms.ts 의 roomPriority 와 같은 규칙). 남은 것은 최근에 지운 순서다.
+ */
 export function keepRemoved<T>(
   list: readonly T[],
-  removedAt: (item: T) => number,
+  read: (item: T) => { readonly removedAt: number; readonly isHost: boolean },
   now: number,
 ): T[] {
   return list
-    .filter((item) => removedAt(item) + REMOVED_ROOM_TTL_MS > now)
-    .sort((a, b) => removedAt(b) - removedAt(a))
-    .slice(0, MAX_REMOVED_ROOMS);
+    .map((item) => ({ item, ...read(item) }))
+    .filter(({ removedAt }) => removedAt + REMOVED_ROOM_TTL_MS > now)
+    .sort((a, b) => Number(b.isHost) - Number(a.isHost) || b.removedAt - a.removedAt)
+    .slice(0, MAX_REMOVED_ROOMS)
+    .sort((a, b) => b.removedAt - a.removedAt)
+    .map(({ item }) => item);
+}
+
+const keepRooms = (rooms: readonly RemovedRoom[], now: number): RemovedRoom[] =>
+  keepRemoved(
+    rooms,
+    ({ removedAt, hostKey }) => ({ removedAt, isHost: hostKey !== undefined }),
+    now,
+  );
+
+/** 방을 지우면 보관함이 넘쳐 되찾을 수 없게 되는 방. */
+export interface RemovalLoss {
+  /** 전부터 보관하던 방. */
+  readonly kept: readonly RemovedRoom[];
+  /** 지금 지우는 방. 보관함이 총무 방으로 차 있으면 넣자마자 밀려난다. */
+  readonly removing: readonly RemovedRoom[];
+}
+
+/** 지우기 전에 보일 경고. 넘치지 않으면 null. */
+export function lossWarning({ kept, removing }: RemovalLoss): string | null {
+  const what = [
+    kept.length > 0 && `보관 중이던 방 ${kept.length}개`,
+    removing.length > 0 && `지금 지우는 방 ${removing.length}개`,
+  ].filter((text) => text !== false);
+  if (what.length === 0) return null;
+  const hosts = [...kept, ...removing].filter((room) => room.hostKey !== undefined).length;
+  return `보관함이 ${MAX_REMOVED_ROOMS}개를 넘어 ${what.join('와 ')}가 바로 영구 삭제돼요. ${
+    hosts > 0
+      ? `그중 ${hosts}개는 총무 방이라, 총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.`
+      : '다시 들어오려면 초대 링크가 필요해요.'
+  }`;
 }
 
 /** 사라지기까지 남은 날. 마지막 날에는 1이다. */
@@ -72,9 +108,18 @@ export const fromSyncedRemoved = (room: SyncedRemovedRoom): RemovedRoom => ({
   removedAt: room.removed_at,
 });
 
+/** 같은 방이 있으면 합쳐서 맨 앞에 넣는다. */
+const add = (rooms: readonly RemovedRoom[], room: RemovedRoom): RemovedRoom[] => {
+  const old = rooms.find(({ roomId }) => roomId === room.roomId);
+  return [
+    old ? mergeRemoved(old, room) : room,
+    ...rooms.filter(({ roomId }) => roomId !== room.roomId),
+  ];
+};
+
 export function createRemovedRooms(storage: JsonStorage, now: () => number = Date.now) {
   const save = (scope: RemovedScope, rooms: readonly RemovedRoom[]): void => {
-    const kept = keepRemoved(rooms, (room) => room.removedAt, now()).map(toRemoved);
+    const kept = keepRooms(rooms, now()).map(toRemoved);
     if (kept.length === 0) storage.remove(KEYS[scope]);
     else storage.write(KEYS[scope], kept);
   };
@@ -83,24 +128,23 @@ export function createRemovedRooms(storage: JsonStorage, now: () => number = Dat
     const value = storage.read(KEYS[scope]);
     if (!Array.isArray(value)) return [];
     const rooms = value.map(toRemoved).filter((room) => room !== null);
-    const kept = keepRemoved(rooms, (room) => room.removedAt, now());
+    const kept = keepRooms(rooms, now());
     // 기간이 지난 방의 키를 기기에 남기지 않는다.
     if (kept.length < value.length) save(scope, kept);
     return kept;
   };
 
-  const put = (scope: RemovedScope, room: RemovedRoom): void => {
-    const rooms = list(scope);
-    const old = rooms.find(({ roomId }) => roomId === room.roomId);
-    save(scope, [
-      old ? mergeRemoved(old, room) : room,
-      ...rooms.filter(({ roomId }) => roomId !== room.roomId),
-    ]);
-  };
+  const put = (scope: RemovedScope, room: RemovedRoom): void => save(scope, add(list(scope), room));
 
   return {
     list,
     put,
+    /** 이 방들을 넣으면 넘쳐서 버려질 방. 저장하지는 않는다. */
+    overflow(scope: RemovedScope, rooms: readonly RemovedRoom[]): RemovedRoom[] {
+      const all = rooms.reduce(add, list(scope));
+      const kept = new Set(keepRooms(all, now()));
+      return all.filter((room) => !kept.has(room));
+    },
     /** 계정에서 받은 목록으로 통째로 바꾼다. */
     replace: save,
     drop(scope: RemovedScope, roomIds: readonly string[]): void {

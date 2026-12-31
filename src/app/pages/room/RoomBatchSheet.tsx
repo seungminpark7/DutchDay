@@ -10,6 +10,7 @@ import { activeMembers, hostId } from '../../../lib/room-view';
 import { AmountInput } from '../../components/AmountInput';
 import { BatchExpenseSheet } from '../../components/BatchExpenseSheet';
 import type { ChangeForm } from '../../components/BatchExpenseSheet';
+import { focusField } from '../../focus-next';
 import { api } from '../../services';
 import { ExpenseOptions } from './ExpenseOptions';
 import { ForeignAmount } from './ForeignAmount';
@@ -53,7 +54,7 @@ function MoreOptions({
           members={members}
           expenses={expenses}
           change={change}
-          onEnter={noop}
+          onEnter={() => focusField(null)}
           round={false}
         />
       )}

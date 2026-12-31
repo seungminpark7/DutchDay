@@ -52,6 +52,22 @@ const receipt = (merchant: string, total: string | null = '1000'): ReceiptDraft 
 });
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
 const click = (name: string | RegExp) => fireEvent.click(button(name));
+/** Enter 를 누르며 끝까지 간다. 앞의 칸은 '다음', 마지막 칸은 '완료'이고 초점은 시트로 간다. */
+const walk = (fields: readonly (string | RegExp)[]): void => {
+  const box = (name: string | RegExp) => screen.getByRole('textbox', { name });
+  fields.forEach((name, index) => {
+    const next = fields[index + 1];
+    expect(box(name).getAttribute('enterkeyhint')).toBe(next ? 'next' : 'done');
+    box(name).focus();
+    // 기본 동작을 막는다.
+    expect(fireEvent.keyDown(box(name), { key: 'Enter' })).toBe(false);
+    expect(document.activeElement).toBe(next ? box(next) : screen.getByRole('dialog'));
+  });
+};
+const names = (suffix: RegExp): string[] =>
+  screen
+    .getAllByRole('textbox', { name: suffix })
+    .map((input) => input.getAttribute('aria-label') ?? '');
 
 describe('갤러리에서 여러 장 고르기', () => {
   const open = (scan: () => Promise<ReceiptAnswer>) => {
@@ -583,6 +599,32 @@ describe('방: 여러 건 확인', () => {
     });
   });
 
+  it('차수 → 내용 → 금액으로 옮기고, 금액과 마지막 사람에서는 등록하지 않고 키보드만 닫는다', () => {
+    const create = vi.spyOn(api, 'createExpense');
+    open(spoken(MEAT));
+    click('1차 · 고기 수정');
+    walk(['차수', '내용', '금액']);
+    click('분할 결제');
+    fireEvent.click(
+      within(card(1).getByRole('group', { name: '결제한 사람' })).getByRole('button', {
+        name: '지영',
+      }),
+    );
+    walk(names(/결제 금액$/));
+    click(/더 보기/);
+    walk(['메모']);
+    screen.getByText('혼자 먹은 것 빼기').closest('details')!.open = true;
+    walk(names(/혼자 먹은 금액$/));
+    click('분할 결제');
+    click('직접 지정');
+    walk(names(/ 몫$/));
+    // 외화로 바꿔도 순서가 같다.
+    fireEvent.change(screen.getByLabelText('통화'), { target: { value: 'JPY' } });
+    walk(['차수', '내용', '현지 금액 (JPY)']);
+    walk([/^환율/]);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('닫기는 앱 안에서 한 번 더 묻는다', () => {
     const { onClose } = open(spoken(MEAT, CAFE));
     click('닫기');
@@ -617,6 +659,19 @@ describe('빠른 정산: 여러 건 확인', () => {
       { title: '1차 고기', roundLabel: '', amountKrw: 30_000 },
       { title: '2차 택시', roundLabel: '', amountKrw: 9000 },
     ]);
+  });
+
+  it('금액과 마지막 사람 칸에서는 넣지 않고 키보드만 닫는다', () => {
+    const onClose = vi.fn();
+    render(
+      <QuickBatchSheet batch={spoken({ title: '고기', amountKrw: 9000 })} onClose={onClose} />,
+    );
+    click('고기 수정');
+    walk(['차수', '내용', '금액']);
+    click('직접 지정');
+    walk(useQuickStore.getState().draft.members.map(({ name }) => name));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useQuickStore.getState().draft.expenses).toHaveLength(0);
   });
 
   it('차수 붙이기를 끄면 저절로 붙던 차수도 넣지 않는다', async () => {

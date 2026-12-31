@@ -485,7 +485,11 @@ function asGeminiKey(value: unknown): string | null {
 }
 
 const keepRooms = (rooms: readonly SyncedRemovedRoom[], now: number): SyncedRemovedRoom[] =>
-  keepRemoved(rooms, (room) => room.removed_at, now);
+  keepRemoved(
+    rooms,
+    ({ removed_at, host_key }) => ({ removedAt: removed_at, isHost: host_key !== undefined }),
+    now,
+  );
 
 function parseRemoved(value: unknown, now: number) {
   const { put, drop } = asFields(value, 'removed_rooms', ['put', 'drop']);

@@ -51,7 +51,7 @@ async function openTrash(page: Page, account: string): Promise<Locator> {
   await page.getByRole('button', { name: /^지운 방 보관함/ }).click();
   const trash = page.getByRole('dialog', { name: '지운 방 보관함' });
   await expect(trash).toContainText(
-    '목록에서 지운 방은 30일간 보관돼요. 서버에서 삭제·만료된 방은 복구해도 열리지 않아요.',
+    '목록에서 지운 방은 30일간 보관돼요. 최대 30개이고, 넘치면 총무가 아닌 방부터 영구 삭제돼요. 서버에서 삭제·만료된 방은 복구해도 열리지 않아요.',
   );
   return trash;
 }
@@ -232,7 +232,7 @@ test('전체 삭제: 한 번 확인한 뒤 모두 지우고, 보관함에서 되
   await all.click();
   const ask = page.getByRole('alertdialog', { name: '확인' });
   await expect(ask).toContainText(
-    '최근 정산 방 2개를 목록에서 모두 지울까요? 지운 방 보관함에서 다시 볼 수 있어요.',
+    '최근 정산 방 2개를 이 기기의 목록에서 모두 지울까요? 방은 남고, 지운 방 보관함에서 30일간, 최대 30개까지 복구할 수 있어요.',
   );
   await page.setViewportSize({ width: 360, height: 800 });
   await expectCleanLayout(page, '홈 · 전체 삭제 확인');
@@ -251,4 +251,41 @@ test('전체 삭제: 한 번 확인한 뒤 모두 지우고, 보관함에서 되
   // 총무 권한도 그대로다.
   const settings = await openSettings(page);
   await expect(settings.getByRole('button', { name: '방 즉시 삭제' })).toBeVisible();
+});
+
+test('보관함이 넘치면 영구 삭제될 방의 수를 먼저 알리고, 총무가 아닌 방부터 밀어낸다', async ({
+  page,
+}) => {
+  await createRoom(page);
+  await createRoom(page);
+  // 보관함: 총무 방 27개(가장 오래됨)와 참여한 방 2개.
+  await page.evaluate(() => {
+    const id = (kind: string, index: number) => `${kind}${index}`.padEnd(22, 'abcdefghijklmnopqr');
+    localStorage.setItem(
+      'dutchday:removed-rooms:v1',
+      JSON.stringify(
+        Array.from({ length: 29 }, (_, index) => ({
+          roomId: id('room', index),
+          title: index < 27 ? `총무 방 ${index}` : `남의 방 ${index}`,
+          visitedAt: 1,
+          inviteKey: id('invite', index),
+          ...(index < 27 && { hostKey: id('host', index) }),
+          removedAt: Date.now() - 60_000 + index,
+        })),
+      ),
+    );
+  });
+  await page.goto('/');
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.getByRole('button', { name: '전체 삭제', exact: true }).click();
+  await expect(page.getByRole('alertdialog', { name: '확인' })).toContainText(
+    '보관함이 30개를 넘어 보관 중이던 방 1개가 바로 영구 삭제돼요. 다시 들어오려면 초대 링크가 필요해요.',
+  );
+  await expectCleanLayout(page, '홈 · 보관함이 넘치는 전체 삭제 확인');
+  await confirmIn(page, '모두 지우기');
+  const trash = await openTrash(page, '로그인');
+  await expect(trash.getByRole('listitem')).toHaveCount(30);
+  await expect(trash.getByRole('listitem', { name: '총무 방 0', exact: true })).toHaveCount(1);
+  await expect(trash.getByRole('listitem', { name: '남의 방 27' })).toHaveCount(0);
+  await expect(trash.getByRole('listitem', { name: '남의 방 28' })).toHaveCount(1);
 });

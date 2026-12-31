@@ -14,7 +14,7 @@ export function ForeignAmount({
   form: SheetForm;
   change: (patch: Partial<SheetForm>) => void;
   onMinus: () => void;
-  /** 다음 칸으로 옮긴다. 없으면 Enter 로 아무 일도 하지 않는다. */
+  /** 다음 칸으로 옮긴다. 없으면 이 칸을 감싼 쪽(focusNextOnEnter)이 옮긴다. */
   onEnter?: () => void;
 }) {
   const { currency } = form;

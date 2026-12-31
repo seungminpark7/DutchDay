@@ -9,7 +9,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import {
@@ -27,7 +27,7 @@ import { parseRoomLink } from '../../lib/links';
 import { addPeople } from '../../lib/people';
 import { DEFAULT_MY_NAME, MAX_MEMBERS } from '../../lib/quick';
 import { visitLabels } from '../../lib/recent-rooms';
-import { REMOVED_ROOM_DAYS } from '../../lib/removed-rooms';
+import { lossWarning, MAX_REMOVED_ROOMS, REMOVED_ROOM_DAYS } from '../../lib/removed-rooms';
 import { loadRoomDefaults } from '../../lib/room-defaults';
 import type { RecentRoom } from '../../lib/recent-rooms';
 import { STORAGE_KEYS } from '../../lib/storage';
@@ -43,6 +43,7 @@ import { Button, Card, ErrorText, INPUT_CLASS, PRESS, TextInput } from '../compo
 import { useAccount, useMainAccount } from '../hooks';
 import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../messages';
 import { pushPermission } from '../push';
+import type { PushTarget } from '../push';
 import { useRoomAlerts } from '../push-hooks';
 import type { RoomAlerts } from '../push-hooks';
 import { leaveSheetHistory } from '../sheet-history';
@@ -271,10 +272,57 @@ function RoomBell({
 }
 
 /** 어디에서 지워지는지. 계정에 합치지 않은 방은 이 기기에서만 지워진다. */
-function removeQuestion(room: RecentRoom): string {
-  const state = account.roomState(room.roomId);
-  const place = state === null || state === 'local' ? '이 기기의' : '계정과 이 기기의';
-  return `${place} 목록에서 지울까요? 방은 남고, 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간 복구할 수 있어요.`;
+function placeOf(gone: readonly RecentRoom[]): string {
+  const here = gone.every(({ roomId }) => {
+    const state = account.roomState(roomId);
+    return state === null || state === 'local';
+  });
+  return here ? '이 기기의' : '계정과 이 기기의';
+}
+
+/** 보관함이 넘쳐 영구 삭제될 방이 있으면 그 수를 함께 알린다. */
+function withLoss(question: string, gone: readonly RecentRoom[]): ReactNode {
+  const warning = lossWarning(account.removalLoss(gone.map((room) => room.roomId)));
+  return (
+    <>
+      {question}
+      {warning !== null && <span className="mt-2 block text-send">{warning}</span>}
+    </>
+  );
+}
+
+const removeQuestion = (room: RecentRoom): ReactNode =>
+  withLoss(
+    `${placeOf([room])} 목록에서 지울까요? 방은 남고, 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간 복구할 수 있어요.`,
+    [room],
+  );
+
+const removeAllQuestion = (list: readonly RecentRoom[]): ReactNode =>
+  withLoss(
+    `최근 정산 방 ${list.length}개를 ${placeOf(list)} 목록에서 모두 지울까요? 방은 남고, 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간, 최대 ${MAX_REMOVED_ROOMS}개까지 복구할 수 있어요.`,
+    list,
+  );
+
+/** 지우면서 끈 알림을 다시 켠다. problem 은 되돌리지 못한 방이 있을 때 이미 보인 안내다. */
+async function ringAgain(
+  left: Promise<readonly PushTarget[]>,
+  problem: string | null,
+): Promise<void> {
+  const targets = (await left).filter(({ roomId }) => rooms.get(roomId));
+  if (targets.length === 0) return;
+  const result = await push.setRooms(targets, true).catch(() => null);
+  if (result?.failed === 0) return;
+  const what =
+    result && result.failed < targets.length ? `${result.failed}개 방의 알림을` : '알림을';
+  showToast(
+    [
+      problem,
+      `${problem === null ? '방은 되돌렸지만' : '되돌린 방의'} ${what} 다시 켜지 못했어요.`,
+      result?.message,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  );
 }
 
 /** 홈 오른쪽 위 버튼의 이름을 따른다. 로그인하지 않았으면 '로그인'이다. */
@@ -304,21 +352,17 @@ function RecentRoomList({
     setAsking(asking === what ? null : what);
   };
 
-  const remove = (gone: readonly RecentRoom[], message: string, restore: () => void): void => {
-    const ids = new Set(gone.map((room) => room.roomId));
-    const ringing = alerts.rooms.flatMap((room) => {
-      const bell = alerts.bells.get(room.roomId);
-      return ids.has(room.roomId) && bell?.on ? [{ ...room, ...bell }] : [];
-    });
-    const left = Promise.all(gone.map((room) => push.leave(room.roomId, room.hostKey)));
+  const remove = (
+    gone: readonly RecentRoom[],
+    message: string,
+    restore: () => string | null,
+  ): void => {
+    // 벨을 아직 그리지 못한 방도 있으므로 켜져 있었는지는 화면이 아니라 push 에 묻는다.
+    const left = push.leaveAll(gone);
     for (const { roomId } of gone) account.removeRoom(roomId);
     showToast(removedNotice(message), {
       label: '되돌리기',
-      run: () => {
-        restore();
-        // 지우면서 끈 알림도 다시 켠다.
-        if (ringing.length > 0) void left.then(() => push.setRooms(ringing, true));
-      },
+      run: () => void ringAgain(left, restore()),
     });
   };
 
@@ -347,7 +391,7 @@ function RecentRoomList({
     >
       {asking === ALL && list.length > 1 && (
         <ConfirmPanel
-          question={`최근 정산 방 ${list.length}개를 목록에서 모두 지울까요? 지운 방 보관함에서 다시 볼 수 있어요.`}
+          question={removeAllQuestion(list)}
           confirmLabel="모두 지우기"
           // 알림을 켜는 중에 지우면 지운 방의 알림이 켜진 채 남는다.
           disabled={alerts.working.size > 0}
@@ -401,6 +445,7 @@ function RecentRoomList({
               <ConfirmPanel
                 question={removeQuestion(room)}
                 confirmLabel="목록에서 지우기"
+                disabled={alerts.working.size > 0}
                 onCancel={() => setAsking(null)}
                 onConfirm={() => {
                   setAsking(null);

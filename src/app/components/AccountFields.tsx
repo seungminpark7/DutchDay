@@ -26,11 +26,14 @@ export function AccountFields({
   onChange,
   accountPlaceholder = '숫자만 또는 하이픈 포함',
   linkPlaceholder = 'https://qr.kakaopay.com/…',
+  continued = false,
 }: {
   value: AccountDetails;
   onChange: (patch: Partial<AccountDetails>) => void;
   accountPlaceholder?: string;
   linkPlaceholder?: string;
+  /** 뒤에 '계좌 별칭' 칸이 이어진다. 그 칸까지 함께 감싼 쪽이 focusNextOnEnter 를 건다. */
+  continued?: boolean;
 }) {
   /**
    * '직접 입력'에서 적고 있는 이름. 적는 도중에 목록의 이름('하나')이 돼도 칸이 남는다.
@@ -42,7 +45,7 @@ export function AccountFields({
     (value.bank !== '' && !(BANKS as readonly string[]).includes(value.bank));
   return (
     // 배치는 부르는 쪽의 것을 그대로 쓴다. Enter 로 옮길 범위만 정한다.
-    <div className="contents *:shrink-0" onKeyDown={focusNextOnEnter}>
+    <div className="contents *:shrink-0" onKeyDown={continued ? undefined : focusNextOnEnter}>
       <SelectInput
         label="은행"
         value={direct ? DIRECT : value.bank}
@@ -98,7 +101,7 @@ export function AccountFields({
         inputMode="url"
         placeholder={linkPlaceholder}
         value={value.kakaopayLink}
-        enterKeyHint="done"
+        enterKeyHint={continued ? 'next' : 'done'}
         onChange={(event) => onChange({ kakaopayLink: event.target.value })}
       />
     </div>

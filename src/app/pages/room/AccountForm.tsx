@@ -15,6 +15,7 @@ import { AccountFields } from '../../components/AccountFields';
 import { ConfirmButton } from '../../components/Confirm';
 import { SavedAccountList } from '../../components/SavedAccountList';
 import { Button, Checkbox, ErrorText, TextInput } from '../../components/ui';
+import { focusNextOnEnter } from '../../focus-next';
 import { failureMessage, useAccount, usePresets } from '../../hooks';
 import { api, savedAccounts } from '../../services';
 import { showToast } from '../../toasts';
@@ -134,7 +135,11 @@ export function AccountForm({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl bg-card p-3">
+    <div
+      className="flex flex-col gap-2 rounded-xl bg-card p-3"
+      // 별칭 칸이 보이면 계좌 칸에서 별칭까지 이어서 옮긴다.
+      onKeyDown={remember ? focusNextOnEnter : undefined}
+    >
       <SavedAccountList
         disabled={busy}
         signedIn={signedIn}
@@ -146,6 +151,7 @@ export function AccountForm({
       <AccountFields
         value={form}
         onChange={change}
+        continued={remember}
         {...(member.bank && { accountPlaceholder: '새 번호를 다시 입력' })}
         {...(member.has_kakaopay && { linkPlaceholder: '바꾸려면 새 링크 붙여넣기' })}
       />
@@ -172,6 +178,7 @@ export function AccountForm({
             placeholder="모임통장"
             maxLength={ALIAS_MAX}
             value={alias}
+            enterKeyHint="done"
             onChange={(event) => setAlias(event.target.value)}
           />
           <Checkbox label="대표 계좌로 지정" checked={isDefault} onChange={setIsDefault} />

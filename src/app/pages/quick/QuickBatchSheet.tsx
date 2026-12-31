@@ -6,11 +6,10 @@ import type { SheetForm } from '../../../lib/expense-form';
 import { localDate } from '../../../lib/format';
 import { AmountInput } from '../../components/AmountInput';
 import { BatchExpenseSheet } from '../../components/BatchExpenseSheet';
+import { focusField } from '../../focus-next';
 import { useQuickStore } from '../../stores/useQuickStore';
 import { showToast } from '../../toasts';
 import { SplitFields } from './SplitFields';
-
-const noop = (): void => {};
 
 /** 빠른 정산: 고른 지출을 이 기기의 목록에 한 번에 넣는다. */
 export function QuickBatchSheet({ batch, onClose }: { batch: AutoBatch; onClose: () => void }) {
@@ -48,7 +47,7 @@ export function QuickBatchSheet({ batch, onClose }: { batch: AutoBatch; onClose:
           participants={participants(form)}
           remainder={remainder(form)}
           change={change}
-          onEnter={noop}
+          onEnter={() => focusField(null)}
         />
       )}
       check={(form) => {
