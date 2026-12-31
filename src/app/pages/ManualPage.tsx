@@ -272,7 +272,7 @@ export function ManualPage() {
                   onClick={() => jump(id)}
                 >
                   {/* 칩은 작게 그리고, 누르는 자리는 위아래 여백까지 44px 이다. */}
-                  <span className="rounded-full border border-line bg-card px-2 py-1.5 text-[13px] leading-5 font-semibold whitespace-nowrap text-accent">
+                  <span className="rounded-full border border-line bg-card p-1.5 text-[13px] leading-5 font-semibold whitespace-nowrap text-accent">
                     {chip}
                   </span>
                 </button>

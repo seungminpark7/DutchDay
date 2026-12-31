@@ -67,7 +67,7 @@ test('1) 2필드 방 생성 → 총무 키 제거 → 지출 추가·수정·삭
 test('총무 링크 안내: 로그인하지 않으면 지출이 생겨도 보관했어요 전까지 남는다', async ({
   page,
 }) => {
-  const guide = page.getByRole('heading', { name: '카톡에 내 총무 링크 보관' });
+  const guide = page.getByRole('heading', { name: '총무 전용 링크 (나만 보관)' });
   const reopen = async (): Promise<void> => {
     await page.reload();
     await expect(page.getByRole('tablist')).toBeVisible();

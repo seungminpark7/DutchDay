@@ -11,6 +11,7 @@ import {
   expenseRow,
   FAKE_ACCOUNT,
   openSettings,
+  sheetsSettled,
   PAY_LINK,
   storageDump,
   storedRoom,
@@ -179,7 +180,7 @@ test('공용 기기: 합치기는 꺼져 있고, 켜지 않으면 이 기기의 
   await expect(roomLink(shared.page)).toBeVisible();
   await roomLink(shared.page).click();
   await expect(
-    shared.page.getByRole('heading', { name: '카톡에 내 총무 링크 보관' }),
+    shared.page.getByRole('heading', { name: '총무 전용 링크 (나만 보관)' }),
   ).toBeVisible();
 
   // 나중에 직접 합칠 수 있다.
@@ -203,7 +204,8 @@ test("공용 기기: '합치지 않기'를 누르면 안내만 사라지고 방�
   const room = await createRoom(shared.page);
   await openSignIn(shared.page);
   await join(shared.page, username);
-  await shared.page.goto('/');
+  // 이미 홈이다. 닫힌 시트가 히스토리를 되돌리는 중에 옮기면 이동이 취소된다.
+  await sheetsSettled(shared.page);
   await mine(shared.page, username).click();
   const sheet = accountSheet(shared.page);
   await expect(sheet).toContainText('계정에 합치지 않은 최근 방 1개');
@@ -214,7 +216,6 @@ test("공용 기기: '합치지 않기'를 누르면 안내만 사라지고 방�
   await expect(sheet.getByRole('status').first()).toContainText('동기화');
 
   // 새로 열어도 다시 권하지 않고, 방은 이 기기에만 그대로 있다.
-  await shared.page.goto('/');
   await shared.page.reload();
   await expect(roomLink(shared.page)).toBeVisible();
   expect((await storedRoom(shared.page, room.roomId))?.hostKey).toBe(room.hostKey);

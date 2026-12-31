@@ -23,8 +23,9 @@ export function KakaoBanner({ roomLink, hasHostKey }: { roomLink: string; hasHos
       {hasHostKey && (
         <>
           <p className="text-sm font-semibold text-send">
-            이 버튼은 총무 권한까지 가지고 열어요. ⋯ 메뉴로 열면 총무 권한이 빠지니, 아래 총무
-            링크를 복사해 브라우저에 붙여넣어 주세요. 다른 사람에게는 보내지 마세요.
+            이 버튼은 총무 권한까지 가지고 열어요. ⋯ 메뉴로 열면 총무 권한이 빠지니, 아래에서 총무
+            전용 링크 (나만 보관)를 복사해 브라우저에 붙여넣어 주세요. 다른 사람에게는 보내지
+            마세요.
           </p>
           <CopyButton label="총무 링크 복사 (외부 브라우저용)" text={roomLink} />
         </>

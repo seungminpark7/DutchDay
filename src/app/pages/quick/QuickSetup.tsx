@@ -82,7 +82,8 @@ export function QuickSetup({ onDone }: { onDone: () => void }) {
         ))}
       </div>
       <PeoplePicker
-        current={[myName, ...slots].map((name) => name.trim()).filter(Boolean)}
+        // 내 이름(기본값 '나')은 '지금 넣은 참여자 저장'에 끼지 않게 뺀다. 겹치는 이름은 fillSlots 가 거른다.
+        current={slots.map((name) => name.trim()).filter(Boolean)}
         onPick={(picked) => {
           const filled = fillSlots(myName, slots, picked);
           setError(null);

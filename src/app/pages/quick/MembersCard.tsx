@@ -76,7 +76,8 @@ export function MembersCard() {
         onAdd={add}
       />
       <PeoplePicker
-        current={members.map((member) => member.name)}
+        // 내 이름(기본값 '나')은 '지금 넣은 참여자 저장'에 끼지 않게 뺀다. 겹치는 이름은 addMembers 가 거른다.
+        current={others.map((member) => member.name)}
         onPick={(picked) => {
           let result: AddedPeople | null = null;
           const problem = attempt((draft) => {
