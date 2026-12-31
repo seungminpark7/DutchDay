@@ -276,7 +276,6 @@ test('보관함이 넘치면 영구 삭제될 방의 수를 먼저 알리고, �
     );
   });
   await page.goto('/');
-  await page.reload();
   await page.setViewportSize({ width: 360, height: 800 });
   await page.getByRole('button', { name: '전체 삭제', exact: true }).click();
   await expect(page.getByRole('alertdialog', { name: '확인' })).toContainText(

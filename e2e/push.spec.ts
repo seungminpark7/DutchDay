@@ -270,7 +270,6 @@ test('헤더의 알림 버튼으로 전체 방의 알림을 켜고 끈다', asyn
   const second = await createRoom(page);
   const calls = await enableServer(page);
   await page.goto('/');
-  await page.reload();
   await expect(bell(page)).toHaveCount(2);
 
   await entry(page).click();
@@ -311,7 +310,6 @@ test('최근 정산 방 제목 줄에서 전체 방의 알림을 켜고 끈다',
   await createRoom(page);
   await enableServer(page);
   await page.goto('/');
-  await page.reload();
   await expect(bell(page)).toHaveCount(2);
   const bulk = page.getByRole('button', { name: /^전체 (켜기|끄기), 총무인 방의 알림$/ });
 
