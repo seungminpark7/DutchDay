@@ -64,6 +64,23 @@ const walk = (fields: readonly (string | RegExp)[]): void => {
     expect(document.activeElement).toBe(next ? box(next) : screen.getByRole('dialog'));
   });
 };
+/** 카드 안에서 이름이 있는 칸과 키보드의 Enter 글자. DOM 순서이며 iOS 키패드의 ∧∨ 도 이 순서로 옮긴다. */
+const order = (at: number) =>
+  [
+    ...screen
+      .getByRole('listitem', { name: `지출 ${at}` })
+      .querySelectorAll<HTMLInputElement>('input[data-field]'),
+  ].map((input) => [input.dataset.field, input.getAttribute('enterkeyhint')]);
+/** 2행은 넓은 내용과 96px 차수다. */
+const secondRow = (at: number) => {
+  const title = card(at).getByRole('textbox', { name: '내용' });
+  const round = card(at).getByRole('textbox', { name: '차수' });
+  const row = title.closest('div')!;
+  expect(row.contains(round)).toBe(true);
+  expect(row.contains(card(at).getByRole('textbox', { name: /금액/ }))).toBe(false);
+  expect(title.closest('label')!.className).toContain('flex-1');
+  expect(round.closest('div')!.className).toContain('w-24');
+};
 const names = (suffix: RegExp): string[] =>
   screen
     .getAllByRole('textbox', { name: suffix })
@@ -441,6 +458,8 @@ describe('방: 여러 건 확인', () => {
     const viewer = within(screen.getByRole('dialog', { name: '원본 사진' }));
     const image = viewer.getByRole<HTMLImageElement>('img', { name: '카페 영수증 사진' });
     expect(image.src).toMatch(/^blob:/);
+    // 원본 사진 시트에는 금액 칸뿐이라 '다음'이 아니라 '완료'다.
+    expect(viewer.getByRole('textbox', { name: '금액' }).getAttribute('enterkeyhint')).toBe('done');
     fireEvent.click(viewer.getByRole('button', { name: '사진 확대' }));
     expect(viewer.getByRole('status').textContent).toBe('200%');
     fireEvent.change(viewer.getByRole('textbox', { name: '금액' }), { target: { value: '21000' } });
@@ -599,11 +618,17 @@ describe('방: 여러 건 확인', () => {
     });
   });
 
-  it('차수 → 내용 → 금액으로 옮기고, 금액과 마지막 사람에서는 등록하지 않고 키보드만 닫는다', () => {
+  it('금액 → 내용 → 차수로 옮기고, 차수와 마지막 사람에서는 등록하지 않고 키보드만 닫는다', () => {
     const create = vi.spyOn(api, 'createExpense');
     open(spoken(MEAT));
     click('1차 · 고기 수정');
-    walk(['차수', '내용', '금액']);
+    expect(order(1)).toEqual([
+      ['amount', 'next'],
+      ['title', 'next'],
+      ['roundLabel', 'done'],
+    ]);
+    secondRow(1);
+    walk(['금액', '내용', '차수']);
     click('분할 결제');
     fireEvent.click(
       within(card(1).getByRole('group', { name: '결제한 사람' })).getByRole('button', {
@@ -620,9 +645,101 @@ describe('방: 여러 건 확인', () => {
     walk(names(/ 몫$/));
     // 외화로 바꿔도 순서가 같다.
     fireEvent.change(screen.getByLabelText('통화'), { target: { value: 'JPY' } });
-    walk(['차수', '내용', '현지 금액 (JPY)']);
+    expect(order(1).slice(0, 3)).toEqual([
+      ['foreign', 'next'],
+      ['title', 'next'],
+      ['roundLabel', 'done'],
+    ]);
+    walk(['현지 금액 (JPY)', '내용', '차수']);
     walk([/^환율/]);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('원화에서 외화로 바꾸면 금액을 비우고 환율로 가며, 원화로 되돌리면 환산한 금액을 채운다', () => {
+    open(spoken(MEAT, CAFE));
+    click('1차 · 고기 수정');
+    click(/더 보기/);
+    const currency = (value: string) =>
+      fireEvent.change(screen.getByLabelText('통화'), { target: { value } });
+    currency('USD');
+    const rate = card(1).getByRole<HTMLInputElement>('textbox', { name: /^환율/ });
+    const foreign = card(1).getByRole<HTMLInputElement>('textbox', { name: '현지 금액 (USD)' });
+    expect(document.activeElement).toBe(rate);
+    expect(foreign.value).toBe('');
+    expect(card(1).queryByRole('textbox', { name: '금액' })).toBeNull();
+    fireEvent.change(rate, { target: { value: '1400' } });
+    fireEvent.change(foreign, { target: { value: '100' } });
+    currency('');
+    expect(card(1).getByRole<HTMLInputElement>('textbox', { name: '금액' }).value).toBe('140,000');
+    // 다른 카드의 금액은 그대로다.
+    expect(chosen()).toBe('선택한 2건 합계 164,000원');
+  });
+
+  describe('등록이 막히면 고칠 칸으로 데려간다', () => {
+    const active = () => document.activeElement as HTMLInputElement;
+    const inCard = (at: number) =>
+      screen.getByRole('listitem', { name: `지출 ${at}` }).contains(active());
+
+    it('처음 걸린 건의 카드를 펼치고 금액으로 간다. 고르지 않은 건은 건너뛴다', () => {
+      const create = vi.spyOn(api, 'createExpense');
+      open(spoken(MEAT, { title: '카페' }, { title: '택시' }));
+      click('카페 접기');
+      click('택시 접기');
+      click('3건 한 번에 등록');
+      expect(active().dataset.field).toBe('amount');
+      expect(inCard(2)).toBe(true);
+      // 뒤의 건도 까닭을 보이고 펼쳐 둔다.
+      expect(button('택시 접기').getAttribute('aria-expanded')).toBe('true');
+      expect(card(3).getByRole('alert').textContent).toBe('금액을 입력해 주세요.');
+
+      fireEvent.click(screen.getByRole('checkbox', { name: '카페 등록' }));
+      click('2건 한 번에 등록');
+      expect(inCard(3)).toBe(true);
+      expect(active().dataset.field).toBe('amount');
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("접어 둔 '더 보기' 안의 환율과 혼자 먹은 금액도 펼쳐서 간다", () => {
+      open(spoken(MEAT));
+      click('1차 · 고기 수정');
+      click(/더 보기/);
+      fireEvent.change(screen.getByLabelText('통화'), { target: { value: 'USD' } });
+      fireEvent.change(card(1).getByRole('textbox', { name: '현지 금액 (USD)' }), {
+        target: { value: '100' },
+      });
+      click(/날짜 접기$/);
+      expect(card(1).queryByRole('textbox', { name: /^환율/ })).toBeNull();
+      click('1건 한 번에 등록');
+      expect(active().dataset.field).toBe('rate');
+      expect(card(1).getByRole('alert').textContent).toBe('환율을 확인해 주세요.');
+
+      fireEvent.change(screen.getByLabelText('통화'), { target: { value: '' } });
+      fireEvent.change(card(1).getByRole('textbox', { name: '금액' }), {
+        target: { value: '1000' },
+      });
+      fireEvent.change(
+        screen.getByText('혼자 먹은 것 빼기').closest('details')!.querySelector('input')!,
+        { target: { value: '5000' } },
+      );
+      click(/날짜 접기$/);
+      click('1건 한 번에 등록');
+      expect(active().dataset.field).toMatch(/^deduction:/);
+      expect(active().closest('details')!.open).toBe(true);
+    });
+
+    it('외화 칸이 초점을 잃으며 값을 다듬어도 까닭이 지워지지 않는다', () => {
+      open(spoken(MEAT));
+      click('1차 · 고기 수정');
+      click(/더 보기/);
+      fireEvent.change(screen.getByLabelText('통화'), { target: { value: 'USD' } });
+      const foreign = card(1).getByRole<HTMLInputElement>('textbox', { name: '현지 금액 (USD)' });
+      foreign.focus();
+      fireEvent.change(foreign, { target: { value: '1000' } });
+      click('1건 한 번에 등록');
+      expect(foreign.value).toBe('1,000.00');
+      expect(active().dataset.field).toBe('rate');
+      expect(card(1).getByRole('alert').textContent).toBe('환율을 확인해 주세요.');
+    });
   });
 
   it('닫기는 앱 안에서 한 번 더 묻는다', () => {
@@ -661,16 +778,45 @@ describe('빠른 정산: 여러 건 확인', () => {
     ]);
   });
 
-  it('금액과 마지막 사람 칸에서는 넣지 않고 키보드만 닫는다', () => {
+  it('금액 → 내용 → 차수로 옮기고, 차수와 마지막 사람 칸에서는 넣지 않고 키보드만 닫는다', () => {
     const onClose = vi.fn();
     render(
       <QuickBatchSheet batch={spoken({ title: '고기', amountKrw: 9000 })} onClose={onClose} />,
     );
     click('고기 수정');
-    walk(['차수', '내용', '금액']);
+    expect(order(1)).toEqual([
+      ['amount', 'next'],
+      ['title', 'next'],
+      ['roundLabel', 'done'],
+    ]);
+    secondRow(1);
+    walk(['금액', '내용', '차수']);
     click('직접 지정');
     walk(useQuickStore.getState().draft.members.map(({ name }) => name));
     expect(onClose).not.toHaveBeenCalled();
+    expect(useQuickStore.getState().draft.expenses).toHaveLength(0);
+  });
+
+  it('넣을 수 없으면 접어 둔 카드를 펼치고 금액이나 나눈 금액 칸으로 간다', () => {
+    render(
+      <QuickBatchSheet
+        batch={spoken({ title: '고기', amountKrw: 9000 }, { title: '택시' })}
+        onClose={vi.fn()}
+      />,
+    );
+    const field = () => (document.activeElement as HTMLInputElement).dataset.field;
+    click('택시 접기');
+    click('2건 한 번에 등록');
+    expect(field()).toBe('amount');
+    expect(document.activeElement).toBe(card(2).getByRole('textbox', { name: '금액' }));
+    expect(card(2).getByRole('alert').textContent).toBe('금액을 입력해 주세요.');
+
+    fireEvent.change(card(2).getByRole('textbox', { name: '금액' }), { target: { value: '1000' } });
+    click('고기 수정');
+    fireEvent.click(card(1).getByRole('button', { name: '직접 지정' }));
+    click('고기 접기');
+    click('2건 한 번에 등록');
+    expect(field()).toMatch(/^exact:/);
     expect(useQuickStore.getState().draft.expenses).toHaveLength(0);
   });
 

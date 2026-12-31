@@ -232,7 +232,7 @@ function LinkSection({ session }: { session: RoomSession }) {
               <p className="text-sm text-sub">
                 {inAccount
                   ? '총무 링크는 내 계정에 저장돼요. 다른 사람에게는 보내지 마세요.'
-                  : "총무 링크는 카톡 '나와의 채팅'에만 보관하세요."}
+                  : '총무 링크는 메모장이나 나만의 채팅방 등에 따로 보관하세요.'}
               </p>
             </>
           )}

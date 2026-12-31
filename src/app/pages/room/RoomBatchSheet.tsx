@@ -9,7 +9,7 @@ import { localDate } from '../../../lib/format';
 import { activeMembers, hostId } from '../../../lib/room-view';
 import { AmountInput } from '../../components/AmountInput';
 import { BatchExpenseSheet } from '../../components/BatchExpenseSheet';
-import type { ChangeForm } from '../../components/BatchExpenseSheet';
+import type { ChangeForm, MoreToggle } from '../../components/BatchExpenseSheet';
 import { focusField } from '../../focus-next';
 import { api } from '../../services';
 import { ExpenseOptions } from './ExpenseOptions';
@@ -25,21 +25,21 @@ function MoreOptions({
   members,
   expenses,
   change,
+  toggle: { open, onToggle },
 }: {
   form: SheetForm;
   members: readonly RoomMember[];
   expenses: readonly RoomExpense[];
   change: ChangeForm;
+  toggle: MoreToggle;
 }) {
-  // 확인해야 할 환율과 직접 나눈 금액은 접어 두지 않는다.
-  const [open, setOpen] = useState(form.currency !== '' || form.splitType === 'exact');
   return (
     <>
       <button
         type="button"
         aria-expanded={open}
         className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-line bg-page px-4 text-left font-semibold text-accent"
-        onClick={() => setOpen(!open)}
+        onClick={onToggle}
       >
         외화 · 인분 · 환불 · 날짜 {open ? '접기' : '더 보기'}
         {open ? (
@@ -104,24 +104,32 @@ export function RoomBatchSheet({
           </p>
         )
       }
-      amountField={(form, change) =>
+      amountField={(form, change, enterKeyHint) =>
         form.currency === '' ? (
           <AmountInput
             label="금액"
+            field="amount"
             value={form.amount}
+            enterKeyHint={enterKeyHint}
             onChange={(amount) => change({ amount, amountFromPayers: false })}
           />
         ) : (
-          <ForeignAmount form={form} change={change} onMinus={noop} />
+          <ForeignAmount form={form} change={change} onMinus={noop} enterKeyHint={enterKeyHint} />
         )
       }
       pool={(form, change) => poolChoice(view, form, change)}
-      more={(form, change) => (
-        <MoreOptions form={form} members={members} expenses={view.expenses} change={change} />
+      more={(form, change, toggle) => (
+        <MoreOptions
+          form={form}
+          members={members}
+          expenses={view.expenses}
+          change={change}
+          toggle={toggle}
+        />
       )}
       check={(form) => {
         const built = buildExpenseBody(form, members);
-        return built.ok ? null : built.message;
+        return built.ok ? null : built;
       }}
       onRegister={async (items, { onSaved, shouldStop }) => {
         const entries = items.flatMap(({ id, form }) => {

@@ -87,7 +87,7 @@ export function KakaoPayQr({
     <QrPanel
       text={link}
       label="카카오페이 송금 QR 코드"
-      guide="카메라나 카카오톡으로 찍고 금액을 입력해 주세요."
+      guide="카메라로 찍고 금액을 입력해 주세요."
       amountKrw={amountKrw}
     >
       {children}

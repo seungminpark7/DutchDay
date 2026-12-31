@@ -9,7 +9,7 @@ export function KakaoBanner({ roomLink, hasHostKey }: { roomLink: string; hasHos
       aria-label="외부 브라우저 안내"
       className="flex flex-col gap-2 rounded-2xl border border-line bg-card p-4"
     >
-      <p className="font-bold">카카오톡 안에서는 저장이 풀릴 수 있어요</p>
+      <p className="font-bold">앱 안의 브라우저에서는 저장이 풀릴 수 있어요</p>
       <a
         href={kakaoExternalUrl(roomLink)}
         className="flex min-h-11 items-center justify-center rounded-xl border border-line font-semibold text-accent"

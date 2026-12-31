@@ -56,6 +56,14 @@ const openSettings = () => {
   );
 };
 
+it('방 설정: 로그인하지 않은 총무에게 앱 이름 없이 총무 링크를 보관하라고 안내한다', () => {
+  openSettings();
+  expect(button('총무 링크 다시 보관')).toBeTruthy();
+  expect(
+    screen.getByText('총무 링크는 메모장이나 나만의 채팅방 등에 따로 보관하세요.'),
+  ).toBeTruthy();
+});
+
 describe('1원 단위에서는 맞춤 방식을 고를 수 없다', () => {
   const MODES = ['반올림', '내림', '올림'];
   it.each<[string, () => void]>([

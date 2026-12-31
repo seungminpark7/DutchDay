@@ -34,10 +34,12 @@ export function QuickBatchSheet({ batch, onClose }: { batch: AutoBatch; onClose:
       initial={initial}
       people={members}
       existing={expenses.length}
-      amountField={(form, change) => (
+      amountField={(form, change, enterKeyHint) => (
         <AmountInput
           label="금액"
+          field="amount"
           value={form.amount}
+          enterKeyHint={enterKeyHint}
           onChange={(amount) => change({ amount, amountFromPayers: false })}
         />
       )}
@@ -52,7 +54,7 @@ export function QuickBatchSheet({ batch, onClose }: { batch: AutoBatch; onClose:
       )}
       check={(form) => {
         const added = addQuickExpenses(draft, [form], today);
-        return added.ok ? null : added.message;
+        return added.ok ? null : added;
       }}
       onRegister={(items) => {
         const message = attempt((current) =>

@@ -10,12 +10,14 @@ export function ForeignAmount({
   change,
   onMinus,
   onEnter,
+  enterKeyHint = onEnter ? 'next' : 'done',
 }: {
   form: SheetForm;
   change: (patch: Partial<SheetForm>) => void;
   onMinus: () => void;
   /** 다음 칸으로 옮긴다. 없으면 이 칸을 감싼 쪽(focusNextOnEnter)이 옮긴다. */
   onEnter?: () => void;
+  enterKeyHint?: 'done' | 'next';
 }) {
   const { currency } = form;
   const krw = amountOf(form);
@@ -30,7 +32,7 @@ export function ForeignAmount({
         maxLength={20}
         className="min-h-14 text-right text-2xl! font-bold!"
         value={form.foreign}
-        enterKeyHint={onEnter ? 'next' : 'done'}
+        enterKeyHint={enterKeyHint}
         onChange={(event) => {
           const { value } = event.target;
           change({ foreign: value.replace(/[^\d.,]/g, '') });

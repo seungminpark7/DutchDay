@@ -50,7 +50,7 @@ export function InstallGuide() {
       {open && (
         <Sheet title="홈 화면에 앱처럼 추가하기" onClose={() => setOpen(false)}>
           <p className="text-sm text-sub">
-            쓰고 있는 브라우저의 방법을 따라 해 주세요. 카카오톡처럼 앱 안에서 열었다면 먼저
+            쓰고 있는 브라우저의 방법을 따라 해 주세요. 메신저 같은 앱 안에서 열었다면 먼저
             Chrome이나 Safari로 열어 주세요.
           </p>
           {guides.map(({ browser, steps, note }) => (

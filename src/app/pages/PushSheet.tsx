@@ -66,7 +66,7 @@ function guide(permission: 'blocked' | 'unsupported'): readonly string[] {
     ? ['알림은 iOS 16.4부터 받을 수 있어요. 기기를 업데이트해 주세요.']
     : [
         '이 브라우저는 알림을 지원하지 않아요.',
-        '카카오톡처럼 앱 안에서 열었다면 Chrome이나 Safari로 열어 주세요.',
+        '메신저 같은 앱 안에서 열었다면 Chrome이나 Safari로 열어 주세요.',
       ];
 }
 
