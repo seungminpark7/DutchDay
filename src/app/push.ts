@@ -52,12 +52,18 @@ const current = async (): Promise<PushSubscription | null> =>
 
 const isAllowed = (permission: NotificationPermission): boolean => permission === 'granted';
 
+/** 허용을 묻는다. 누른 직후에 불러야 한다. iOS 는 다른 일을 기다린 뒤에는 묻지 않는다. 안 되면 까닭을 돌려준다. */
+async function askPermission(): Promise<string | null> {
+  const permission = await Notification.requestPermission();
+  if (isAllowed(permission)) return null;
+  return permission === 'denied' ? PUSH_BLOCKED : NOT_ALLOWED;
+}
+
 /** 허용을 묻고 이 브라우저를 구독한다. 안 되면 화면에 보일 까닭을 돌려준다. */
 async function subscribe(publicKey: string): Promise<PushSubscription | string> {
   try {
-    // 누른 직후에 물어야 한다. iOS 는 다른 일을 기다린 뒤에는 묻지 않는다.
-    const permission = await Notification.requestPermission();
-    if (!isAllowed(permission)) return permission === 'denied' ? PUSH_BLOCKED : NOT_ALLOWED;
+    const refused = await askPermission();
+    if (refused !== null) return refused;
     if (!(await navigator.serviceWorker.getRegistration())) return NOT_READY;
     const { pushManager } = await navigator.serviceWorker.ready;
     const existing = await pushManager.getSubscription();
@@ -288,6 +294,37 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
     await forget(roomId).catch(() => {});
   };
 
+  /**
+   * 홈의 벨과 일괄 버튼이 쓴다. 누른 직후에 불러야 한다. 브라우저의 구독을 방들이 함께 쓰므로 한 번에
+   * 하나의 작업만 하며, 이미 하는 중이면 null 이다.
+   */
+  const setRooms = async (
+    targets: readonly PushTarget[],
+    on: boolean,
+  ): Promise<PushChange | null> => {
+    if (working.size > 0 || targets.length === 0) return null;
+    working = new Set(targets.map((target) => target.roomId));
+    changed();
+    try {
+      if (!on) return await each(targets, turnOff);
+      // 아는 공개키가 있으면 기다리지 않는다. iOS 는 누른 직후에만 허용을 묻는다.
+      const publicKey =
+        targets.find((target) => target.publicKey)?.publicKey ?? (await findKey(targets));
+      if (publicKey === undefined) {
+        return { failed: targets.length, message: '방을 확인하지 못했어요.' };
+      }
+      // 서버의 공개키는 하나라 구독 하나를 모든 방에 보낸다.
+      const subscription = await allow(publicKey);
+      if (typeof subscription === 'string') {
+        return { failed: targets.length, message: subscription };
+      }
+      return await each(targets, (room) => turnOn(room, subscription));
+    } finally {
+      working = new Set();
+      changed();
+    }
+  };
+
   return {
     isOn,
     subscribe: allow,
@@ -327,30 +364,33 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
       );
       return new Map(found.filter((entry) => entry !== null));
     },
-    /**
-     * 홈의 벨과 일괄 버튼이 쓴다. 누른 직후에 불러야 한다. 브라우저의 구독을 방들이 함께 쓰므로 한 번에
-     * 하나의 작업만 하며, 이미 하는 중이면 null 이다.
-     */
-    async setRooms(targets: readonly PushTarget[], on: boolean): Promise<PushChange | null> {
-      if (working.size > 0 || targets.length === 0) return null;
-      working = new Set(targets.map((target) => target.roomId));
-      changed();
+    setRooms,
+    /** 이 기기의 알림 허용만 묻는다. 방의 알림은 켜지 않는다. 안 되면 화면에 보일 까닭을 돌려준다. */
+    async allowDevice(): Promise<string | null> {
       try {
-        if (!on) return await each(targets, turnOff);
-        // 아는 공개키가 있으면 기다리지 않는다. iOS 는 누른 직후에만 허용을 묻는다.
-        const publicKey =
-          targets.find((target) => target.publicKey)?.publicKey ?? (await findKey(targets));
-        if (publicKey === undefined) {
-          return { failed: targets.length, message: '방을 확인하지 못했어요.' };
-        }
-        // 서버의 공개키는 하나라 구독 하나를 모든 방에 보낸다.
-        const subscription = await allow(publicKey);
-        if (typeof subscription === 'string') {
-          return { failed: targets.length, message: subscription };
-        }
-        return await each(targets, (room) => turnOn(room, subscription));
+        return await askPermission();
+      } catch {
+        return NOT_READY;
       } finally {
-        working = new Set();
+        changed();
+      }
+    },
+    /**
+     * 이 기기로 오는 알림을 모두 끈다. 서버에서 지우지 못한 방이 있어도 구독을 끝내므로 더 오지 않고,
+     * 서버는 다음 발송 때 410 을 받고 그 행을 지운다. 다른 작업을 하는 중이거나 끝내지 못했으면 false.
+     */
+    async turnOffDevice(on: readonly PushTarget[]): Promise<boolean> {
+      if (working.size > 0) return false;
+      await setRooms(on, false);
+      try {
+        const subscription = await current();
+        if (subscription !== null && !(await subscription.unsubscribe())) return false;
+        // 구독이 없으면 남은 표시도 뜻이 없다.
+        marks.clear();
+        return true;
+      } catch {
+        return false;
+      } finally {
         changed();
       }
     },

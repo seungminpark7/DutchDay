@@ -93,14 +93,15 @@ export const storedRoom = (page: Page, roomId: string) =>
 
 /**
  * 시트를 닫으면 history 를 한 칸 되돌린다. 끝나기 전에 다음 주소를 열면 그 이동이 끊기므로(ERR_ABORTED)
- * 다른 주소를 열기 전에 기다린다.
+ * 다른 주소를 열기 전에 기다린다. 시트를 연 채로 새로고침할 때는 열린 시트 수를 준다. 시트의 엔트리를 쌓는
+ * 순간에 새로고침이 겹치면 Chromium 이 지금 위치를 한 칸 앞으로 알아 이전 화면까지 되돌아간다.
  */
-export const sheetsSettled = (page: Page): Promise<void> =>
+export const sheetsSettled = (page: Page, open = 0): Promise<void> =>
   expect
     .poll(() =>
       page.evaluate(() => (history.state as { dutchdaySheet?: number } | null)?.dutchdaySheet ?? 0),
     )
-    .toBe(0);
+    .toBe(open);
 
 /**
  * 홈의 2필드(방 이름, 닉네임) 폼으로 방을 만든다. 첫 닉네임이 총무다.

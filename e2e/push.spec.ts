@@ -108,12 +108,12 @@ const fakeBrowserPush = (page: Page, answer: NotificationPermission) =>
     { answer, endpoint: ENDPOINT },
   );
 
-const entry = (page: Page) => page.getByRole('button', { name: /^알림 설정/ });
+const entry = (page: Page) => page.getByRole('button', { name: /^이 기기 알림 설정/ });
 const card = (page: Page) => page.getByRole('link', { name: /제주 여행/ });
 const bell = (page: Page) => page.getByRole('button', { name: /^제주 여행.* 알림$/ });
-const alertsSheet = (page: Page) => page.getByRole('dialog', { name: '알림 설정' });
+const alertsSheet = (page: Page) => page.getByRole('dialog', { name: '이 기기 알림 설정' });
 
-/** 벨과 지우기가 카드 오른쪽 끝에 8~12px 떨어져 붙어 있고, 둘 다 손가락으로 누를 만한지. */
+/** 벨과 지우기가 카드 오른쪽 끝에 붙어 있되 잘못 누르지 않게 떨어져 있고, 둘 다 손가락으로 누를 만한지. */
 async function expectBellApart(page: Page): Promise<void> {
   const left = await bell(page).first().boundingBox();
   const right = await page
@@ -124,7 +124,7 @@ async function expectBellApart(page: Page): Promise<void> {
   if (!left || !right || !panel) throw new Error('bell');
   const gap = right.x - (left.x + left.width);
   expect(gap).toBeGreaterThanOrEqual(7.5);
-  expect(gap).toBeLessThanOrEqual(12.5);
+  expect(gap).toBeLessThanOrEqual(28);
   const edge = panel.x + panel.width - (right.x + right.width);
   expect(edge).toBeGreaterThanOrEqual(0);
   expect(edge).toBeLessThanOrEqual(8);
@@ -133,6 +133,38 @@ async function expectBellApart(page: Page): Promise<void> {
   }
   expect(Math.abs(left.y - right.y)).toBeLessThan(2);
 }
+
+/** '최근 정산 방' 제목 줄의 글자와 아래 아이콘들의 오른쪽 끝. 글자는 버튼이 아니라 글자 자체를 잰다. */
+const columnEdges = (page: Page) =>
+  page.getByRole('heading', { name: '최근 정산 방' }).evaluate((title) => {
+    const middle = (box: DOMRect) => box.top + box.height / 2;
+    const textBox = (element: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getBoundingClientRect();
+    };
+    const buttons = [...title.parentElement!.querySelectorAll('button')];
+    const find = (name: string) => {
+      const button = buttons.find((item) => item.textContent?.startsWith(name));
+      return button ? textBox(button) : null;
+    };
+    const bulk = find('전체 켜기') ?? find('전체 끄기');
+    const removeAll = find('전체 삭제');
+    const icon = (row: Element, label: string) =>
+      row.querySelector(`button[aria-label$="${label}"] svg`)!.getBoundingClientRect().right;
+    return {
+      off: buttons.map((button) =>
+        Math.abs(middle(button.getBoundingClientRect()) - middle(title.getBoundingClientRect())),
+      ),
+      bulk: bulk!.right,
+      removeAll: removeAll?.right ?? null,
+      removeAllLeft: removeAll?.left ?? null,
+      rows: [...title.closest('section')!.querySelectorAll('li')].map((row) => ({
+        bell: icon(row, ' 알림'),
+        trash: icon(row, '지우기'),
+      })),
+    };
+  });
 
 /** 설정을 닫고, 화면을 새로 읽지 않고 앱 안에서 홈으로 간다. */
 async function leaveRoom(page: Page): Promise<void> {
@@ -246,7 +278,7 @@ test('방에서 켜고 돌아오면 벨이 켜져 있고, 벨을 한 번 눌러 
 
   await bell(page).click();
   await expect(bell(page)).toHaveAttribute('aria-pressed', 'false');
-  await expect(entry(page)).toHaveText('꺼짐');
+  await expect(entry(page)).toHaveText('허용됨');
   await bell(page).click();
   await expect(bell(page)).toHaveAttribute('aria-pressed', 'true');
   // 벨은 방으로 들어가지도 모달을 열지도 않는다.
@@ -264,43 +296,49 @@ test('방에서 켜고 돌아오면 벨이 켜져 있고, 벨을 한 번 눌러 
   expect(errors).toEqual([]);
 });
 
-test('헤더의 알림 버튼으로 전체 방의 알림을 켜고 끈다', async ({ page }) => {
+test('헤더의 알림 버튼은 이 기기의 알림만 허용하고 끈다', async ({ page }) => {
   await fakeBrowserPush(page, 'granted');
   const first = await createRoom(page);
   const second = await createRoom(page);
   const calls = await enableServer(page);
   await page.goto('/');
   await expect(bell(page)).toHaveCount(2);
+  await expect(entry(page)).toHaveText('미설정');
 
   await entry(page).click();
   const sheet = alertsSheet(page);
-  await expect(sheet).toContainText('전체 방 알림을 켤까요?');
-  await expect(sheet.getByRole('switch')).toHaveCount(0);
-  await expectCleanLayout(page, '일괄 켜기 모달');
-  await sheet.getByRole('button', { name: '전체 켜기' }).click();
+  await expect(sheet).toContainText('이 기기는 아직 알림을 허용하지 않았어요.');
+  await expect(sheet).not.toContainText('전체');
+  await expectCleanLayout(page, '이 기기 알림 · 미설정');
+  await sheet.getByRole('button', { name: '알림 허용' }).click();
+  await expect(sheet).toContainText('이 기기는 알림을 받을 수 있어요.');
+  await expectCleanLayout(page, '이 기기 알림 · 허용됨');
+  // 허용만 했을 뿐 방의 알림은 켜지 않는다.
+  expect(calls).toEqual([]);
+  await sheet.getByRole('button', { name: '닫기' }).click();
   await expect(sheet).toBeHidden();
-  await expect(entry(page)).toHaveText('켜짐');
-  await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'true');
-  await expect(bell(page).nth(1)).toHaveAttribute('aria-pressed', 'true');
   await sheetsSettled(page);
+  await expect(entry(page)).toHaveText('허용됨');
 
-  // 하나를 끄면 두 버튼이 함께 나온다.
-  await bell(page).nth(0).click();
-  await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'false');
+  for (const index of [0, 1]) {
+    await bell(page).nth(index).click();
+    await expect(bell(page).nth(index)).toHaveAttribute('aria-pressed', 'true');
+  }
+  await expect(entry(page)).toHaveText('켜짐');
   await entry(page).click();
-  await expect(sheet).toContainText('2개 방 중 1개 방의 알림이 켜져 있어요.');
-  await expect(sheet.getByRole('button', { name: '전체 켜기' })).toBeVisible();
-  await expectCleanLayout(page, '일괄 제어 모달');
-  await sheet.getByRole('button', { name: '전체 끄기' }).click();
+  await expect(sheet).toContainText('이 기기에서 알림을 받고 있어요.');
+  await expect(sheet).not.toContainText('전체');
+  await expectCleanLayout(page, '이 기기 알림 · 켜짐');
+  await sheet.getByRole('button', { name: '이 기기 알림 끄기' }).click();
   await expect(sheet).toBeHidden();
-  await expect(bell(page).nth(1)).toHaveAttribute('aria-pressed', 'false');
-  await expect(entry(page)).toHaveText('꺼짐');
-  const methods = calls.map(({ method }) => method);
-  expect(methods.filter((method) => method === 'POST')).toHaveLength(2);
-  expect(methods.filter((method) => method === 'DELETE')).toHaveLength(2);
-  expect(new Set(calls.map(({ hostKey }) => hostKey))).toEqual(
-    new Set([first.hostKey, second.hostKey]),
-  );
+  await expect(entry(page)).toHaveText('허용됨');
+  for (const index of [0, 1]) {
+    await expect(bell(page).nth(index)).toHaveAttribute('aria-pressed', 'false');
+  }
+  const keysOf = (method: string) =>
+    calls.filter((call) => call.method === method).map(({ hostKey }) => hostKey);
+  expect(keysOf('POST').sort()).toEqual([first.hostKey, second.hostKey].sort());
+  expect(keysOf('DELETE').sort()).toEqual([first.hostKey, second.hostKey].sort());
 });
 
 test('최근 정산 방 제목 줄에서 전체 방의 알림을 켜고 끈다', async ({ page }) => {
@@ -313,44 +351,47 @@ test('최근 정산 방 제목 줄에서 전체 방의 알림을 켜고 끈다',
   await expect(bell(page)).toHaveCount(2);
   const bulk = page.getByRole('button', { name: /^전체 (켜기|끄기), 총무인 방의 알림$/ });
 
-  // 기기 알림이 미설정이면 헤더의 버튼과 같은 시트로 이어진다.
+  // 기기 알림이 미설정이어도 시트를 거치지 않고, 켜면서 묻는다.
   await expect(entry(page)).toHaveText('미설정');
   await expect(bulk).toHaveText('전체 켜기');
   await bulk.click();
-  await alertsSheet(page).getByRole('button', { name: '전체 켜기' }).click();
-  await expect(alertsSheet(page)).toBeHidden();
-  await sheetsSettled(page);
   await expect(bulk).toHaveText('전체 끄기');
+  await expect(entry(page)).toHaveText('켜짐');
 
   await bulk.click();
   await expect(bulk).toHaveText('전체 켜기');
-  await expect(entry(page)).toHaveText('꺼짐');
+  await expect(entry(page)).toHaveText('허용됨');
   await bulk.click();
   await expect(bulk).toHaveText('전체 끄기');
   await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'true');
   await expect(bell(page).nth(1)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
-  // 좁은 화면에서도 제목과 한 줄이고, 오른쪽 끝이 아래의 지우기 아이콘과 맞는다.
-  for (const width of [360, 390]) {
+  // 좁은 화면에서도 제목과 한 줄이고, 두 버튼의 끝선이 아래의 벨·휴지통 아이콘과 맞는다.
+  for (const width of [360, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
-    const lines = await page.getByRole('heading', { name: '최근 정산 방' }).evaluate((title) => {
-      const middle = (element: Element) => {
-        const box = element.getBoundingClientRect();
-        return box.top + box.height / 2;
-      };
-      const buttons = [...title.parentElement!.querySelectorAll('button')];
-      const icon = title.closest('section')!.querySelector('li button[aria-label$="지우기"] svg')!;
-      return {
-        off: buttons.map((button) => Math.abs(middle(button) - middle(title))),
-        edge: buttons.at(-1)!.getBoundingClientRect().right - icon.getBoundingClientRect().right,
-      };
-    });
+    const lines = await columnEdges(page);
     expect(lines.off).toHaveLength(2);
     expect(Math.max(...lines.off)).toBeLessThan(2);
-    expect(Math.abs(lines.edge)).toBeLessThan(3);
+    expect(lines.rows).toHaveLength(2);
+    for (const row of lines.rows) {
+      expect(Math.abs(row.bell - lines.bulk)).toBeLessThan(1);
+      expect(Math.abs(row.trash - lines.removeAll!)).toBeLessThan(1);
+    }
+    expect(lines.bulk).toBeLessThan(lines.removeAllLeft!);
     await expectCleanLayout(page, `홈 · 전체 제어 ${width}px`);
   }
+
+  // 방이 하나라 '전체 삭제'가 없어도 '전체 켜기'는 벨 위에 있다.
+  await page
+    .getByRole('button', { name: /목록에서 지우기$/ })
+    .first()
+    .click();
+  await page.getByRole('button', { name: '목록에서 지우기', exact: true }).click();
+  await expect(bell(page)).toHaveCount(1);
+  const alone = await columnEdges(page);
+  expect(alone.removeAll).toBeNull();
+  expect(Math.abs(alone.rows[0]!.bell - alone.bulk)).toBeLessThan(1);
   expect(errors).toEqual([]);
 });
 

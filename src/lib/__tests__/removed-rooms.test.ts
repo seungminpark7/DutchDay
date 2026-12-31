@@ -34,7 +34,7 @@ describe('지운 방 보관함의 저장', () => {
   it('키와 제목, 지운 시각을 그대로 두고 저장하지 않기로 한 값은 버린다', () => {
     const { removed, backend } = setup();
     removed.put('local', { ...room('jeju'), memo: 'x' } as RemovedRoom);
-    expect(removed.list('local')).toEqual([room('jeju')]);
+    expect(removed.list('local')).toEqual([room('jeju', { firstVisitedAt: 1 })]);
     expect(backend.dump()).not.toContain('memo');
     // 계정의 것과 섞이지 않는다.
     expect(removed.list('account')).toEqual([]);

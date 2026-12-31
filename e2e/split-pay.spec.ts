@@ -1,4 +1,4 @@
-/** 분할 결제(정산 방, 빠른 정산, 방 이관), 최근 정산 방의 방문 날짜, 정산표 이미지의 잔액 0 문구. */
+/** 분할 결제(정산 방, 빠른 정산, 방 이관), 최근 정산 방의 처음 연 날짜, 정산표 이미지의 잔액 0 문구. */
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import {
@@ -165,7 +165,9 @@ test('빠른 정산: 분할 결제의 합계로 총액을 채우고, 고친 내�
   expect(errors).toEqual([]);
 });
 
-test('최근 정산 방: 방문 날짜를 적고, 이름과 날짜가 같으면 시각까지 적는다', async ({ page }) => {
+test('최근 정산 방: 처음 연 날짜를 적고, 이름과 날짜가 같으면 시각까지 적는다', async ({
+  page,
+}) => {
   await createRoom(page);
   await page.goto('/');
   const link = page.getByRole('link', { name: /^제주 여행/ });
@@ -173,10 +175,12 @@ test('최근 정산 방: 방문 날짜를 적고, 이름과 날짜가 같으면 
   await page.evaluate(() => {
     const key = 'dutchday:rooms:v1';
     const [room] = JSON.parse(localStorage.getItem(key) ?? '[]') as { roomId: string }[];
+    // 처음 연 때를 적기 전에 저장한 기록이다.
     const copy = (index: number, visitedAt: number) => ({
       ...room,
       roomId: `${index}${room?.roomId.slice(1)}`,
       visitedAt,
+      firstVisitedAt: undefined,
     });
     const rooms = [
       copy(1, Date.parse('2026-12-23T16:30:00+09:00')),
@@ -194,6 +198,31 @@ test('최근 정산 방: 방문 날짜를 적고, 이름과 날짜가 같으면 
     /^제주 여행(총무)?$/,
   ]);
   await expectCleanLayout(page, '홈 · 최근 정산 방');
+});
+
+test('최근 정산 방: 다시 들어가면 맨 위로 오되 적힌 날짜는 바뀌지 않는다', async ({ page }) => {
+  const { roomId } = await createRoom(page);
+  await createRoom(page);
+  await page.evaluate((id) => {
+    const key = 'dutchday:rooms:v1';
+    const list = JSON.parse(localStorage.getItem(key) ?? '[]') as {
+      roomId: string;
+      visitedAt: number;
+      firstVisitedAt?: number;
+    }[];
+    const old = list.find((room) => room.roomId === id)!;
+    old.visitedAt = Date.parse('2026-01-05T10:00:00+09:00');
+    delete old.firstVisitedAt;
+    localStorage.setItem(key, JSON.stringify(list));
+  }, roomId);
+  await page.goto('/');
+  const link = page.getByRole('link', { name: /^제주 여행/ });
+  await expect(link.nth(1)).toHaveText(/1월 5일/);
+  await link.nth(1).click();
+  await expect(page.getByRole('tablist')).toBeVisible();
+  await page.goto('/');
+  await expect(link.nth(0)).toHaveAttribute('href', new RegExp(roomId));
+  await expect(link.nth(0)).toHaveText(/1월 5일/);
 });
 
 test('정산표 이미지: 잔액 0 은 주고받을 돈 없음, 다 보낸 사람은 송금 완료', async ({ page }) => {

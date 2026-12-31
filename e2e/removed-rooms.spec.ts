@@ -137,6 +137,7 @@ for (const signedIn of [false, true]) {
     await openTrash(page, account);
     await expect(page.getByRole('button', { name: '되돌리기' })).toHaveCount(0);
     // 다시 열어도(로그인했으면 계정에서 받아도) 보관함에 남아 있다.
+    await sheetsSettled(page, 2);
     await page.reload();
     await expect(roomLink(page)).toHaveCount(0);
     let trash = await openTrash(page, account);

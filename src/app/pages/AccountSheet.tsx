@@ -548,7 +548,7 @@ function SignedIn({
           동기화
         </Button>
       </div>
-      {left.length > 0 && (
+      {left.length > 0 && !state.keepLocal && (
         <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
           <p className="text-sm">
             계정에 합치지 않은 {left.join(', ')} 항목이 이 기기에 있어요. 내 것일 때만 합쳐 주세요.
@@ -562,6 +562,20 @@ function SignedIn({
             }
           >
             계정에 합치기
+          </Button>
+          <Button
+            variant="plain"
+            disabled={busy}
+            onClick={(event) => {
+              // 누른 버튼이 사라져도 초점은 시트에 남아야 Esc 로 닫을 수 있다.
+              event.currentTarget
+                .closest<HTMLElement>('[role=dialog]')
+                ?.focus({ preventScroll: true });
+              account.declineMerge();
+              showToast('이 기기에만 그대로 둘게요. 합치려면 다시 로그인할 때 고를 수 있어요.');
+            }}
+          >
+            합치지 않기
           </Button>
         </div>
       )}
