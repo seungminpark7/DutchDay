@@ -16,7 +16,7 @@ import {
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-const GUIDE = '카메라나 카카오톡으로 찍고 금액을 입력해 주세요.';
+const GUIDE = '카메라로 찍고 금액을 입력해 주세요.';
 
 /** 지영(총무)이 30,000원을 내고, 민수가 지영에게 보낼 10,000원의 송금 시트를 연다. */
 async function openTransfer(page: Page, options?: { withBank: boolean }) {

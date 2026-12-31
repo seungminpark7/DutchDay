@@ -51,6 +51,7 @@ test('카카오톡 인앱에서는 외부 브라우저 배너를 보여 준다',
   await kakao.goto(`${inviteLink(room)}&host=${room.hostKey}`);
   const open = kakao.getByRole('link', { name: '다른 브라우저로 열기' });
   await expect(open).toBeVisible();
+  await expect(kakao.getByText('앱 안의 브라우저에서는 저장이 풀릴 수 있어요')).toBeVisible();
   const href = (await open.getAttribute('href')) ?? '';
   expect(href.startsWith('kakaotalk://web/openExternal?url=')).toBe(true);
   expect(decodeURIComponent(href)).toContain(`host=${room.hostKey}`);

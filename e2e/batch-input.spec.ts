@@ -89,6 +89,23 @@ async function pickPhotos(page: Page, scope: Page | Locator, count: number): Pro
 const card = (sheet: Locator, at: number): Locator =>
   sheet.getByRole('listitem', { name: `지출 ${at}`, exact: true });
 
+/** 1행은 금액, 2행은 넓은 내용과 96px 차수다. Tab(iOS 키패드의 ∨)도 이 순서로 옮긴다. */
+async function expectEntryRows(amount: Locator, title: Locator, round: Locator): Promise<void> {
+  const [first, left, right] = await Promise.all(
+    [amount, title, round].map(async (input) => (await input.boundingBox())!),
+  );
+  expect(first!.y + first!.height).toBeLessThanOrEqual(left!.y);
+  expect(Math.abs(left!.y - right!.y)).toBeLessThanOrEqual(1);
+  expect(left!.x + left!.width).toBeLessThanOrEqual(right!.x);
+  expect(Math.round(right!.width)).toBe(96);
+  expect(left!.width).toBeGreaterThan(right!.width);
+  await amount.focus();
+  await amount.press('Tab');
+  await expect(title).toBeFocused();
+  await title.press('Tab');
+  await expect(round).toBeFocused();
+}
+
 async function openAdd(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: '지출 추가' }).click();
   return page.getByRole('dialog', { name: '지출 추가' });
@@ -125,13 +142,20 @@ test('방: 영수증 여러 장을 차례로 읽어 고치고, 고른 것만 한
   await expect(card(sheet, 2).getByRole('alert')).toHaveText('금액을 입력해 주세요.');
   await expect(card(sheet, 3).getByRole('alert')).toHaveText('환율을 확인해 주세요.');
 
-  await card(sheet, 2).getByRole('textbox', { name: '금액', exact: true }).fill('12000');
-  await card(sheet, 2).getByRole('textbox', { name: '내용' }).fill('디저트 카페');
-  // Enter 로 차수 → 내용 → 금액으로 옮기고, 금액에서는 등록하지 않고 초점만 시트로 돌린다.
-  await card(sheet, 2).getByRole('textbox', { name: '차수' }).press('Enter');
-  await expect(card(sheet, 2).getByRole('textbox', { name: '내용' })).toBeFocused();
+  // 처음 걸린 건의 고칠 칸으로 데려간다.
+  const amount = card(sheet, 2).getByRole('textbox', { name: '금액', exact: true });
+  const title = card(sheet, 2).getByRole('textbox', { name: '내용' });
+  const round = card(sheet, 2).getByRole('textbox', { name: '차수' });
+  await expect(amount).toBeFocused();
+  await expect(amount).toBeInViewport({ ratio: 1 });
+  await expectEntryRows(amount, title, round);
+  await amount.fill('12000');
+  await title.fill('디저트 카페');
+  // Enter 로 금액 → 내용 → 차수로 옮기고, 차수에서는 등록하지 않고 초점만 시트로 돌린다.
+  await amount.press('Enter');
+  await expect(title).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(card(sheet, 2).getByRole('textbox', { name: '금액', exact: true })).toBeFocused();
+  await expect(round).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(sheet).toBeFocused();
   await card(sheet, 2)
@@ -143,6 +167,12 @@ test('방: 영수증 여러 장을 차례로 읽어 고치고, 고른 것만 한
     .getByRole('button', { name: '수진', exact: true })
     .click();
   await expect(card(sheet, 2)).toContainText('민수 결제 · 2명 (수진 빼고)');
+  // 외화 카드도 현지 금액이 먼저다.
+  await expectEntryRows(
+    card(sheet, 3).getByRole('textbox', { name: '현지 금액 (JPY)' }),
+    card(sheet, 3).getByRole('textbox', { name: '내용' }),
+    card(sheet, 3).getByRole('textbox', { name: '차수' }),
+  );
   await card(sheet, 3).getByRole('textbox', { name: /^환율/ }).fill('900');
   await expect(card(sheet, 3).getByText('27,000원').first()).toBeVisible();
   await sheet.getByRole('checkbox', { name: '편의점 등록' }).uncheck();
@@ -557,7 +587,13 @@ test('빠른 정산: 여러 건을 말해 하나를 빼고 넣는다. 한 건만
   await expect(card(sheet, 2)).toContainText('(친구 2 빼고)');
   await sheet.getByRole('checkbox', { name: '택시 등록' }).uncheck();
   await card(sheet, 2).getByRole('button', { name: '2차 · 카페 수정' }).click();
-  await card(sheet, 2).getByRole('textbox', { name: '차수' }).fill('후식');
+  const cafe = card(sheet, 2);
+  await expectEntryRows(
+    cafe.getByRole('textbox', { name: '금액' }),
+    cafe.getByRole('textbox', { name: '내용' }),
+    cafe.getByRole('textbox', { name: '차수' }),
+  );
+  await cafe.getByRole('textbox', { name: '차수' }).fill('후식');
   await expectCleanLayout(page, '빠른 정산 · 말한 여러 건');
   await sheet.getByRole('button', { name: '2건 한 번에 등록' }).click();
   await expect(page.getByRole('heading', { name: '지출 2건' })).toBeVisible();

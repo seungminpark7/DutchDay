@@ -27,7 +27,7 @@ const query = (name: string) => screen.queryByRole('button', { name });
 const tabs = () => screen.queryByRole('group', { name: 'QR 종류' });
 const code = (name: '토스' | '카카오페이') =>
   screen.queryByRole<HTMLImageElement>('img', { name: `${name} 송금 QR 코드` });
-const GUIDE = '카메라나 카카오톡으로 찍고 금액을 입력해 주세요.';
+const GUIDE = '카메라로 찍고 금액을 입력해 주세요.';
 
 const account = (bank = '국민'): TransferSheetView['accounts'][number] => ({
   member_id: HOST,

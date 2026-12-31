@@ -1,4 +1,7 @@
-/** 화면과 오류 안내에는 'Google API'로 적는다. 'Gemini'는 주석과 기술 식별자에만 쓴다. */
+/**
+ * 화면과 오류 안내에는 'Google API'로 적는다. 'Gemini'는 주석과 기술 식별자에만 쓴다.
+ * 특정 메신저의 이름(카톡, 카카오톡)도 적지 않는다. 카카오페이는 송금 수단의 이름이라 그대로 쓴다.
+ */
 import { readdirSync, readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
@@ -33,15 +36,32 @@ it('옛 이름을 가려낸다', () => {
   expect(textsOf('a.ts', 'f(`내 Gemini 키 ${1}`)').filter(isOldName)).toHaveLength(1);
 });
 
+const paths = readdirSync('src', { recursive: true, encoding: 'utf8' })
+  .map((path) => path.replaceAll('\\', '/'))
+  .filter((path) => /\.tsx?$/.test(path) && !path.includes('__tests__'));
+
 it('화면과 응답의 글자에 옛 이름(Gemini API)이 남아 있지 않다', () => {
-  const paths = readdirSync('src', { recursive: true, encoding: 'utf8' })
-    .map((path) => path.replaceAll('\\', '/'))
-    .filter((path) => /\.tsx?$/.test(path) && !path.includes('__tests__'));
   expect(paths).toContain('app/pages/AccountSheet.tsx');
   expect(paths).toContain('data/manual.ts');
   const found = paths.flatMap((path) =>
     textsOf(path, readFileSync(`src/${path}`, 'utf8'))
       .filter(isOldName)
+      .map((text) => `${path}: ${text.trim()}`),
+  );
+  expect(found).toEqual([]);
+});
+
+it('화면과 응답의 글자에 특정 메신저의 이름이 없다', () => {
+  // 매뉴얼은 원본 PPTX 와 함께 한 번에 맞춘다(docs/ROADMAP.md).
+  const screens = paths.filter((path) => path !== 'data/manual.ts');
+  expect(screens).toContain('app/pages/room/SettingsSheet.tsx');
+  const named = (text: string): boolean => /카톡|카카오톡|나와의 채팅/.test(text);
+  expect(textsOf('a.tsx', '/* 카톡 */ const a = <p>카카오톡으로</p>;').filter(named)).toHaveLength(
+    1,
+  );
+  const found = screens.flatMap((path) =>
+    textsOf(path, readFileSync(`src/${path}`, 'utf8'))
+      .filter(named)
       .map((text) => `${path}: ${text.trim()}`),
   );
   expect(found).toEqual([]);

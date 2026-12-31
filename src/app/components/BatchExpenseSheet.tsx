@@ -5,6 +5,7 @@
 import { ChevronDown, ChevronUp, ZoomIn } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import {
   batchBadges,
   batchItemTitle,
@@ -16,10 +17,11 @@ import {
 import type { AutoBatch, BatchItem } from '../../lib/expense-batch';
 import { amountOf, splitPayBlocked } from '../../lib/expense-form';
 import type { SheetForm } from '../../lib/expense-form';
+import type { FieldProblem } from '../../lib/form-field';
 import { NO_PAYERS, shortPayers } from '../../lib/payers';
 import { MAX_EXPENSES } from '../../lib/quick';
 import { ROUND_LABEL_MAX, TITLE_MAX } from '../../lib/text';
-import { focusField, focusNextOnEnter } from '../focus-next';
+import { focusField, focusNextOnEnter, focusProblem, problemField } from '../focus-next';
 import { ConfirmButton, ConfirmPanel } from './Confirm';
 import { ParticipantPicker } from './ParticipantPicker';
 import { PayerPicker } from './PayerPicker';
@@ -34,6 +36,18 @@ export interface BatchPerson {
 }
 
 export type ChangeForm = (patch: Partial<SheetForm>) => void;
+/** 금액 칸. 카드에서는 다음 칸(내용)이 있고, 원본 사진 시트에서는 혼자다. */
+type AmountField = (
+  form: SheetForm,
+  change: ChangeForm,
+  enterKeyHint: 'next' | 'done',
+) => ReactNode;
+/** '더 보기'가 펼쳐졌는지. 검증에 걸린 칸이 그 안에 있으면 시트가 펼친다. */
+export interface MoreToggle {
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}
+type MoreFields = (form: SheetForm, change: ChangeForm, toggle: MoreToggle) => ReactNode;
 type PoolField = (form: SheetForm, change: ChangeForm) => PoolChoice | undefined;
 
 /** 등록이 멈췄으면 그 까닭. id 는 멈춘 지출이다. */
@@ -64,6 +78,7 @@ function BatchCard({
   people,
   checked,
   open,
+  moreOpen,
   error,
   round,
   amountField,
@@ -71,6 +86,7 @@ function BatchCard({
   more,
   onCheck,
   onOpen,
+  onMore,
   onChange,
   onRemove,
   onPhoto,
@@ -80,14 +96,16 @@ function BatchCard({
   people: readonly BatchPerson[];
   checked: boolean;
   open: boolean;
+  moreOpen: boolean;
   error: string | undefined;
   /** 등록할 때 제목 앞에 붙을 차수. */
   round: string | undefined;
-  amountField: (form: SheetForm, change: ChangeForm) => ReactNode;
+  amountField: AmountField;
   pool: PoolField | undefined;
-  more: (form: SheetForm, change: ChangeForm) => ReactNode;
+  more: MoreFields;
   onCheck: (checked: boolean) => void;
   onOpen: () => void;
+  onMore: () => void;
   onChange: ChangeForm;
   onRemove: () => void;
   onPhoto: () => void;
@@ -191,29 +209,34 @@ function BatchCard({
       </div>
       {open && (
         <div className="flex flex-col gap-3 pt-1">
-          {/* 화면에 적힌 순서(차수 → 내용 → 금액)대로 옮기고 금액에서 키보드를 닫는다. 등록은 버튼으로만 한다. */}
+          {/*
+           * 한 건씩 적는 지출 입력과 같은 순서(금액 → 내용 → 차수)다. Enter 와 iOS 키패드의 ∨ 도 이대로 옮긴다.
+           * 등록은 버튼으로만 하므로 마지막 칸인 차수에서는 키보드만 닫는다.
+           */}
           <div className="contents" onKeyDown={focusNextOnEnter}>
+            {amountField(form, onChange, 'next')}
             <div className="flex gap-2">
-              <div className="w-24 shrink-0">
-                <TextInput
-                  label="차수"
-                  placeholder="1차"
-                  maxLength={ROUND_LABEL_MAX}
-                  value={form.roundLabel}
-                  enterKeyHint="next"
-                  onChange={(event) => onChange({ roundLabel: event.target.value })}
-                />
-              </div>
               <TextInput
                 label="내용"
+                data-field="title"
                 placeholder="저녁, 택시…"
                 maxLength={TITLE_MAX}
                 value={form.title}
                 enterKeyHint="next"
                 onChange={(event) => onChange({ title: event.target.value })}
               />
+              <div className="w-24 shrink-0">
+                <TextInput
+                  label="차수"
+                  data-field="roundLabel"
+                  placeholder="1차"
+                  maxLength={ROUND_LABEL_MAX}
+                  value={form.roundLabel}
+                  enterKeyHint="done"
+                  onChange={(event) => onChange({ roundLabel: event.target.value })}
+                />
+              </div>
             </div>
-            {amountField(form, onChange)}
           </div>
           <PayerPicker
             form={form}
@@ -231,7 +254,7 @@ function BatchCard({
             excludedIds={form.excludedIds}
             onChange={(excludedIds) => onChange({ excludedIds })}
           />
-          {more(form, onChange)}
+          {more(form, onChange, { open: moreOpen, onToggle: onMore })}
         </div>
       )}
     </li>
@@ -262,12 +285,12 @@ export function BatchExpenseSheet({
   /** 지금 등록할 수 없는 까닭. */
   blocked?: string | null;
   hint?: ReactNode;
-  amountField: (form: SheetForm, change: ChangeForm) => ReactNode;
+  amountField: AmountField;
   pool?: PoolField;
   /** 통화, 나누기 등 부르는 쪽마다 다른 칸. */
-  more: (form: SheetForm, change: ChangeForm) => ReactNode;
+  more: MoreFields;
   /** 지출 폼과 같은 검증. 문제가 없으면 null. */
-  check: (form: SheetForm) => string | null;
+  check: (form: SheetForm) => FieldProblem | null;
   /**
    * 고른 지출을 등록한다. 한 건이 끝날 때마다 onSaved 를 부르면 목록에서 빠진다. 다 끝났으면 null.
    * shouldStop 이 참이면 다음 건을 보내지 않는다.
@@ -285,6 +308,16 @@ export function BatchExpenseSheet({
   const [opened, setOpened] = useState<ReadonlySet<string>>(
     () => new Set(initial.filter(({ form }) => check(form) !== null).map(({ id }) => id)),
   );
+  /** '더 보기'를 펼친 건. 확인해야 할 환율과 직접 나눈 금액은 접어 두지 않는다. */
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () =>
+      new Set(
+        initial
+          .filter(({ form }) => form.currency !== '' || form.splitType === 'exact')
+          .map(({ id }) => id),
+      ),
+  );
+  const list = useRef<HTMLUListElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; of: number; before: number } | null>(
     null,
@@ -342,6 +375,25 @@ export function BatchExpenseSheet({
     setItems(rest);
   };
 
+  /** 까닭을 카드마다 보이고, 처음 걸린 건의 고칠 칸으로 데려간다. */
+  const reject = (problems: readonly { id: string; problem: FieldProblem }[]): void => {
+    const [first] = problems;
+    const at = first?.problem.at;
+    // 접어 둔 카드를 먼저 그린다. 키보드가 열리도록 누른 그 순간에 초점을 옮긴다.
+    flushSync(() => setOpened(new Set([...opened, ...problems.map(({ id }) => id)])));
+    if (first && at) {
+      const card = list.current?.children[items.findIndex(({ id }) => id === first.id)];
+      const root = card instanceof HTMLElement ? card : null;
+      if (!problemField(root, at)) {
+        flushSync(() => setExpanded((current) => toggle(current, first.id, true)));
+      }
+      focusProblem(root, at);
+    }
+    // 외화 칸은 초점을 잃을 때 값을 다듬으며 오류를 지운다. 초점을 옮긴 뒤에 적는다.
+    setErrors(Object.fromEntries(problems.map(({ id, problem }) => [id, problem.message])));
+    setError(`${problems.length}건에 확인할 것이 있어요. 고치거나 선택을 풀어 주세요.`);
+  };
+
   const register = async (): Promise<void> => {
     if (running.current || blocked !== null) return;
     if (selected.length === 0) return setError('등록할 지출을 골라 주세요.');
@@ -353,13 +405,10 @@ export function BatchExpenseSheet({
     // 하나라도 받을 수 없으면 아무것도 보내지 않는다.
     const problems = selected.flatMap(({ id, form }) => {
       const problem = check(form);
-      return problem === null ? [] : [[id, problem] as const];
+      return problem === null ? [] : [{ id, problem }];
     });
-    setErrors(Object.fromEntries(problems));
-    if (problems.length > 0) {
-      setOpened(new Set([...opened, ...problems.map(([id]) => id)]));
-      return setError(`${problems.length}건에 확인할 것이 있어요. 고치거나 선택을 풀어 주세요.`);
-    }
+    if (problems.length > 0) return reject(problems);
+    setErrors({});
     running.current = true;
     setError(null);
     let done = 0;
@@ -475,7 +524,7 @@ export function BatchExpenseSheet({
               제목 앞에 1차·2차 붙이기
             </label>
           )}
-          <ul aria-label="지출 초안" className="flex flex-col gap-3">
+          <ul ref={list} aria-label="지출 초안" className="flex flex-col gap-3">
             {items.map((item, index) => (
               <BatchCard
                 key={item.id}
@@ -484,6 +533,7 @@ export function BatchExpenseSheet({
                 people={people}
                 checked={!skipped.has(item.id)}
                 open={opened.has(item.id)}
+                moreOpen={expanded.has(item.id)}
                 error={errors[item.id]}
                 round={rounds.get(item.id)}
                 amountField={amountField}
@@ -494,6 +544,7 @@ export function BatchExpenseSheet({
                   setSkipped(toggle(skipped, item.id, !checked));
                 }}
                 onOpen={() => setOpened(toggle(opened, item.id, !opened.has(item.id)))}
+                onMore={() => setExpanded(toggle(expanded, item.id, !expanded.has(item.id)))}
                 onChange={(patch) => change(item.id, patch)}
                 onRemove={() => remove(item.id)}
                 onPhoto={() => setViewing(item.id)}
@@ -507,7 +558,7 @@ export function BatchExpenseSheet({
           photo={shown.photo}
           title={batchItemTitle(shown, viewed)}
           form={shown.form}
-          amountField={amountField}
+          amountField={(form, change) => amountField(form, change, 'done')}
           onChange={(patch) => change(shown.id, patch)}
           onClose={() => setViewing(null)}
         />
