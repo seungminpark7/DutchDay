@@ -65,6 +65,10 @@ export async function copyMessage(page: Page, opener: Locator): Promise<string> 
   return text;
 }
 
+/** 로그인하지 않은 사람의 계정 시트. 제목은 고른 탭('로그인' / '새 계정')을 따라 바뀐다. */
+export const signSheet = (page: Page): Locator =>
+  page.getByRole('dialog', { name: /^(로그인|새 계정)$/ });
+
 export interface Room {
   readonly roomId: string;
   readonly inviteKey: string;

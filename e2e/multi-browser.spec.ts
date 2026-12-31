@@ -90,9 +90,9 @@ test('방의 두 탭과 지출·송금·설정 시트', async ({ page, browser }
 
   await page.getByRole('button', { name: '민수 → 지영 받기 · QR' }).click();
   const pay = page.getByRole('dialog', { name: '민수 → 지영' });
-  await expect(pay.getByRole('link', { name: '토스로 송금' })).toBeVisible();
+  await expect(pay.getByRole('button', { name: '계좌번호 복사' })).toBeVisible();
   await expectCleanLayout(page, '송금 시트');
-  await pay.getByRole('button', { name: '송금했어요' }).click();
+  await pay.getByRole('button', { name: '받았어요' }).click();
   await expectCleanLayout(page, '송금 시트 · 확인 질문');
   await pay.getByRole('button', { name: '닫기', exact: true }).click();
 

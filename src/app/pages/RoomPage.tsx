@@ -8,6 +8,7 @@ import { buildRoomLink } from '../../lib/links';
 import { activeMembers, hostId } from '../../lib/room-view';
 import { CopyButton } from '../components/CopyButton';
 import { HomeLink } from '../components/HomeLink';
+import { ShareButton } from '../components/ShareButton';
 import { Toast } from '../components/Toast';
 import type { Notice } from '../components/Toast';
 import { Button, Card } from '../components/ui';
@@ -58,16 +59,16 @@ function KeyGuide({
   const { inviteKey, hostKey } = keys;
   if (hostKey === undefined) return null;
   const hostLink = buildRoomLink(appUrl(), { roomId, hostKey, ...(inviteKey && { inviteKey }) });
+  const inviteLink = inviteKey ? buildRoomLink(appUrl(), { roomId, inviteKey }) : null;
   if (save === 'saved' || save === 'saving') {
     return (
       <Card title={save === 'saved' ? '방이 만들어졌어요' : '계정에 저장하는 중…'}>
         <p>초대 링크를 친구에게 보내 함께 기록해 보세요. 총무 권한은 내 계정에 자동 저장돼요.</p>
-        {inviteKey && (
-          <CopyButton
-            variant="primary"
-            label="초대 링크 복사"
-            text={buildRoomLink(appUrl(), { roomId, inviteKey })}
-          />
+        {inviteLink && (
+          <>
+            <CopyButton variant="primary" label="초대 링크 복사" text={inviteLink} />
+            <ShareButton label="초대 링크 공유" url={inviteLink} />
+          </>
         )}
         <CopyButton label="총무 링크 복사 (백업용)" text={hostLink} />
         <Button variant="plain" onClick={onDone}>
@@ -82,8 +83,11 @@ function KeyGuide({
         총무 링크를 잃으면 총무 권한을 되찾을 수 없어요. 카톡 &lsquo;나와의 채팅&rsquo;에 붙여넣어
         두세요. 친구에게는 초대 링크만 보내세요.
       </p>
-      {inviteKey && (
-        <CopyButton label="초대 링크 복사" text={buildRoomLink(appUrl(), { roomId, inviteKey })} />
+      {inviteLink && (
+        <>
+          <CopyButton label="초대 링크 복사" text={inviteLink} />
+          <ShareButton label="초대 링크 공유" url={inviteLink} />
+        </>
       )}
       <CopyButton label="총무 링크 복사 (나만 보관)" text={hostLink} />
       <Button variant="plain" onClick={onDone}>

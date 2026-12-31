@@ -306,7 +306,9 @@ export function ResultCard({ draft, title }: { draft: QuickDraft; title: string 
           ))}
         </ul>
         <p className="pt-2 text-sm text-sub">
-          균등 분할에서 남는 1원은 정해진 순서의 사람이 더 내요. 반올림 잔액은 총무가 맡아요.
+          균등 분할에서 남는 1원은 정해진 순서의 사람이 더 내요.
+          {/* 고른 단위가 아니라 실제로 맞춘 단위로 본다. 1원 단위로 되돌렸으면 차액이 없다. */}
+          {rounding.appliedUnit > 1 && ' 끝자리 맞춤 차액은 총무가 맡아요.'}
         </p>
       </details>
       {usable && (

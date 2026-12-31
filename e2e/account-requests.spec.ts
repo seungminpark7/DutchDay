@@ -18,6 +18,7 @@ import {
   storageDump,
   VERSION_HEADER,
   watchErrors,
+  signSheet,
 } from './helpers';
 import type { Room } from './helpers';
 
@@ -67,7 +68,7 @@ async function saveOnDevice(page: Page): Promise<void> {
 async function saveInAccount(page: Page, username: string): Promise<void> {
   await page.goto('/');
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  const sign = page.getByRole('dialog', { name: '로그인' });
+  const sign = signSheet(page);
   await sign.getByRole('button', { name: '새 계정', exact: true }).click();
   await sign.getByLabel('아이디').fill(username);
   await sign.getByLabel('비밀번호', { exact: true }).fill('e2e-password');

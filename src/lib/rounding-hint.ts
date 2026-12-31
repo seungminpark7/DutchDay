@@ -10,14 +10,17 @@ const EXAMPLES: Record<CoarseUnit, readonly [string, string]> = {
   1000: ['1,500', '2,000'],
 };
 
-/** 내림·올림은 지출이 아니라 최종 순잔액에 적용되므로 받는 쪽과 보내는 쪽을 함께 말한다. */
+/**
+ * 내림·올림은 지출이 아니라 총무를 뺀 사람들의 최종 순잔액에 적용되고, 남는 차액은 총무가 맡는다
+ * (docs/RULES.md §5, §5.1). 그래서 총무 외의 받는 쪽과 보내는 쪽, 총무를 함께 말한다.
+ */
 export function roundingHint(unit: RoundingUnit, mode: RoundingMode): string {
   if (unit === 1) return '1원 단위에서는 끝자리 맞춤 없이 정확히 나눠요.';
   if (mode === 'floor') {
-    return `${unit}원 미만 자투리를 내려요. 받을 돈은 줄고 보낼 돈은 조금 늘어날 수 있어요.`;
+    return `${unit}원 미만 자투리를 내려요. 총무 외에는 받을 돈이 줄고 보낼 돈이 늘 수 있고, 차액은 총무가 맡아요.`;
   }
   if (mode === 'ceil') {
-    return `${unit}원 미만 자투리를 올려요. 받을 돈은 늘고 보낼 돈은 조금 줄어들 수 있어요.`;
+    return `${unit}원 미만 자투리를 올려요. 총무 외에는 받을 돈이 늘고 보낼 돈이 줄 수 있고, 차액은 총무가 맡아요.`;
   }
   const [before, after] = EXAMPLES[unit];
   return `가장 가까운 ${unit}원 단위로 맞춰요. (예: ${before}원 → ${after}원)`;

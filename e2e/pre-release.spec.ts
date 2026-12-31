@@ -9,8 +9,11 @@ import {
   createRoom,
   expenseRow,
   openTab,
+  comeBack,
   confirmIn,
+  joinRoom,
   lockRoom,
+  newPhone,
 } from './helpers';
 import type { Room } from './helpers';
 
@@ -21,30 +24,37 @@ async function lock(page: Page): Promise<void> {
 const balance = (page: Page, name: string) =>
   page.getByRole('listitem', { name: `${name} 잔액`, exact: true });
 
-/** 송금 시트에서 '송금했어요' 까지 누른다. */
-async function askSent(page: Page, line: string) {
-  await page.getByRole('button', { name: `${line} 받기 · QR` }).click();
+/** 송금 시트를 열어 금액을 묻는 데까지 누른다. 참여자는 보낸 것을, 총무는 받은 것을 적는다. */
+async function ask(page: Page, line: string, opener: '송금하기' | '받기 · QR') {
+  await page.getByRole('button', { name: `${line} ${opener}` }).click();
   const sheet = page.getByRole('dialog', { name: line });
-  await sheet.getByRole('button', { name: '송금했어요' }).click();
-  return sheet;
+  const receiving = opener === '받기 · QR';
+  await sheet.getByRole('button', { name: receiving ? '받았어요' : '송금했어요' }).click();
+  return {
+    sheet,
+    amount: sheet.getByRole('textbox', { name: receiving ? '받은 금액' : '보낸 금액' }),
+    record: sheet.getByRole('button', { name: receiving ? '네, 받았어요' : '네, 보냈어요' }),
+  };
 }
 
-test('확정 → 나눠 보내기 → 받음 확인 → 새로고침: 전체 잔액·내 몫·개인 메시지가 0원이 된다', async ({
+test('확정 → 나눠 보내기 → 받음 확인 → 총무가 받은 돈 기록 → 새로고침: 전체 잔액·내 몫·개인 메시지가 0원이 된다', async ({
   page,
+  browser,
   context,
   browserName,
 }) => {
   await allowClipboard(context, browserName);
-  await createRoom(page, ['지영', '민수']);
+  const room = await createRoom(page, ['지영', '민수']);
   await addExpense(page, '20000', '저녁');
   await lock(page);
   await openTab(page, '정산 현황');
   await expect(balance(page, '민수')).toContainText('보낼 돈 10,000원');
 
   // 기본값은 남은 전액이고, 그보다 많이는 적을 수 없다.
-  let sheet = await askSent(page, '민수 → 지영');
-  const amount = sheet.getByRole('textbox', { name: '보낸 금액' });
-  const record = sheet.getByRole('button', { name: '네, 보냈어요' });
+  const [phone, guest] = await newPhone(browser);
+  await joinRoom(guest, room, '민수');
+  await openTab(guest, '정산 현황');
+  const { sheet, amount, record } = await ask(guest, '민수 → 지영', '송금하기');
   await expect(amount).toHaveValue('10,000');
   await amount.fill('10001');
   await expect(sheet.getByRole('alert')).toContainText('남은 금액 10,000원까지만');
@@ -54,6 +64,8 @@ test('확정 → 나눠 보내기 → 받음 확인 → 새로고침: 전체 잔
   await amount.fill('4000');
   await record.click();
   await expect(sheet).toBeHidden();
+  await phone.close();
+  await comeBack(page);
   const line = page.getByRole('listitem', { name: '민수 → 지영', exact: true });
   await expect(line).toContainText('확인 대기 4,000원 · 남은 금액 6,000원');
   // 확인 전이라 잔액은 그대로지만, 이미 적은 송금이 있다는 것을 함께 보여 준다.
@@ -63,11 +75,12 @@ test('확정 → 나눠 보내기 → 받음 확인 → 새로고침: 전체 잔
   await expect(balance(page, '민수')).toContainText('보낼 돈 6,000원');
   await expect(balance(page, '지영')).toContainText('받을 돈 6,000원');
 
-  sheet = await askSent(page, '민수 → 지영');
-  await expect(amount).toHaveValue('6,000');
-  await record.click();
-  await expect(sheet).toBeHidden();
-  await page.getByRole('button', { name: '받음 확인' }).click();
+  // 총무가 직접 적은 받은 돈은 바로 확인 완료다.
+  const rest = await ask(page, '민수 → 지영', '받기 · QR');
+  await expect(rest.amount).toHaveValue('6,000');
+  await rest.record.click();
+  await expect(rest.sheet).toBeHidden();
+  await expect(page.getByRole('button', { name: '받음 확인' })).toHaveCount(0);
   await expect(page.getByLabel('송금 현황')).toContainText('남은 금액0원');
 
   await page.reload();

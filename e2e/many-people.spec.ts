@@ -10,6 +10,7 @@ import {
   expectSwitchesApart,
   openTab,
   watchErrors,
+  signSheet,
 } from './helpers';
 
 test.use({ viewport: { width: 390, height: 844 } });
@@ -251,7 +252,7 @@ test('29명 방: 송금 순서, 전달 메시지 토글 한곳, 새 방 기본 �
   const username = `g${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(0, 20);
   await page.goto('/');
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  const sign = page.getByRole('dialog', { name: '로그인' });
+  const sign = signSheet(page);
   await sign.getByRole('button', { name: '새 계정', exact: true }).click();
   await sign.getByLabel('아이디').fill(username);
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');

@@ -17,6 +17,7 @@ import { AmountInput } from '../../components/AmountInput';
 import { ParticipantPicker } from '../../components/ParticipantPicker';
 import { PayerPicker } from '../../components/PayerPicker';
 import { Button, Card, ErrorText, TextInput } from '../../components/ui';
+import { focusField } from '../../focus-next';
 import { useAutoFill } from '../../hooks';
 import { api, ownGeminiKey } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
@@ -56,6 +57,7 @@ export function ExpenseFormCard() {
 
   // 지출 목록의 '수정'은 화면 밖 위쪽의 입력 칸을 채우므로 그곳으로 데려간다.
   const card = useRef<HTMLElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (form.editingId) card.current?.scrollIntoView?.({ block: 'start' });
   }, [form.editingId]);
@@ -123,10 +125,12 @@ export function ExpenseFormCard() {
           />
         </div>
         <TextInput
+          ref={titleInput}
           label="내용"
           placeholder="저녁, 택시…"
           maxLength={TITLE_MAX}
           value={form.title}
+          enterKeyHint="done"
           onChange={(event) => change({ title: event.target.value })}
           onKeyDown={submitOnEnter}
         />
@@ -135,8 +139,9 @@ export function ExpenseFormCard() {
         large
         label="금액"
         value={form.amount}
+        enterKeyHint="next"
         onChange={(amount) => change({ amount, amountFromPayers: false })}
-        onEnter={submit}
+        onEnter={() => focusField(titleInput.current)}
       />
       <PayerPicker
         form={form}

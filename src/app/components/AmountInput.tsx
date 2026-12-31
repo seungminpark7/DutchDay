@@ -13,6 +13,7 @@ export function AmountInput({
   onChange,
   onEnter,
   onMinus,
+  enterKeyHint = 'done',
   large = false,
   autoFocus = false,
 }: {
@@ -24,6 +25,8 @@ export function AmountInput({
   onEnter?: () => void;
   /** '-' 를 적었을 때. 값에는 들어가지 않는다. */
   onMinus?: () => void;
+  /** 모바일 키보드의 Enter 글자. onEnter 가 다음 칸으로 옮기면 'next' 로 둔다. */
+  enterKeyHint?: 'done' | 'next';
   large?: boolean;
   autoFocus?: boolean;
 }) {
@@ -41,7 +44,7 @@ export function AmountInput({
             aria-label={ariaLabel}
             aria-describedby={spoken === '' ? undefined : hintId}
             autoComplete="off"
-            enterKeyHint="done"
+            enterKeyHint={enterKeyHint}
             placeholder="0"
             value={value}
             // 오른쪽 정렬에서는 커서가 플레이스홀더의 끝 위에 그려진다. 큰 칸은 '0' 뒤에 커서 자리를 남긴다.

@@ -42,8 +42,11 @@ const kakao = (link = KAKAO, updatedAt: number | null = null) => ({
   updated_at: updatedAt,
 });
 
-/** 민수가 지영(총무)에게 보내는 송금 시트를 연다. */
-const open = async (pay: Pick<TransferSheetView, 'accounts' | 'kakaopay'>) => {
+/** 민수가 지영(총무)에게 보내는 송금 시트를 연다. 기본은 받을 총무의 화면이고, guest 면 보내는 민수다. */
+const open = async (
+  pay: Pick<TransferSheetView, 'accounts' | 'kakaopay'>,
+  { guest = false } = {},
+) => {
   const view = sampleView();
   vi.spyOn(api, 'getTransferSheet').mockResolvedValue({
     ...pay,
@@ -55,10 +58,10 @@ const open = async (pay: Pick<TransferSheetView, 'accounts' | 'kakaopay'>) => {
   const session: RoomSession = {
     roomId: view.room.room_id,
     view,
-    keys: { hostKey: 'h', inviteKey: 'i' },
-    isHost: true,
+    keys: { inviteKey: 'i', ...(!guest && { hostKey: 'h' }) },
+    isHost: !guest,
     handingOver: false,
-    me: HOST,
+    me: guest ? AMY : HOST,
     keepMe: vi.fn(),
     refresh: vi.fn(() => Promise.resolve(view)),
     reload: vi.fn(),
@@ -66,7 +69,7 @@ const open = async (pay: Pick<TransferSheetView, 'accounts' | 'kakaopay'>) => {
   render(
     <TransferSheet session={session} from={AMY} to={HOST} onClose={vi.fn()} onNotice={vi.fn()} />,
   );
-  await screen.findByRole('button', { name: '송금했어요' });
+  await screen.findByRole('button', { name: guest ? '송금했어요' : '받았어요' });
   const amount = view.settlement.transfers[0]!.remaining_krw;
   return { amount, toss: tossUrl('국민', FAKE_ACCOUNT, amount)! };
 };
@@ -103,8 +106,11 @@ describe('송금 시트의 QR', () => {
     expect(query('카카오페이')).toBeNull();
   });
 
-  it('카카오페이 링크만 있어도 QR 을 띄운다', async () => {
-    await open({ accounts: [], kakaopay: [kakao()] });
+  it.each([
+    ['받을 총무', false],
+    ['보내는 사람', true],
+  ])('카카오페이 링크만 있어도 QR 을 띄운다: %s', async (_who, guest) => {
+    await open({ accounts: [], kakaopay: [kakao()] }, { guest });
     click('QR 보여주기');
     expect(code('카카오페이')?.src).toBe(qrImage(KAKAO).url);
     expect(code('토스')).toBeNull();
@@ -122,7 +128,7 @@ describe('송금 시트의 QR', () => {
   it.each(['토스증권', '산업', '산림조합'])(
     '토스를 지원하지 않는 %s 계좌는 토스 버튼 없이 복사만 준다',
     async (bank) => {
-      await open({ accounts: [account(bank)], kakaopay: [] });
+      await open({ accounts: [account(bank)], kakaopay: [] }, { guest: true });
       expect(screen.queryByRole('link', { name: '토스로 송금' })).toBeNull();
       expect(query('QR 보여주기')).toBeNull();
       expect(query('계좌번호 복사')).toBeTruthy();
