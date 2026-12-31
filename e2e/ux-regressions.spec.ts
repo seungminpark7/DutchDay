@@ -51,7 +51,7 @@ test('좁은 화면에서도 금액은 숫자 중간에서 줄이 바뀌지 않�
   await expectWholeAmounts(page);
   await send.click();
   const sheet = page.getByRole('dialog', { name: '민수 → 지영' });
-  await sheet.getByRole('button', { name: '송금했어요' }).click();
+  await sheet.getByRole('button', { name: '받았어요' }).click();
   await expectWholeAmounts(page);
 });
 
@@ -132,8 +132,8 @@ test('화면을 내린 채 한 일의 안내는 화면 위에 남는다', async 
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await send.click();
   const sheet = page.getByRole('dialog', { name: '민수 → 지영' });
-  await sheet.getByRole('button', { name: '송금했어요' }).click();
-  await sheet.getByRole('button', { name: '네, 보냈어요' }).click();
+  await sheet.getByRole('button', { name: '받았어요' }).click();
+  await sheet.getByRole('button', { name: '네, 받았어요' }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByRole('status').filter({ hasText: '기록' })).toBeInViewport();
 });

@@ -21,6 +21,7 @@ import { ConfirmButton } from '../../components/Confirm';
 import { CopyButton } from '../../components/CopyButton';
 import { MyAccountCheckbox } from '../../components/MyAccountCheckbox';
 import { RoundingHint } from '../../components/RoundingHint';
+import { ShareButton } from '../../components/ShareButton';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, Segmented, Switch, TextInput } from '../../components/ui';
 import { useAccount, useMainAccount, useRoomSave } from '../../hooks';
@@ -118,6 +119,7 @@ function RoomForm({
         />
         <Segmented
           label="금액 맞춤 방식"
+          disabled={unit === 1}
           value={mode}
           options={[
             { value: 'nearest', label: '반올림' },
@@ -182,6 +184,7 @@ function LinkSection({ session }: { session: RoomSession }) {
   const unfinished = reissues.get(roomId) !== undefined;
   const save = useRoomSave(roomId);
   const inAccount = save === 'saved' || save === 'saving';
+  const inviteLink = inviteKey ? buildRoomLink(appUrl(), { roomId, inviteKey }) : null;
 
   const reissue = async (target: ReissueTarget): Promise<void> => {
     if (running.current) return;
@@ -207,8 +210,11 @@ function LinkSection({ session }: { session: RoomSession }) {
 
   return (
     <>
-      {inviteKey && (
-        <CopyButton label="초대 링크 복사" text={buildRoomLink(appUrl(), { roomId, inviteKey })} />
+      {inviteLink && (
+        <>
+          <CopyButton label="초대 링크 복사" text={inviteLink} />
+          <ShareButton label="초대 링크 공유" url={inviteLink} />
+        </>
       )}
       {isHost && hostKey && (
         <>

@@ -6,7 +6,7 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { confirmIn, openSettings, openTab, sheetsSettled } from '../helpers';
+import { confirmIn, openSettings, openTab, sheetsSettled, signSheet } from '../helpers';
 
 const OUT = '.wrangler/manual';
 const ROOM = '제주 여행 매뉴얼 예시';
@@ -139,7 +139,7 @@ test('매뉴얼 그림', async ({ page, context }) => {
   ]);
 
   await button('로그인').click();
-  const sign = page.getByRole('dialog', { name: '로그인' });
+  const sign = signSheet(page);
   await button('새 계정', sign).click();
   await sign.getByLabel('아이디').fill('jiyoung');
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
@@ -314,7 +314,7 @@ test('매뉴얼 그림', async ({ page, context }) => {
   await shoot(page, 'transfer', [
     [transfer.getByRole('heading', { name: '민수 → 지영' }), transfer.getByText('7,500원')],
     button('금액 복사', transfer),
-    button('송금했어요', transfer),
+    button('받았어요', transfer),
   ]);
   await close(transfer);
   await sheetsSettled(page);

@@ -62,6 +62,7 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
       />
       <Segmented
         label="금액 맞춤 방식"
+        disabled={value.roundingUnit === 1}
         value={value.roundingMode}
         options={[
           { value: 'nearest', label: '반올림' },

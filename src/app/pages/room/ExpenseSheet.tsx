@@ -35,6 +35,7 @@ import { ParticipantPicker } from '../../components/ParticipantPicker';
 import { PayerPicker } from '../../components/PayerPicker';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, TextInput } from '../../components/ui';
+import { focusField } from '../../focus-next';
 import { useAutoFill } from '../../hooks';
 import { api, ownGeminiKey, storage } from '../../services';
 import { AutoFill, FilledBanner } from './AutoFill';
@@ -94,6 +95,7 @@ export function ExpenseSheet({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  const titleInput = useRef<HTMLInputElement>(null);
   /** 사진 여러 장을 읽는 중. 저장하면 시트가 닫혀 읽은 것을 잃으므로 그동안 막는다. */
   const [scanning, setScanning] = useState(false);
   /** 금액에 '-' 를 적었다. 환불은 따로 켜야 한다. */
@@ -270,6 +272,7 @@ export function ExpenseSheet({
     );
   };
 
+  const focusTitle = (): void => focusField(titleInput.current);
   const submitOnEnter = (event: KeyboardEvent): void => {
     if (isSubmitEnter(event.nativeEvent)) submit();
   };
@@ -341,12 +344,13 @@ export function ExpenseSheet({
           autoFocus={isNew}
           label="금액"
           value={form.amount}
+          enterKeyHint="next"
           onChange={(amount) => change({ amount, amountFromPayers: false })}
-          onEnter={submit}
+          onEnter={focusTitle}
           onMinus={askRefund}
         />
       ) : (
-        <ForeignAmount form={form} change={change} onMinus={askRefund} onKeyDown={submitOnEnter} />
+        <ForeignAmount form={form} change={change} onMinus={askRefund} onEnter={focusTitle} />
       )}
       {minus && (
         <p role="status" className="text-sm font-semibold text-accent">
@@ -354,6 +358,7 @@ export function ExpenseSheet({
         </p>
       )}
       <TextInput
+        ref={titleInput}
         label="내용"
         placeholder="저녁, 택시…"
         maxLength={TITLE_MAX}

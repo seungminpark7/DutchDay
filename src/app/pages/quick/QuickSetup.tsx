@@ -11,6 +11,7 @@ import { DEFAULT_MY_NAME } from '../../../lib/quick';
 import { NAME_MAX } from '../../../lib/text';
 import { PeoplePicker } from '../../components/PeoplePicker';
 import { Button, Card, ErrorText, TextInput } from '../../components/ui';
+import { focusNextOnEnter } from '../../focus-next';
 import { useQuickStore } from '../../stores/useQuickStore';
 import { HeadcountStepper } from './HeadcountStepper';
 
@@ -55,28 +56,31 @@ export function QuickSetup({ onDone }: { onDone: () => void }) {
   return (
     <Card title="이름을 넣어 주세요">
       {stepper}
-      <TextInput
-        label="내 닉네임 (총무)"
-        maxLength={NAME_MAX}
-        value={myName}
-        onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => setMyName(event.target.value)}
-      />
-      {slots.map((slot, index) => (
+      <div className="flex flex-col gap-3" onKeyDown={focusNextOnEnter}>
         <TextInput
-          key={index}
-          label={`친구 ${index + 1} 이름`}
-          placeholder={`친구 ${index + 1}`}
+          label="내 닉네임 (총무)"
           maxLength={NAME_MAX}
-          value={slot}
+          value={myName}
           enterKeyHint="next"
-          onChange={(event) => {
-            setError(null);
-            const value = event.target.value;
-            setNames(slots.map((name, other) => (other === index ? value : name)));
-          }}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setMyName(event.target.value)}
         />
-      ))}
+        {slots.map((slot, index) => (
+          <TextInput
+            key={index}
+            label={`친구 ${index + 1} 이름`}
+            placeholder={`친구 ${index + 1}`}
+            maxLength={NAME_MAX}
+            value={slot}
+            enterKeyHint={index === slots.length - 1 ? 'done' : 'next'}
+            onChange={(event) => {
+              setError(null);
+              const value = event.target.value;
+              setNames(slots.map((name, other) => (other === index ? value : name)));
+            }}
+          />
+        ))}
+      </div>
       <PeoplePicker
         current={[myName, ...slots].map((name) => name.trim()).filter(Boolean)}
         onPick={(picked) => {

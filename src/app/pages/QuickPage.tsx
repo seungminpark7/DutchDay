@@ -80,6 +80,7 @@ export function QuickPage() {
               />
               <Segmented
                 label="금액 맞춤 방식"
+                disabled={draft.roundingUnit === 1}
                 value={draft.roundingMode}
                 options={[
                   { value: 'nearest', label: '반올림' },

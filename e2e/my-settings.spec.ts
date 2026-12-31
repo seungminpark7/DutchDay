@@ -14,6 +14,7 @@ import {
   storedRoom,
   VERSION_HEADER,
   watchErrors,
+  signSheet,
 } from './helpers';
 
 test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 새 방과 빠른 정산에 적용된다', async ({
@@ -23,7 +24,7 @@ test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 �
   const username = `u${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(0, 20);
   await page.goto('/');
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  const sign = page.getByRole('dialog', { name: '로그인' });
+  const sign = signSheet(page);
   await sign.getByRole('button', { name: '새 계정', exact: true }).click();
   await sign.getByLabel('아이디').fill(username);
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
@@ -125,7 +126,7 @@ async function signUp(page: Page, prefix: string): Promise<() => Promise<void>> 
   );
   await page.goto('/');
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  const sign = page.getByRole('dialog', { name: '로그인' });
+  const sign = signSheet(page);
   await sign.getByRole('button', { name: '새 계정', exact: true }).click();
   await sign.getByLabel('아이디').fill(username);
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
@@ -249,7 +250,7 @@ test('내 기본 이름: 저장하면 새 방의 총무와 빠른 정산의 첫 
   await page.goto('/');
   const username = `n${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(0, 20);
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  const sign = page.getByRole('dialog', { name: '로그인' });
+  const sign = signSheet(page);
   await sign.getByRole('button', { name: '새 계정', exact: true }).click();
   await sign.getByLabel('아이디').fill(username);
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');

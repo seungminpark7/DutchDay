@@ -17,6 +17,7 @@ import {
   watchErrors,
   allowClipboard,
   copyMessage,
+  signSheet,
 } from './helpers';
 
 /** 390px 휴대폰에서 시트까지 잘리지 않는지 본다. */
@@ -116,7 +117,9 @@ test('송금 화면: QR 보여주기로 바꾸면 토스 송금 주소가 담긴
   await roomWithExpense(page);
   await page.getByRole('button', { name: '민수 → 지영 받기 · QR' }).click();
   const sheet = page.getByRole('dialog', { name: '민수 → 지영' });
-  await expect(sheet.getByRole('link', { name: '토스로 송금' })).toBeVisible();
+  // 받을 총무의 화면에는 보내는 버튼이 없다.
+  await expect(sheet.getByRole('button', { name: '계좌번호 복사' })).toBeVisible();
+  await expect(sheet.getByRole('link', { name: '토스로 송금' })).toHaveCount(0);
   await sheet.getByRole('button', { name: 'QR 보여주기' }).click();
   const code = sheet.getByRole('img', { name: '토스 송금 QR 코드' });
   await expect(code).toBeVisible();
@@ -128,8 +131,9 @@ test('송금 화면: QR 보여주기로 바꾸면 토스 송금 주소가 담긴
   await expect(sheet.getByRole('link', { name: '토스로 송금' })).toHaveCount(0);
   expect(await scan(code)).toBe(tossUrl('국민', FAKE_ACCOUNT, 10_000));
   await expectCleanLayout(page, '송금 시트 · QR');
-  await sheet.getByRole('button', { name: '송금 · 복사' }).click();
-  await expect(sheet.getByRole('link', { name: '토스로 송금' })).toBeVisible();
+  await sheet.getByRole('button', { name: '계좌 · 복사' }).click();
+  await expect(code).toHaveCount(0);
+  await expect(sheet.getByRole('button', { name: '계좌번호 복사' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -286,15 +290,18 @@ test('빠른 정산: 저장한 계좌가 있으면 QR 을 보여 주고, 표와 
 test('로그인 시트의 문구를 정돈했고, 8자 안내는 새 계정에만 있다', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  const sheet = page.getByRole('dialog', { name: '로그인', exact: true });
+  const sheet = signSheet(page);
   await expect(sheet.getByRole('heading', { name: '로그인', exact: true })).toBeVisible();
+  await expect(sheet.getByText('8자 이상', { exact: false })).toHaveCount(0);
   await expect(sheet).toContainText('로그인하면 다른 기기에서도 방·계좌·참여자가 이어져요.');
   await expect(sheet.getByRole('group', { name: '로그인 방법' })).toBeVisible();
   await expect(sheet.getByText('로그인 방법', { exact: true })).toHaveCount(0);
   const password = sheet.getByLabel('비밀번호', { exact: true });
   await expect(password).toHaveAttribute('placeholder', '비밀번호 입력');
   await sheet.getByRole('button', { name: '새 계정', exact: true }).click();
+  await expect(sheet.getByRole('heading', { name: '새 계정', exact: true })).toBeVisible();
   await expect(password).toHaveAttribute('placeholder', '8자 이상');
+  await expect(password).toHaveAccessibleDescription(/^8자 이상으로 정해 주세요/);
   await expectCleanLayout(page, '로그인 시트');
 });
 

@@ -3,14 +3,17 @@
  * 비밀번호와 복구 코드는 컴포넌트 상태에만 둔다.
  */
 import { ChevronRight } from 'lucide-react';
-import { useRef, useState } from 'react';
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { useId, useRef, useState } from 'react';
+import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from 'react';
 import {
   isNewUsername,
+  NEW_PASSWORD_HINT,
   NEW_USERNAME_PROBLEM,
   newPasswordProblem,
+  newUsernameTypingProblem,
   normalizeRecoveryCode,
   normalizeUsername,
+  PASSWORD_MIN,
   passwordProblem,
   USERNAME_MAX,
   USERNAME_PROBLEM,
@@ -55,6 +58,29 @@ function UsernameInput({ value, onChange }: { value: string; onChange: (value: s
   );
 }
 
+/** 새로 정하는 비밀번호 칸. 조건을 아래에 적고 화면 낭독기에도 칸의 설명으로 읽어 준다. */
+function NewPasswordInput(
+  props: Omit<
+    ComponentProps<typeof PasswordInput>,
+    'autoComplete' | 'placeholder' | 'aria-describedby'
+  >,
+) {
+  const hintId = useId();
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <PasswordInput
+        {...props}
+        autoComplete="new-password"
+        placeholder={`${PASSWORD_MIN}자 이상`}
+        aria-describedby={hintId}
+      />
+      <p id={hintId} className="text-sm text-sub">
+        {NEW_PASSWORD_HINT}
+      </p>
+    </div>
+  );
+}
+
 type IdCheck = { kind: 'checking' } | { kind: 'ok' | 'bad'; text: string } | null;
 
 /** 아이디 중복 확인. 아이디를 고치면 결과를 지우고, 늦게 온 이전 아이디의 답은 버린다. */
@@ -82,18 +108,22 @@ function useIdCheck() {
 }
 
 function SignInForm({
+  mode,
+  onMode,
   recovered,
   onForgot,
   onCode,
   onDone,
 }: {
+  /** 시트의 제목도 따라 바뀌므로 부모가 들고 있다. */
+  mode: Mode;
+  onMode: (mode: Mode) => void;
   /** 방금 비밀번호를 다시 정한 아이디. */
   recovered: string;
   onForgot: (username: string) => void;
   onCode: (code: string) => void;
   onDone: () => void;
 }) {
-  const [mode, setMode] = useState<Mode>('signIn');
   const [username, setUsername] = useState(recovered);
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
@@ -105,6 +135,8 @@ function SignInForm({
   const idCheck = useIdCheck();
   const newName = normalizeUsername(username);
   const checkable = newName !== null && isNewUsername(newName) ? newName : null;
+  const typingProblem = joining ? newUsernameTypingProblem(username) : null;
+  const checked = idCheck.result && 'text' in idCheck.result ? idCheck.result : null;
 
   const changeUsername = (value: string): void => {
     idCheck.reset();
@@ -156,7 +188,7 @@ function SignInForm({
           onChange={(next) => {
             setError(null);
             idCheck.reset();
-            setMode(next);
+            onMode(next);
           }}
         />
         <div className="flex flex-col gap-1">
@@ -174,13 +206,13 @@ function SignInForm({
               </Button>
             )}
           </div>
-          {/* 결과가 늦게 채워져도 읽어 주도록 자리를 먼저 둔다. */}
+          {/* 결과가 늦게 채워져도 읽어 주도록 자리를 먼저 둔다. 적는 중의 안내도 이 자리를 쓴다. */}
           {joining && (
             <p
               role="status"
-              className={`text-sm font-semibold ${idCheck.result?.kind === 'ok' ? 'text-receive' : 'text-send'}`}
+              className={`text-sm font-semibold ${typingProblem === null && checked?.kind === 'ok' ? 'text-receive' : 'text-send'}`}
             >
-              {idCheck.result && 'text' in idCheck.result ? idCheck.result.text : ''}
+              {typingProblem ?? checked?.text ?? ''}
             </p>
           )}
         </div>
@@ -189,15 +221,23 @@ function SignInForm({
             영문 소문자로 시작하고 영문 소문자와 숫자로 3~20자. 실명이나 전화번호는 쓰지 마세요.
           </p>
         )}
-        <PasswordInput
-          key={mode}
-          label="비밀번호"
-          name="password"
-          autoComplete={joining ? 'new-password' : 'current-password'}
-          placeholder={joining ? '8자 이상' : '비밀번호 입력'}
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-        />
+        {joining ? (
+          <NewPasswordInput
+            label="비밀번호"
+            name="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        ) : (
+          <PasswordInput
+            label="비밀번호"
+            name="password"
+            autoComplete="current-password"
+            placeholder="비밀번호 입력"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        )}
         {joining && (
           <>
             <PasswordInput
@@ -283,10 +323,8 @@ function RecoverForm({
           value={code}
           onChange={(event) => setCode(event.target.value)}
         />
-        <PasswordInput
+        <NewPasswordInput
           label="새 비밀번호"
-          autoComplete="new-password"
-          placeholder="8자 이상"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
         />
@@ -629,6 +667,7 @@ export function AccountSheet({
   // 로그인·로그아웃이 끝나고 닫히기 전에 반대쪽 화면이 비치지 않게, 열 때의 상태를 유지한다.
   const [username] = useState(state.username);
   const [view, setView] = useState<View>('home');
+  const [mode, setMode] = useState<Mode>('signIn');
   const [code, setCode] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -699,8 +738,13 @@ export function AccountSheet({
       return (
         <RecoverForm
           initial={forgotten}
-          onBack={() => setView('home')}
+          onBack={() => {
+            setMode('signIn');
+            setView('home');
+          }}
           onCode={(value, name) => {
+            // 새 비밀번호로 바로 로그인할 수 있게 로그인 탭으로 돌아간다.
+            setMode('signIn');
             setRecovered(name);
             showCode(value);
           }}
@@ -710,6 +754,8 @@ export function AccountSheet({
     return (
       <>
         <SignInForm
+          mode={mode}
+          onMode={setMode}
           recovered={recovered}
           onForgot={(name) => {
             setForgotten(name);
@@ -726,10 +772,13 @@ export function AccountSheet({
     );
   };
 
+  const signedOutTitle =
+    view === 'recover' ? '비밀번호 다시 정하기' : mode === 'signUp' ? '새 계정' : '로그인';
+
   return (
     <>
       <Sheet
-        title={username ?? (view === 'recover' ? '비밀번호 다시 정하기' : '로그인')}
+        title={username ?? signedOutTitle}
         onClose={close}
         // 복구 코드를 보관하기 전에는 닫기를 거절한다.
         animateClose={view !== 'code' || confirmed}

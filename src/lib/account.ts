@@ -21,6 +21,20 @@ export const isNewUsername = (value: string): boolean => /^[a-z][a-z0-9]{2,19}$/
 export const NEW_USERNAME_PROBLEM =
   '아이디는 영문 소문자로 시작하고, 영문 소문자와 숫자로 3~20자여야 해요.';
 
+/**
+ * 새 아이디를 적는 도중에 바로 알릴 문제. 더 적어도 풀리지 않는 것(쓸 수 없는 글자, 첫 글자)만 말하고,
+ * 짧은 것은 아직 적는 중일 수 있어 말하지 않는다. 없으면 null.
+ */
+export function newUsernameTypingProblem(value: string): string | null {
+  const name = value.trim().toLowerCase();
+  if (name.includes('_')) return '밑줄(_)은 쓸 수 없어요. 영문 소문자와 숫자만 써 주세요.';
+  if (/[^a-z0-9]/.test(name)) return '영문 소문자와 숫자만 쓸 수 있어요.';
+  return /^[0-9]/.test(name) ? '첫 글자는 영문 소문자여야 해요.' : null;
+}
+
+/** 새 비밀번호 칸 아래의 조건. newPasswordProblem 이 막는 것과 맞춘다. */
+export const NEW_PASSWORD_HINT = `${PASSWORD_MIN}자 이상으로 정해 주세요. 아이디와 같거나 너무 흔한 비밀번호는 쓸 수 없어요.`;
+
 /** 문제가 없으면 null. */
 export function passwordProblem(value: string): string | null {
   const { length } = [...value];

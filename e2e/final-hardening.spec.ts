@@ -152,11 +152,12 @@ test('참여자 시점: 승인 전에는 정산에 없고 확정도 막히며, �
 
 test('복사 문구: 1인칭이 없고 새 섹션 제목과 환불 표기를 쓴다', async ({
   page,
+  browser,
   context,
   browserName,
 }) => {
   await allowClipboard(context, browserName);
-  await createRoom(page, ['총무', '민수']);
+  const room = await createRoom(page, ['총무', '민수']);
   await addExpense(page, '30000', '저녁');
   await page.getByRole('button', { name: '지출 추가' }).click();
   const sheet = page.getByRole('dialog', { name: '지출 추가' });
@@ -188,9 +189,15 @@ test('복사 문구: 1인칭이 없고 새 섹션 제목과 환불 표기를 쓴
   const record = page.getByRole('dialog', { name: '회비 · 미리 보낸 돈' });
   await expect(record).toContainText('여행 전에 총무에게 맡긴 돈이에요.');
   await record.getByRole('button', { name: '닫기', exact: true }).click();
-  // 송금 시트의 호칭도 같다.
+  // 보내는 사람의 송금 시트에서도 호칭이 같다. 받을 총무에게는 '내 계좌'다.
   await page.getByRole('button', { name: '민수 → 총무 받기 · QR' }).click();
-  await expect(page.getByRole('dialog', { name: '민수 → 총무' })).toContainText('총무님의 계좌가');
+  await expect(page.getByRole('dialog', { name: '민수 → 총무' })).toContainText('내 계좌가 아직');
+  const [phone, guest] = await newPhone(browser);
+  await joinRoom(guest, room, '민수');
+  await openTab(guest, '정산 현황');
+  await guest.getByRole('button', { name: '민수 → 총무 송금하기' }).click();
+  await expect(guest.getByRole('dialog', { name: '민수 → 총무' })).toContainText('총무님의 계좌가');
+  await phone.close();
 });
 
 const chips = (scope: Locator | Page): Locator =>

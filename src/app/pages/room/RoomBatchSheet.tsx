@@ -111,7 +111,7 @@ export function RoomBatchSheet({
             onChange={(amount) => change({ amount, amountFromPayers: false })}
           />
         ) : (
-          <ForeignAmount form={form} change={change} onMinus={noop} onKeyDown={noop} />
+          <ForeignAmount form={form} change={change} onMinus={noop} />
         )
       }
       pool={(form, change) => poolChoice(view, form, change)}

@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { createRoom, expectCleanLayout, openSettings, watchErrors } from './helpers';
+import { createRoom, expectCleanLayout, openSettings, watchErrors, signSheet } from './helpers';
 
 /** 콘솔 오류, CSP 위반, 4xx·5xx 를 모두 모은다. */
 function watchAll(page: Page): string[] {
@@ -44,7 +44,7 @@ test('로그인하지 않아도 계정 시트에서 들어가 찾고, 뒤로가�
   expect(files.filter((path) => /manual/i.test(path))).toEqual([]);
 
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  const sheet = page.getByRole('dialog', { name: '로그인' });
+  const sheet = signSheet(page);
   await expectCleanLayout(page, '로그인 시트');
   await sheet.getByRole('button', { name: HELP }).click();
   await expect(heading(page)).toBeVisible();
@@ -91,7 +91,7 @@ test('로그인한 계정 시트에서는 내 설정 아래 지운 방 보관함
   const username = `m${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(0, 20);
   await page.goto('/');
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  const sign = page.getByRole('dialog', { name: '로그인' });
+  const sign = signSheet(page);
   await sign.getByRole('button', { name: '새 계정', exact: true }).click();
   await sign.getByLabel('아이디').fill(username);
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');

@@ -119,17 +119,20 @@ export function SelectInput({
   );
 }
 
+/** disabled 로 끈 칩은 흐리게 보인다. 바깥 fieldset 이 잠시 막은 칩의 모양은 바꾸지 않는다. */
 export function Chip({
   selected,
+  disabled = false,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { selected: boolean }) {
   return (
     <button
       type="button"
       aria-pressed={selected}
+      disabled={disabled}
       className={`min-h-11 min-w-11 rounded-full border px-4 font-semibold ${PRESS} ${
         selected ? 'border-accent bg-accent text-white' : 'border-line bg-card text-sub'
-      }`}
+      } ${disabled ? 'opacity-40' : ''}`}
       {...props}
     />
   );
@@ -141,10 +144,13 @@ export function Segmented<T extends string | number>({
   options,
   onChange,
   hideLabel = false,
+  disabled = false,
 }: {
   label: string;
   /** 눈에 보이는 이름표를 뺀다. 묶음의 접근성 이름은 남는다. */
   hideLabel?: boolean;
+  /** 지금은 쓰이지 않는 설정. 고른 값은 그대로 보여 준다. */
+  disabled?: boolean;
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
@@ -156,6 +162,7 @@ export function Segmented<T extends string | number>({
         <Chip
           key={option.value}
           selected={option.value === value}
+          disabled={disabled}
           onClick={() => onChange(option.value)}
         >
           {option.label}

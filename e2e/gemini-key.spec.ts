@@ -10,6 +10,7 @@ import {
   quickStatus,
   storageDump,
   watchErrors,
+  signSheet,
 } from './helpers';
 
 /** 진짜 키가 아니다. */
@@ -68,7 +69,7 @@ const newName = (): string =>
 
 /** 열려 있는 로그인 시트에서 새 계정을 만든다. */
 async function joinIn(page: Page, username: string): Promise<void> {
-  const sign = page.getByRole('dialog', { name: '로그인' });
+  const sign = signSheet(page);
   await sign.getByRole('button', { name: '새 계정', exact: true }).click();
   await sign.getByLabel('아이디').fill(username);
   await sign.getByLabel('비밀번호', { exact: true }).fill(PASSWORD);
@@ -90,7 +91,7 @@ async function signUp(page: Page): Promise<string> {
 
 /** 열려 있는 로그인 시트에서 로그인한다. */
 async function fillSignIn(page: Page, username: string): Promise<void> {
-  const sign = page.getByRole('dialog', { name: '로그인' });
+  const sign = signSheet(page);
   await sign.getByLabel('아이디').fill(username);
   await sign.getByLabel('비밀번호', { exact: true }).fill(PASSWORD);
   await sign.getByRole('button', { name: '로그인하기' }).click();
@@ -164,7 +165,7 @@ test('방: 로그인하지 않으면 로그인 시트를 거쳐 키를 등록하
   await ask.getByRole('button', { name: SIGN_IN_FIRST }).click();
 
   // 뒤로가기는 로그인 시트만 닫고, 키를 넣는 칸은 어디에도 없다.
-  const login = page.getByRole('dialog', { name: '로그인' });
+  const login = signSheet(page);
   await expect(login).toBeVisible();
   await expect(page.getByLabel('Google API 키', { exact: true })).toHaveCount(0);
   await checkLayout(page, login, '로그인 시트');

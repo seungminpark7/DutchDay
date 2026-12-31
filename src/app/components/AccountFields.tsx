@@ -8,6 +8,7 @@ import {
   TOSS_BANKS,
 } from '../../lib/banks';
 import type { AccountDetails } from '../../lib/saved-account';
+import { focusNextOnEnter } from '../focus-next';
 import { SelectInput, TextInput } from './ui';
 
 /** 은행 선택 칸에서 '직접 입력'의 값. */
@@ -40,7 +41,8 @@ export function AccountFields({
     value.bank === typed ||
     (value.bank !== '' && !(BANKS as readonly string[]).includes(value.bank));
   return (
-    <>
+    // 배치는 부르는 쪽의 것을 그대로 쓴다. Enter 로 옮길 범위만 정한다.
+    <div className="contents *:shrink-0" onKeyDown={focusNextOnEnter}>
       <SelectInput
         label="은행"
         value={direct ? DIRECT : value.bank}
@@ -68,6 +70,7 @@ export function AccountFields({
           label="은행 · 증권사 이름"
           maxLength={BANK_NAME_MAX}
           value={value.bank}
+          enterKeyHint="next"
           onChange={(event) => {
             setTyped(event.target.value);
             onChange({ bank: event.target.value });
@@ -79,12 +82,14 @@ export function AccountFields({
         inputMode="numeric"
         placeholder={accountPlaceholder}
         value={value.accountNo}
+        enterKeyHint="next"
         onChange={(event) => onChange({ accountNo: event.target.value })}
       />
       <TextInput
         label="예금주"
         maxLength={HOLDER_MAX}
         value={value.holder}
+        enterKeyHint="next"
         onChange={(event) => onChange({ holder: event.target.value })}
       />
       <TextInput
@@ -93,8 +98,9 @@ export function AccountFields({
         inputMode="url"
         placeholder={linkPlaceholder}
         value={value.kakaopayLink}
+        enterKeyHint="done"
         onChange={(event) => onChange({ kakaopayLink: event.target.value })}
       />
-    </>
+    </div>
   );
 }

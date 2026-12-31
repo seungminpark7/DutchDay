@@ -75,12 +75,14 @@ export const changedRecently = (updatedAt: number | null, now: number): boolean 
 
 /**
  * 송금하기 전에 보여 줄 한 문장. 계좌와 카카오페이 중 7일 안에 바뀐 것의 이름을 함께 적고, 날짜는 그중
- * 가장 늦은 것이다. 바뀐 것이 없으면 null. 안 보여 주는 수단은 null 로 넘긴다.
+ * 가장 늦은 것이다. 바뀐 것이 없으면 null. 안 보여 주는 수단은 null 로 넘긴다. receiving 은 내 계좌를
+ * 내가 보는 때다.
  */
 export function recentChangeNotice(
   accountAt: number | null,
   kakaoAt: number | null,
   now: number,
+  receiving = false,
 ): string | null {
   const changed = [
     { label: '계좌', at: accountAt },
@@ -89,7 +91,8 @@ export function recentChangeNotice(
   if (changed.length === 0) return null;
   const date = new Date(Math.max(...changed.map((item) => item.at ?? 0)));
   const labels = changed.map((item) => item.label).join('·');
-  return `${date.getMonth() + 1}월 ${date.getDate()}일 등록·변경된 ${labels}예요. 보내기 전 이름을 확인해 주세요.`;
+  const advice = receiving ? '내 것이 맞는지 확인해 주세요.' : '보내기 전 이름을 확인해 주세요.';
+  return `${date.getMonth() + 1}월 ${date.getDate()}일 등록·변경된 ${labels}예요. ${advice}`;
 }
 
 export interface AccountInput {

@@ -230,18 +230,17 @@ test('4) 확정 → 부분 송금해도 남은 금액 불변 → 확인·취소'
 
   await amy.getByRole('button', { name: '민수 → 지영 받기 · QR' }).click();
   const sheet = page.getByRole('dialog', { name: '민수 → 지영' });
-  await sheet.getByRole('button', { name: '송금했어요' }).click();
-  await sheet.getByRole('button', { name: '네, 보냈어요' }).click();
-  await expect(status).toContainText('확인 완료0원확인 대기3,000원남은 금액3,000원');
+  await sheet.getByRole('button', { name: '받았어요' }).click();
+  await sheet.getByRole('button', { name: '네, 받았어요' }).click();
+  // 총무가 받은 돈은 확인 대기를 거치지 않는다.
+  await expect(status).toContainText('확인 완료3,000원확인 대기0원남은 금액3,000원');
   await expect(bob).toContainText('남은 금액 3,000원');
 
   await expect(page.getByRole('tabpanel').getByRole('button', { name: '확정 풀기' })).toBeVisible();
 
   const record = page.getByRole('listitem', { name: '민수 → 지영 3,000원' });
-  await record.getByRole('button', { name: '받음 확인' }).click();
-  await expect(status).toContainText('확인 완료3,000원확인 대기0원남은 금액3,000원');
-  await expect(bob).toContainText('남은 금액 3,000원');
-
+  await expect(record).toContainText('확인 완료');
+  await expect(record.getByRole('button', { name: '받음 확인' })).toHaveCount(0);
   await record.getByRole('button', { name: '기록 취소' }).click();
   await confirmIn(record, '기록 취소하기');
   await expect(record).toContainText('취소됨');
