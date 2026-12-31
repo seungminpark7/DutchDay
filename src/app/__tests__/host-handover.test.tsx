@@ -2,7 +2,7 @@
 /** 총무 넘기기: 역할과 총무 키를 함께 넘기고, 새 총무 링크를 전달하면 이 기기는 참여자가 된다. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
 import type { RoomKeys } from '../../lib/api';
 import type { RoomView } from '../../lib/api-types';
@@ -11,6 +11,7 @@ import { AMY, BOB, HOST, sampleView } from '../../lib/__tests__/view-fixture';
 import { HomePage } from '../pages/HomePage';
 import { RoomPage } from '../pages/RoomPage';
 import { api, handovers, rooms, storage } from '../services';
+import { toasts } from '../toasts';
 
 const CARD = '새 총무 링크를 전달해 주세요';
 const copy = vi.fn<(text: string) => Promise<void>>();
@@ -248,4 +249,122 @@ it('전달하기 전에는 내가 다시 맡을 수 있다. 앞서 만든 링크
   expect(rooms.get(roomId)?.hostKey).toBe(hostKey());
   expect(handovers.get(roomId)).toBeUndefined();
   expect(screen.queryByText(CARD)).toBeNull();
+});
+
+describe('총무 넘기기 취소', () => {
+  const CANCEL = '총무 넘기기 취소';
+  const again = () => {
+    fireEvent.click(screen.getByRole('button', { name: CANCEL }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: '내가 다시 총무 하기' }),
+    );
+  };
+  afterEach(() => toasts.close());
+
+  it('한 번 더 묻고, 확정하면 내가 다시 총무가 되며 보낸 링크는 막힌다', async () => {
+    const { roomId, patch, handOver, hostKey } = await openRoom();
+    handOver(AMY);
+    await screen.findByText(CARD);
+    const sent = hostKey();
+    const button = screen.getByRole('button', { name: CANCEL });
+    // 주 버튼과 겨루지 않게 테두리 없는 회색 글자로, 안내 바로 아래에 둔다.
+    expect(button.className).toContain('text-sub');
+    expect(button.className).not.toContain('border');
+    expect(button.closest('.contents')?.previousElementSibling?.textContent).toContain(
+      '총무 권한이 사라지고 참여자로 바뀌어요.',
+    );
+
+    fireEvent.click(button);
+    const ask = screen.getByRole('alertdialog');
+    expect(ask.querySelector('p')?.textContent).toBe(
+      '총무 넘기기를 취소할까요? 이미 복사한 새 총무 링크는 쓸 수 없게 돼요.',
+    );
+    expect(
+      within(ask)
+        .getAllByRole('button')
+        .map((item) => item.textContent),
+    ).toEqual(['취소', '내가 다시 총무 하기']);
+    fireEvent.click(within(ask).getByRole('button', { name: '취소' }));
+    expect(patch).toHaveBeenCalledTimes(1);
+
+    again();
+    await waitFor(() => expect(screen.queryByText(CARD)).toBeNull());
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(patch.mock.calls[1]?.[1].hostKey).toBe(sent);
+    expect(patch.mock.calls[1]?.[3]).toEqual({ host_member_id: HOST, new_host_key: hostKey() });
+    expect(hostKey()).not.toBe(sent);
+    expect(rooms.get(roomId)?.hostKey).toBe(hostKey());
+    expect(handovers.get(roomId)).toBeUndefined();
+    expect(toasts.get()?.message).toBe('총무 넘기기를 취소했어요');
+    // 다시 총무라 설정에서 총무만 하는 일을 할 수 있다.
+    fireEvent.click(await screen.findByRole('button', { name: '설정' }));
+    expect(screen.getByRole('button', { name: '총무 링크 새로 만들기' })).toBeTruthy();
+  });
+
+  it.each([401, 403])(
+    '새 총무가 이미 링크를 바꿨으면(%d) 참여자 화면으로 새로 열고 알린다',
+    async (status) => {
+      const { roomId, keys, patch, handOver } = await openRoom();
+      handOver(AMY);
+      await screen.findByText(CARD);
+      const denied = new ApiError(status, 'HOST_KEY_REQUIRED', '총무만 할 수 있어요.');
+      patch.mockRejectedValue(denied);
+      const load = vi.mocked(api.getRoom);
+      const server = load.getMockImplementation();
+      load.mockImplementation((id, using) =>
+        using.hostKey === undefined ? server!(id, using) : Promise.reject(denied),
+      );
+      again();
+      await waitFor(() => expect(screen.queryByText(CARD)).toBeNull());
+      expect(toasts.get()?.message).toContain('취소하지 못했어요. 최신 상태를 불러왔어요.');
+      expect(await screen.findByRole('tablist')).toBeTruthy();
+      expect(handovers.get(roomId)).toBeUndefined();
+      expect(rooms.get(roomId)?.hostKey).toBeUndefined();
+      expect(rooms.get(roomId)?.inviteKey).toBe(keys.inviteKey);
+    },
+  );
+
+  it('응답을 잃어도 카드에 남고, 다시 누르면 같은 요청으로 이어서 끝낸다', async () => {
+    const { roomId, patch, handOver } = await openRoom();
+    handOver(AMY);
+    await screen.findByText(CARD);
+    patch.mockRejectedValueOnce(new ApiError(0, 'NETWORK', '연결하지 못했어요.'));
+    again();
+    await screen.findByText('연결하지 못했어요.');
+    expect(screen.getByText(CARD)).toBeTruthy();
+    again();
+    await waitFor(() => expect(screen.queryByText(CARD)).toBeNull());
+    const [, first, second] = patch.mock.calls;
+    expect(second?.[2]).toEqual(first?.[2]);
+    expect(second?.[3]).toEqual(first?.[3]);
+    expect(rooms.get(roomId)?.hostKey).toBeDefined();
+  });
+
+  it('다른 사람이 방을 먼저 바꿨으면(409) 카드를 두고 최신 버전으로 다시 할 수 있다', async () => {
+    const { patch, handOver } = await openRoom();
+    handOver(AMY);
+    await screen.findByText(CARD);
+    patch.mockRejectedValueOnce(new ApiError(409, 'VERSION_CONFLICT', '버전'));
+    const loads = vi.mocked(api.getRoom).mock.calls.length;
+    again();
+    await screen.findByText(/다른 사람이 먼저 바꿨어요/);
+    expect(screen.getByText(CARD)).toBeTruthy();
+    expect(vi.mocked(api.getRoom).mock.calls.length).toBeGreaterThan(loads);
+    again();
+    await waitFor(() => expect(screen.queryByText(CARD)).toBeNull());
+  });
+
+  it.each([
+    ['없으면', undefined],
+    ['이미 총무면', HOST],
+    ['방에 없는 사람이면', createToken()],
+  ])("이 기기의 '나'가 %s 취소 버튼을 내지 않는다", async (_, mine) => {
+    const { roomId, keys } = await openRoom(mine);
+    cleanup();
+    handovers.put(roomId, { hostKey: keys.hostKey });
+    show(`/room/${roomId}`);
+    await screen.findByText(CARD);
+    expect(screen.getByRole('button', { name: '전달했어요' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: CANCEL })).toBeNull();
+  });
 });

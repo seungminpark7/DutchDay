@@ -81,10 +81,10 @@ function KeyGuide({
     );
   }
   return (
-    <Card title="총무 전용 링크 (나만 보관)">
+    <Card title="총무 전용 링크 보관">
       <p>
-        이 방을 총무로 다시 열 때 쓰는 링크예요. 잃으면 총무 권한을 되찾을 수 없으니 카톡
-        &lsquo;나와의 채팅&rsquo;에 붙여넣어 두세요. 친구에게는 초대 링크만 보내세요.
+        총무 전용 링크를 잃으면 수정·관리 권한을 되찾을 수 없어요. 메모장이나 나만의 채팅방 등에
+        따로 보관해 두고, 친구에게는 초대 링크만 보내세요.
       </p>
       {inviteLink && (
         <CopyButton
@@ -195,7 +195,11 @@ function Room({ roomId }: { roomId: string }) {
                 roomId={roomId}
                 keys={ready.keys}
                 hostName={members.find((member) => member.is_host)?.name ?? ''}
+                version={ready.view.room.version}
+                // 이 기기의 '나'를 모르거나 이미 총무면 되돌릴 사람이 없다.
+                myMemberId={chosen && !chosen.is_host ? chosen.member_id : undefined}
                 onDone={retry}
+                onStale={reload}
               />
             ) : (
               // 넘기는 중에는 새 총무에게 줄 권한을 이 기기의 다른 브라우저로 옮기지 않는다.

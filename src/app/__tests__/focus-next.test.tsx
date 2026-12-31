@@ -274,27 +274,49 @@ describe('입력 칸마다의 이동', () => {
     expect(screen.getByRole('button', { name: '시작하기' })).toBeTruthy();
   });
 
-  it('빠른 정산의 지출: 화면 순서대로 차수 → 내용 → 금액으로 가고, 금액에서 넣는다', () => {
+  it('빠른 정산의 지출: 방과 같이 금액 → 내용으로 가고, 내용과 차수에서 넣는다', () => {
     quick();
     click('바로 시작');
     const saved = () => useQuickStore.getState().draft.expenses;
-    for (const name of ['차수', '내용']) {
-      expect(box(name).getAttribute('enterkeyhint')).toBe('next');
+    expect(box('금액').getAttribute('enterkeyhint')).toBe('next');
+    for (const name of ['내용', '차수']) {
+      expect(box(name).getAttribute('enterkeyhint')).toBe('done');
     }
-    expect(box('금액').getAttribute('enterkeyhint')).toBe('done');
     fill('금액', '30000');
     // 한글을 조합하는 중의 Enter 로는 옮기지 않는다.
-    enter(box('차수'), { isComposing: true });
-    expect(document.activeElement).toBe(box('차수'));
-    expect(enter(box('차수'))).toBe(true);
-    expect(document.activeElement).toBe(box('내용'));
-    expect(enter(box('내용'))).toBe(true);
+    enter(box('금액'), { isComposing: true });
     expect(document.activeElement).toBe(box('금액'));
+    expect(enter(box('금액'))).toBe(true);
+    expect(document.activeElement).toBe(box('내용'));
     // 누르고 있던 Enter 가 옮긴 칸에서 저장을 누르지 않는다.
-    enter(box('금액'), { repeat: true });
+    enter(box('내용'), { repeat: true });
+    enter(box('내용'), { isComposing: true });
     expect(saved()).toHaveLength(0);
-    enter(box('금액'));
+    expect(enter(box('내용'))).toBe(true);
     expect(saved()).toHaveLength(1);
+
+    fill('금액', '20000');
+    fill('차수', '뒤풀이');
+    expect(enter(box('차수'))).toBe(true);
+    expect(saved().map(({ roundLabel }) => roundLabel)).toEqual(['1차', '뒤풀이']);
+  });
+
+  it('빠른 정산과 방의 지출은 적는 칸의 순서와 키보드 글자가 같다', () => {
+    const order = () => {
+      const fields = [...document.querySelectorAll<HTMLInputElement>('input[data-field]')];
+      return fields.map((input) => [input.dataset.field, input.getAttribute('enterkeyhint')]);
+    };
+    const room = [
+      ['amount', 'next'],
+      ['title', 'done'],
+    ];
+    sheet();
+    expect(order()).toEqual(room);
+    cleanup();
+    quick();
+    click('바로 시작');
+    // 차수는 내용 뒤에 둔다. 방에서는 '더 보기' 안에 있다.
+    expect(order()).toEqual([...room, ['roundLabel', 'done']]);
   });
 
   it('방의 지출: 열 때는 어느 칸에도 초점을 두지 않아 사진·음성 버튼을 가리지 않는다', () => {
@@ -409,24 +431,24 @@ describe('빠른 정산에서 지출을 넣은 뒤의 초점', () => {
   };
   const count = () => useQuickStore.getState().draft.expenses.length;
   const add = (title: string, by: () => void) => {
-    fill('내용', title);
     fill('금액', '30000');
-    box('금액').focus();
+    fill('내용', title);
+    box('내용').focus();
     by();
   };
-  const byEnter = () => void enter(box('금액'));
+  const byEnter = () => void enter(box('내용'));
   const byButton = () => click('지출 추가');
 
-  it("Enter 로 넣으면 다음 차수의 '내용'으로 옮겨 이어 적는다", () => {
+  it("Enter 로 넣으면 첫 칸인 '금액'으로 옮겨 이어 적는다", () => {
     start();
     add('저녁', byEnter);
     expect(count()).toBe(1);
-    expect(document.activeElement).toBe(box('내용'));
-    expect(box('내용').value).toBe('');
+    expect(document.activeElement).toBe(box('금액'));
+    expect(box('금액').value).toBe('');
     expect(box('차수').placeholder).toBe('2차');
     add('노래방', byEnter);
     expect(count()).toBe(2);
-    expect(document.activeElement).toBe(box('내용'));
+    expect(document.activeElement).toBe(box('금액'));
   });
 
   it('직접 지정의 마지막 칸에서 Enter 로 넣어도 같다', () => {
@@ -436,7 +458,7 @@ describe('빠른 정산에서 지출을 넣은 뒤의 초점', () => {
     for (const name of ['나', '친구 1', '친구 2', '친구 3']) fill(name, '1000');
     enter(box('친구 3'));
     expect(count()).toBe(1);
-    expect(document.activeElement).toBe(box('내용'));
+    expect(document.activeElement).toBe(box('금액'));
   });
 
   it("'지출 추가'를 누르면 키보드를 닫고 어느 칸으로도 옮기지 않는다", () => {
@@ -463,7 +485,7 @@ describe('빠른 정산에서 지출을 넣은 뒤의 초점', () => {
   it('Enter 로 넣다 검증에 걸리면 걸린 칸으로 옮긴다', () => {
     start();
     fill('내용', '저녁');
-    enter(box('금액'));
+    enter(box('내용'));
     expect(count()).toBe(0);
     expect(document.activeElement).toBe(box('금액'));
     expect(screen.getByRole('alert').textContent).toContain('금액을 입력해 주세요.');
@@ -568,13 +590,15 @@ describe('검증에 걸린 칸으로 옮기기', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('적는 칸이 없는 문제에는 초점을 옮기지 않는다', () => {
+  it('적는 칸이 없는 문제에는 초점을 옮기지 않고, 맨 아래의 오류 글을 보인다', () => {
     sheet();
     fill('금액', '30000');
     click('분할 결제');
     click('추가하기');
     expect(screen.getByRole('alert').textContent).toContain('두 명 이상');
     expect(document.activeElement).toBe(screen.getByRole('dialog', { name: '지출 추가' }));
-    expect(scrolled).not.toHaveBeenCalled();
+    expect(scrolled.mock.calls).toEqual([
+      [screen.getByRole('alert').parentElement, { block: 'nearest' }],
+    ]);
   });
 });

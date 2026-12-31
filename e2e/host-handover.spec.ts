@@ -189,3 +189,67 @@ test('넘기는 응답을 잃어도 다시 열면 새 총무 링크가 보이고
   expect(errors).toEqual([]);
   await context.close();
 });
+
+test('총무 넘기기를 취소하면 다시 총무가 되고, 이미 받은 새 총무 링크는 막힌다', async ({
+  browser,
+  browserName,
+}) => {
+  const old = await phone(browser, browserName);
+  const room = await createRoom(old.page);
+  await handOver(old.page, '민수');
+  await card(old.page).click();
+  await expect(old.page.getByText('복사했어요.')).toBeVisible();
+  const link = await copied(old.page);
+  const sent = new URLSearchParams(link.split('?')[1]).get('host') ?? '';
+
+  const cancel = old.page.getByRole('button', { name: '총무 넘기기 취소' });
+  await cancel.click();
+  const ask = old.page.getByRole('alertdialog');
+  await expect(ask).toContainText('이미 복사한 새 총무 링크는 쓸 수 없게 돼요.');
+  await expectCleanLayout(old.page, '총무 넘기기 취소 확인');
+  await ask.getByRole('button', { name: '취소', exact: true }).click();
+  await expect(card(old.page)).toBeVisible();
+  await cancel.click();
+  await ask.getByRole('button', { name: '내가 다시 총무 하기' }).click();
+  await expect(old.page.getByText('총무 넘기기를 취소했어요')).toBeVisible();
+  await expect(card(old.page)).toHaveCount(0);
+
+  const stored = await storedRoom(old.page, room.roomId);
+  expect(stored?.hostKey).toBeTruthy();
+  expect(stored?.hostKey).not.toBe(room.hostKey);
+  expect(await storageDump(old.page)).not.toContain(sent);
+  expect(await hostOnly(old.page, room, sent)).toEqual([403, 403, 403, 403]);
+  const settings = await openSettings(old.page);
+  const mine = settings.getByRole('listitem', { name: '지영', exact: true });
+  await expect(mine.getByText('총무', { exact: true })).toBeVisible();
+  await expect(mine.getByText('나', { exact: true })).toBeVisible();
+  expect(old.errors).toEqual([]);
+  await old.context.close();
+});
+
+test('새 총무가 총무 링크를 바꾼 뒤에 취소하면 알리고 참여자 화면이 된다', async ({
+  browser,
+  browserName,
+}) => {
+  const old = await phone(browser, browserName);
+  const next = await phone(browser, browserName);
+  const room = await createRoom(old.page);
+  await handOver(old.page, '민수');
+  await card(old.page).click();
+  await expect(old.page.getByText('복사했어요.')).toBeVisible();
+  await next.page.goto(await copied(old.page));
+  await expect(next.page.getByRole('tablist')).toBeVisible();
+  const settings = await openSettings(next.page);
+  await settings.getByRole('button', { name: '총무 링크 새로 만들기' }).click();
+  await confirmIn(settings, '새로 만들기');
+  await expect(settings.getByText('새 링크를 만들었어요.', { exact: false })).toBeVisible();
+
+  await old.page.getByRole('button', { name: '총무 넘기기 취소' }).click();
+  await old.page.getByRole('button', { name: '내가 다시 총무 하기' }).click();
+  await expect(old.page.getByText('취소하지 못했어요.', { exact: false })).toBeVisible();
+  await expect(card(old.page)).toHaveCount(0);
+  await expect(old.page.getByRole('tablist')).toBeVisible();
+  expect((await storedRoom(old.page, room.roomId))?.hostKey).toBeUndefined();
+  await old.context.close();
+  await next.context.close();
+});

@@ -8,12 +8,13 @@ import {
   formatForeign,
   formatRate,
   isFxCurrency,
+  lastRate,
   parseForeign,
   parseRate,
 } from './currency';
 import { emptyOrLast, fieldProblem as fail } from './form-field';
 import { createToken, isToken } from './ids';
-import { checkPayers, cleanPayers, NO_PAYERS } from './payers';
+import { checkPayers, cleanPayers, NO_PAYERS, withPayers } from './payers';
 import type { PayerFields, PayerInput } from './payers';
 import type { Result } from './quick';
 import { isRecord, safeText, STORAGE_KEYS } from './storage';
@@ -195,6 +196,40 @@ export function convertedOf(form: SheetForm): number | null {
 /** 정산에 쓸 원화 금액(부호 없음). 외화면 청구액, 없으면 환산 금액이다. */
 export const amountOf = (form: SheetForm): number | null =>
   form.currency === '' ? parseAmount(form.amount) : (parseAmount(form.billed) ?? convertedOf(form));
+
+/**
+ * 통화를 바꿀 때 함께 바꿀 칸. 원화와 외화의 숫자는 서로 옮기지 않는다. 옮기면 10,000,000원이
+ * 10,000,000달러가 되어 환율이 곱해진다.
+ *
+ * - 원화 → 외화: 적은 원화 금액을 비운다.
+ * - 외화 → 외화: 현지 금액은 두고(그 통화로 읽을 수 없으면 비움), 환율과 청구액은 앞 통화의 것이라 바꾼다.
+ * - 외화 → 원화: 화면에 보이던 원화 금액(청구액이나 환산 금액)을 잇는다. 없으면 비우고, 남겨 둔 분할
+ *   결제가 있으면 그 합으로 채운다.
+ */
+export function changeCurrency(
+  form: SheetForm,
+  currency: FxCurrency | '',
+  expenses: readonly RoomExpense[],
+): Partial<SheetForm> {
+  const cleared = { amount: '', amountFromPayers: false, foreign: '', rate: '', billed: '' };
+  if (currency !== '') {
+    const kept = form.currency !== '' && parseForeign(form.foreign, currency) !== null;
+    return {
+      ...cleared,
+      currency,
+      foreign: kept ? form.foreign : '',
+      rate: lastRate(expenses, currency),
+    };
+  }
+  const krw = form.currency === '' ? null : amountOf(form);
+  return {
+    ...cleared,
+    ...(krw !== null
+      ? { amount: formatDigits(String(krw)) }
+      : form.payers && withPayers(cleared, form.payers)),
+    currency,
+  };
+}
 
 /** 직접 지정에서 아직 나누지 않은 금액. 음수면 더 나눈 것이다. */
 export function remainderOf(form: SheetForm, members: readonly RoomMember[]): number {

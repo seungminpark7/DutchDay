@@ -445,6 +445,7 @@ test('6) 회비·외화·선차감·영수증 → 확정 스냅샷 → 전달 �
   };
   await openMore('10000', '라멘');
   await add.getByLabel('통화', { exact: true }).selectOption('JPY');
+  await add.getByLabel('현지 금액 (JPY)').fill('10000');
   await add.getByLabel('환율 (100 JPY에 몇 원)').fill('912.34');
   await save();
   await openMore('40000', '고깃집');

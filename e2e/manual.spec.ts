@@ -191,6 +191,29 @@ test('지운 방 보관함을 찾아가고, API 키는 Google API 로 적는다'
   expect(errors).toEqual([]);
 });
 
+test('홈 화면에 추가한 iOS 앱에서는 PPTX 를 새 창으로 열어 앱 화면이 남는다', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15',
+  });
+  await context.addInitScript(() =>
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: true }),
+  );
+  const page = await context.newPage();
+  await page.goto('/#/manual');
+  const link = page.getByRole('link', { name: /PPTX 원본 내려받기/ });
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(link).not.toHaveAttribute('download');
+  const opened = context.waitForEvent('page');
+  await link.click();
+  await opened;
+  await expect(page.getByRole('heading', { name: '사용자 매뉴얼' })).toBeVisible();
+  expect(page.url()).toContain('#/manual');
+  await context.close();
+});
+
 test('PPTX 원본은 누를 때 내려받고, 그림 18장이 모두 열린다', async ({ page }) => {
   const errors = watchAll(page);
   await page.goto('/#/manual');

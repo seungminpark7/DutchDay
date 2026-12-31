@@ -170,20 +170,19 @@ test('초대 링크 공유: 방 안내와 설정에서 주소만 보내고, 지�
   await expect.poll(async () => (await alone.boundingBox())?.width).toBeCloseTo(row, 0);
 });
 
-test('빠른 정산: 차수 → 내용 → 금액 순서로 Enter 를 누르면 지출을 넣는다', async ({ page }) => {
+test('빠른 정산: 금액 → 내용 순서로 Enter 를 누르면 지출을 넣는다', async ({ page }) => {
   await openQuick(page);
   const amount = page.getByRole('textbox', { name: '금액', exact: true });
-  await page.getByRole('textbox', { name: '차수' }).press('Enter');
+  await amount.press('Enter');
   await expect(page.getByRole('textbox', { name: '내용' })).toBeFocused();
   await page.keyboard.type('커피');
+  // 금액 없이 넣으면 까닭을 알리고 금액 칸을 화면에 보인다.
   await page.keyboard.press('Enter');
-  await expect(amount).toBeFocused();
-  // 금액 없이 누르면 까닭을 알리고 금액 칸을 화면에 보인다.
-  await page.getByRole('button', { name: '지출 추가' }).click();
   await expect(page.getByRole('alert')).toHaveText('금액을 입력해 주세요.');
   await expect(amount).toBeFocused();
   await expect(amount).toBeInViewport();
   await page.keyboard.type('9000');
+  await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('main')).toContainText('커피');
   await expect(amount).toHaveValue('');

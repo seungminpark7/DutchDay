@@ -17,6 +17,7 @@ import type {
 import { isBlankQuery, searchManual } from '../../lib/manual-search';
 import { HomeLink } from '../components/HomeLink';
 import { BUTTON_STYLES, INPUT_CLASS } from '../components/ui';
+import { isIosApp } from '../install';
 
 /** 옮겨 간 항목을 강조해 두는 시간. */
 const FLASH_MS = 2000;
@@ -41,6 +42,15 @@ const SCROLL_MARGIN = 'scroll-mt-[calc(env(safe-area-inset-top)+12rem)]';
 
 /** ‘버튼 이름’ 뒤의 조사가 다음 줄로 떨어지지 않게 붙인다(U+2060). */
 const glue = (text: string): string => text.replace(/’(?=[가-힣])/g, '’\u2060');
+
+/**
+ * PPTX 를 받는 방법. 홈 화면에 추가한 iOS 앱은 download 링크를 앱 화면 자리에서 미리보기로 열고 뒤로 가기도
+ * 없다. 그래서 download 없이 새 창으로 열어, 닫으면 이 화면으로 돌아오게 한다. 다른 곳은 파일로 받는다.
+ */
+const pptxLink = () =>
+  isIosApp(navigator)
+    ? { target: '_blank', rel: 'noopener noreferrer' }
+    : { download: MANUAL_PPTX.fileName };
 
 function Steps({ steps, ordered }: { steps: readonly ManualStep[]; ordered: boolean }) {
   const List = ordered ? 'ol' : 'ul';
@@ -287,7 +297,7 @@ export function ManualPage() {
         <>
           <a
             href={MANUAL_PPTX.href}
-            download={MANUAL_PPTX.fileName}
+            {...pptxLink()}
             className={`flex items-center justify-center gap-2 rounded-xl px-4 ${BUTTON_STYLES.secondary}`}
           >
             <Download aria-hidden size={18} />

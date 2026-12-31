@@ -13,7 +13,14 @@ import { leaveSheetHistory } from '../../sheet-history';
 import { useQuickStore } from '../../stores/useQuickStore';
 import { showToast } from '../../toasts';
 
-export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
+export function ShareCard({
+  fallbackTitle,
+  submitForm,
+}: {
+  fallbackTitle: string;
+  /** 입력 중인 지출을 목록에 넣는다. 넣지 못하면 까닭을 보이고 고칠 칸으로 옮긴 뒤 false 를 돌려준다. */
+  submitForm: () => boolean;
+}) {
   const navigate = useNavigate();
   const { draft, publishing, publish, update, cancelPublish } = useQuickStore();
   const [error, setError] = useState<string | null>(null);
@@ -90,6 +97,14 @@ export function ShareCard({ fallbackTitle }: { fallbackTitle: string }) {
           danger={false}
           onCancel={() => setAsking(false)}
           onConfirm={() => void save()}
+          extra={{
+            // 고치던 지출이면 새로 더하지 않고 고친 내용을 넣는다.
+            label: draft.form.editingId ? '지출 수정 후 저장' : '지출 추가 후 저장',
+            onClick: () => {
+              setAsking(false);
+              if (submitForm()) void save();
+            },
+          }}
         />
       ) : (
         <Button
