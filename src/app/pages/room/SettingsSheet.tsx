@@ -211,10 +211,11 @@ function LinkSection({ session }: { session: RoomSession }) {
   return (
     <>
       {inviteLink && (
-        <>
-          <CopyButton label="초대 링크 복사" text={inviteLink} />
-          <ShareButton label="초대 링크 공유" url={inviteLink} />
-        </>
+        <CopyButton
+          label="초대 링크 복사"
+          text={inviteLink}
+          aside={<ShareButton label="초대 링크 공유" url={inviteLink} />}
+        />
       )}
       {isHost && hostKey && (
         <>

@@ -317,6 +317,12 @@ export const roomStatus = (page: Page) =>
  * 시트가 넘칠 때 flex 항목이 눌리면 글자만 버튼 밖으로 나와 다음 제목에 겹친다.
  */
 export async function expectSwitchesApart(dialog: Locator): Promise<void> {
+  // 시트가 올라오는 중에 재면 WebKit 은 요소마다 다른 시점의 좌표를 줄 때가 있다.
+  await dialog.evaluate((element) =>
+    Promise.allSettled(
+      element.getAnimations({ subtree: true }).map((animation) => animation.finished),
+    ),
+  );
   const problems = await dialog.getByRole('switch').evaluateAll((switches) => {
     const boxes = switches.map((node) => {
       const own = node.getBoundingClientRect();

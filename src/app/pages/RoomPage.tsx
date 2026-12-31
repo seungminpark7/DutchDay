@@ -65,12 +65,15 @@ function KeyGuide({
       <Card title={save === 'saved' ? '방이 만들어졌어요' : '계정에 저장하는 중…'}>
         <p>초대 링크를 친구에게 보내 함께 기록해 보세요. 총무 권한은 내 계정에 자동 저장돼요.</p>
         {inviteLink && (
-          <>
-            <CopyButton variant="primary" label="초대 링크 복사" text={inviteLink} />
-            <ShareButton label="초대 링크 공유" url={inviteLink} />
-          </>
+          <CopyButton
+            variant="primary"
+            label="초대 링크 복사"
+            text={inviteLink}
+            aside={<ShareButton label="초대 링크 공유" url={inviteLink} />}
+          />
         )}
-        <CopyButton label="총무 링크 복사 (백업용)" text={hostLink} />
+        {/* 총무 권한은 계정에 남으므로 백업은 초대보다 낮춰 보인다. */}
+        <CopyButton variant="plain" label="총무 링크 복사 (백업용)" text={hostLink} />
         <Button variant="plain" onClick={onDone}>
           확인했어요
         </Button>
@@ -84,10 +87,11 @@ function KeyGuide({
         두세요. 친구에게는 초대 링크만 보내세요.
       </p>
       {inviteLink && (
-        <>
-          <CopyButton label="초대 링크 복사" text={inviteLink} />
-          <ShareButton label="초대 링크 공유" url={inviteLink} />
-        </>
+        <CopyButton
+          label="초대 링크 복사"
+          text={inviteLink}
+          aside={<ShareButton label="초대 링크 공유" url={inviteLink} />}
+        />
       )}
       <CopyButton label="총무 링크 복사 (나만 보관)" text={hostLink} />
       <Button variant="plain" onClick={onDone}>
