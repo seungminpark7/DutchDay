@@ -19,6 +19,7 @@ import type { SheetForm } from '../../lib/expense-form';
 import { NO_PAYERS, shortPayers } from '../../lib/payers';
 import { MAX_EXPENSES } from '../../lib/quick';
 import { ROUND_LABEL_MAX, TITLE_MAX } from '../../lib/text';
+import { focusField, focusNextOnEnter } from '../focus-next';
 import { ConfirmButton, ConfirmPanel } from './Confirm';
 import { ParticipantPicker } from './ParticipantPicker';
 import { PayerPicker } from './PayerPicker';
@@ -190,25 +191,30 @@ function BatchCard({
       </div>
       {open && (
         <div className="flex flex-col gap-3 pt-1">
-          <div className="flex gap-2">
-            <div className="w-24 shrink-0">
+          {/* 화면에 적힌 순서(차수 → 내용 → 금액)대로 옮기고 금액에서 키보드를 닫는다. 등록은 버튼으로만 한다. */}
+          <div className="contents" onKeyDown={focusNextOnEnter}>
+            <div className="flex gap-2">
+              <div className="w-24 shrink-0">
+                <TextInput
+                  label="차수"
+                  placeholder="1차"
+                  maxLength={ROUND_LABEL_MAX}
+                  value={form.roundLabel}
+                  enterKeyHint="next"
+                  onChange={(event) => onChange({ roundLabel: event.target.value })}
+                />
+              </div>
               <TextInput
-                label="차수"
-                placeholder="1차"
-                maxLength={ROUND_LABEL_MAX}
-                value={form.roundLabel}
-                onChange={(event) => onChange({ roundLabel: event.target.value })}
+                label="내용"
+                placeholder="저녁, 택시…"
+                maxLength={TITLE_MAX}
+                value={form.title}
+                enterKeyHint="next"
+                onChange={(event) => onChange({ title: event.target.value })}
               />
             </div>
-            <TextInput
-              label="내용"
-              placeholder="저녁, 택시…"
-              maxLength={TITLE_MAX}
-              value={form.title}
-              onChange={(event) => onChange({ title: event.target.value })}
-            />
+            {amountField(form, onChange)}
           </div>
-          {amountField(form, onChange)}
           <PayerPicker
             form={form}
             people={people}
@@ -218,7 +224,7 @@ function BatchCard({
             pool={pool?.(form, onChange)}
             onSingle={(payerId) => onChange({ payerId, fromPool: false, ...NO_PAYERS })}
             onChange={onChange}
-            onEnter={() => {}}
+            onEnter={() => focusField(null)}
           />
           <ParticipantPicker
             people={people}

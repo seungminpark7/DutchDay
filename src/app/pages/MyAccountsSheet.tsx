@@ -9,6 +9,7 @@ import { AccountFields } from '../components/AccountFields';
 import { SavedAccountList } from '../components/SavedAccountList';
 import { Sheet } from '../components/Sheet';
 import { Button, Checkbox, ErrorText, TextInput } from '../components/ui';
+import { focusNextOnEnter } from '../focus-next';
 import { useAccount, usePresets, useTask } from '../hooks';
 import { savedAccounts } from '../services';
 import { showToast } from '../toasts';
@@ -77,15 +78,20 @@ export function MyAccountsSheet({ onClose }: { onClose: () => void }) {
           if (id === editing) clear();
         }}
       />
-      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2 rounded-xl bg-page p-3">
+      <fieldset
+        disabled={busy}
+        className="flex min-w-0 flex-col gap-2 rounded-xl bg-page p-3"
+        onKeyDown={focusNextOnEnter}
+      >
         <h3 className="font-bold">{editing === undefined ? '계좌 추가' : '계좌 수정'}</h3>
         {/* 수정을 그만두면 '직접 입력'을 고른 것도 처음으로 돌린다. */}
-        <AccountFields key={editing ?? 'new'} value={form} onChange={change} />
+        <AccountFields key={editing ?? 'new'} value={form} onChange={change} continued />
         <TextInput
           label="계좌 별칭 (선택)"
           placeholder="모임통장"
           maxLength={ALIAS_MAX}
           value={form.alias}
+          enterKeyHint="done"
           onChange={(event) => change({ alias: event.target.value })}
         />
         <Checkbox

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { SheetForm } from '../../lib/expense-form';
 import type { ReceiptPhoto } from '../../lib/receipt-queue';
+import { focusNextOnEnter } from '../focus-next';
 import { Sheet } from './Sheet';
 import { Button } from './ui';
 
@@ -56,7 +57,9 @@ export function PhotoSheet({
       footer={
         <>
           <p className="font-semibold break-words">{title}</p>
-          {amountField(form, onChange)}
+          <div className="contents" onKeyDown={focusNextOnEnter}>
+            {amountField(form, onChange)}
+          </div>
           <Button variant="primary" onClick={onClose}>
             확인했어요
           </Button>

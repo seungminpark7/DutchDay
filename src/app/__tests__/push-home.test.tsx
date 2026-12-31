@@ -9,7 +9,7 @@ import { sampleView } from '../../lib/__tests__/view-fixture';
 import { createToken } from '../../lib/ids';
 import { HomePage } from '../pages/HomePage';
 import { CHECK_TTL_MS, PUSH_BLOCKED } from '../push';
-import { api, push, rooms, storage } from '../services';
+import { account, api, push, rooms, storage } from '../services';
 import { toasts } from '../toasts';
 import {
   fake,
@@ -453,6 +453,142 @@ describe('최근 정산 방의 전체 켜기·끄기', () => {
     await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
     expect(pressed('동창회')).toBe('false');
     expect(api.putPushSubscription).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('지운 방을 되돌릴 때의 알림', () => {
+  const removeOne = (title: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `${title} 목록에서 지우기` }));
+    fireEvent.click(screen.getByRole('button', { name: '목록에서 지우기' }));
+  };
+  const removeEvery = () => {
+    fireEvent.click(screen.getByRole('button', { name: '전체 삭제' }));
+    fireEvent.click(screen.getByRole('button', { name: '모두 지우기' }));
+  };
+  /** 알림을 켠 '제주 여행'과 끈 '동창회'를 두고 홈을 연다. */
+  const start = async () => {
+    support();
+    const on = addRoom('제주 여행');
+    addRoom('동창회');
+    await turnOn(on);
+    vi.mocked(api.putPushSubscription).mockClear();
+    return on;
+  };
+  const undo = () => toasts.get()?.action?.run();
+  const FAILED = '방은 되돌렸지만 알림을 다시 켜지 못했어요.';
+
+  it.each([
+    ['전체 삭제', removeEvery],
+    ['한 개 지우기', () => removeOne('제주 여행')],
+  ])('%s: 벨을 그리기 전에 지워도 켜져 있던 방을 다시 켠다', async (_, remove) => {
+    const on = await start();
+    open();
+    expect(bell('제주 여행')).toBeNull();
+    remove();
+    await waitFor(() => expect(fake.browser).toBeNull());
+    undo();
+    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
+    await waitFor(() => expect(pressed('동창회')).toBe('false'));
+    expect(vi.mocked(api.putPushSubscription).mock.calls.map(([id]) => id)).toEqual([on.roomId]);
+    expect(toasts.get()?.message).toContain('되돌렸어요.');
+  });
+
+  it('표시만 남고 이 브라우저의 구독이 없던 방은 켜려 하지 않는다', async () => {
+    await start();
+    fake.browser = null;
+    open();
+    removeEvery();
+    undo();
+    await waitFor(() => expect(pressed('제주 여행')).toBe('false'));
+    expect(api.putPushSubscription).not.toHaveBeenCalled();
+    expect(toasts.get()?.message).toBe('방 2개를 최근 정산 방으로 되돌렸어요.');
+  });
+
+  it.each([
+    ['연결이 없으면', new ApiError(0, 'NETWORK', '연결을 확인해 주세요.')],
+    ['요청이 많으면', new ApiError(429, 'RATE_LIMITED', '잠시 뒤에 다시 해 주세요.')],
+  ])('%s 방은 되돌리고 알림을 켜지 못했다고 알린다', async (_, error) => {
+    await start();
+    open();
+    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
+    removeEvery();
+    vi.mocked(api.putPushSubscription).mockRejectedValue(error);
+    undo();
+    await waitFor(() => expect(toasts.get()?.message).toBe(`${FAILED} ${error.message}`));
+    expect(rooms.list()).toHaveLength(2);
+  });
+
+  it('허용을 다시 받지 못하거나 다른 작업이 먼저면(null) 그것도 알린다', async () => {
+    await start();
+    open();
+    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
+    removeOne('제주 여행');
+    fake.answer = 'denied';
+    undo();
+    await waitFor(() => expect(toasts.get()?.message).toBe(`${FAILED} ${PUSH_BLOCKED}`));
+
+    fake.permission = 'granted';
+    fake.answer = 'granted';
+    await turnOn({ roomId: rooms.list()[0]!.roomId, keys: { hostKey: rooms.list()[0]!.hostKey! } });
+    open();
+    await waitFor(() => expect(flipped(true)).toBe(1));
+    removeEvery();
+    vi.spyOn(push, 'setRooms').mockResolvedValue(null);
+    undo();
+    await waitFor(() => expect(toasts.get()?.message).toBe(FAILED));
+  });
+
+  it('일부만 켜지 못하면 그 수를 알린다', async () => {
+    await start();
+    await turnOn(addRoom('등산'));
+    open();
+    await waitFor(() => expect(flipped(true)).toBe(2));
+    removeEvery();
+    vi.mocked(api.putPushSubscription).mockRejectedValueOnce(
+      new ApiError(409, 'X', '기기 5대까지'),
+    );
+    undo();
+    await waitFor(() =>
+      expect(toasts.get()?.message).toBe(
+        '방은 되돌렸지만 1개 방의 알림을 다시 켜지 못했어요. 기기 5대까지',
+      ),
+    );
+  });
+
+  it('되돌리지 못한 방의 알림은 켜지 않는다', async () => {
+    const on = await start();
+    open();
+    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
+    removeOne('제주 여행');
+    const { action } = toasts.get()!;
+    account.purgeRemoved(on.roomId);
+    action?.run();
+    expect(toasts.get()?.message).toBe('보관함에 없는 방이에요.');
+    await waitFor(() => expect(fake.browser).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.putPushSubscription).not.toHaveBeenCalled();
+    expect(toasts.get()?.message).toBe('보관함에 없는 방이에요.');
+  });
+
+  it.each([
+    ['한 개 지우기', '동창회 목록에서 지우기', '목록에서 지우기'],
+    ['전체 삭제', '전체 삭제', '모두 지우기'],
+  ])('%s: 알림을 켜는 동안에는 지울 수 없다', async (_, opener, label) => {
+    support();
+    fake.permission = 'granted';
+    addRoom('제주 여행');
+    addRoom('동창회');
+    const { release } = holdFrom(vi.mocked(api.putPushSubscription), 1);
+    open();
+    fireEvent.click(await findBell('제주 여행'));
+    await waitFor(() => expect(api.putPushSubscription).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: opener }));
+    const confirm = () => screen.getByRole<HTMLButtonElement>('button', { name: label });
+    expect(confirm().disabled).toBe(true);
+    fireEvent.click(confirm());
+    expect(rooms.list()).toHaveLength(2);
+    release();
+    await waitFor(() => expect(confirm().disabled).toBe(false));
   });
 });
 

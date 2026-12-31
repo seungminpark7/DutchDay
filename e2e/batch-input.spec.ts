@@ -127,6 +127,13 @@ test('방: 영수증 여러 장을 차례로 읽어 고치고, 고른 것만 한
 
   await card(sheet, 2).getByRole('textbox', { name: '금액', exact: true }).fill('12000');
   await card(sheet, 2).getByRole('textbox', { name: '내용' }).fill('디저트 카페');
+  // Enter 로 차수 → 내용 → 금액으로 옮기고, 금액에서는 등록하지 않고 초점만 시트로 돌린다.
+  await card(sheet, 2).getByRole('textbox', { name: '차수' }).press('Enter');
+  await expect(card(sheet, 2).getByRole('textbox', { name: '내용' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(card(sheet, 2).getByRole('textbox', { name: '금액', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(sheet).toBeFocused();
   await card(sheet, 2)
     .getByRole('group', { name: '결제한 사람' })
     .getByRole('button', { name: '민수', exact: true })

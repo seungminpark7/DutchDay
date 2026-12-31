@@ -2,7 +2,7 @@
 /** 홈에서 방을 지우고 되돌리기, 계정 시트의 지운 방 보관함. */
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createToken } from '../../lib/ids';
 import { MAX_RECENT_ROOMS } from '../../lib/recent-rooms';
 import { TOAST_ACTION_MS, ToastHost } from '../components/Toast';
@@ -95,7 +95,7 @@ it('보관함: 건수와 남은 날, 총무 표시를 보여 주고 복구·영�
   const sheet = openTrash();
   expect(button(/^지운 방 보관함/).textContent).toBe('지운 방 보관함4개');
   expect(sheet.textContent).toContain(
-    '목록에서 지운 방은 30일간 보관돼요. 서버에서 삭제·만료된 방은 복구해도 열리지 않아요.',
+    '목록에서 지운 방은 30일간 보관돼요. 최대 30개이고, 넘치면 총무가 아닌 방부터 영구 삭제돼요. 서버에서 삭제·만료된 방은 복구해도 열리지 않아요.',
   );
   const row = (title: string) => within(sheet).queryByRole('listitem', { name: title });
   expect(row('제주 여행')?.textContent).toMatch(/\d+월 \d+일 삭제 · 30일 남음총무/);
@@ -150,7 +150,7 @@ it('전체 삭제: 방이 2개 이상일 때만 있고, 한 번 물은 뒤 모�
 
   fireEvent.click(button('전체 삭제'));
   expect(screen.getByRole('alertdialog').textContent).toContain(
-    '최근 정산 방 3개를 목록에서 모두 지울까요? 지운 방 보관함에서 다시 볼 수 있어요.',
+    '최근 정산 방 3개를 이 기기의 목록에서 모두 지울까요? 방은 남고, 지운 방 보관함에서 30일간, 최대 30개까지 복구할 수 있어요.',
   );
   expect(rooms.list()).toHaveLength(3);
   confirm('취소');
@@ -176,4 +176,63 @@ it('전체 삭제: 방이 2개 이상일 때만 있고, 한 번 물은 뒤 모�
   fireEvent.click(button('제주 여행 복구'));
   expect(link('제주 여행')?.textContent).toContain('총무');
   expect(account.listRemoved()).toHaveLength(2);
+});
+
+describe('보관함이 30개를 넘칠 때의 확인 창', () => {
+  /** 보관함에 방을 채운다. */
+  const fill = (count: number, host: boolean): void => {
+    for (let index = 0; index < count; index += 1) {
+      account.removeRoom(addRoom(`보관 ${index}`, host));
+    }
+  };
+  const question = () => screen.getByRole('alertdialog').querySelector('p')?.textContent ?? '';
+
+  it('딱 30개까지는 경고하지 않는다', () => {
+    fill(28, true);
+    addRoom('제주 여행');
+    addRoom('회식');
+    open();
+    fireEvent.click(button('전체 삭제'));
+    expect(question()).toMatch(/최대 30개까지 복구할 수 있어요\.$/);
+  });
+
+  it('밀려날 보관 방의 수와 총무 링크 유실을 알리고, 알린 만큼만 사라진다', () => {
+    fill(29, true);
+    addRoom('제주 여행');
+    addRoom('회식');
+    addRoom('등산');
+    open();
+    fireEvent.click(button('전체 삭제'));
+    expect(question()).toContain(
+      '보관함이 30개를 넘어 보관 중이던 방 2개가 바로 영구 삭제돼요. 그중 2개는 총무 방이라, 총무 링크를 따로 보관하지 않았다면 총무 권한을 되찾을 수 없어요.',
+    );
+    confirm('모두 지우기');
+    const titles = account.listRemoved().map(({ title }) => title);
+    expect(titles).toHaveLength(30);
+    expect(titles).toEqual(expect.arrayContaining(['제주 여행', '회식', '등산']));
+  });
+
+  it('총무가 아닌 방부터 밀려나고, 총무 방으로 차 있으면 지금 지우는 방이 남지 않는다고 알린다', () => {
+    fill(30, true);
+    addRoom('남의 방', false);
+    open();
+    fireEvent.click(button('남의 방 목록에서 지우기'));
+    expect(question()).toContain(
+      '보관함이 30개를 넘어 지금 지우는 방 1개가 바로 영구 삭제돼요. 다시 들어오려면 초대 링크가 필요해요.',
+    );
+    confirm('목록에서 지우기');
+    expect(account.listRemoved().every(({ hostKey }) => hostKey !== undefined)).toBe(true);
+    expect(account.listRemoved()).toHaveLength(30);
+  });
+});
+
+it('계정에 있는 방이 섞여 있으면 계정에서도 지워진다고 알린다', () => {
+  const synced = addRoom('제주 여행');
+  addRoom('회식');
+  vi.spyOn(account, 'roomState').mockImplementation((id) => (id === synced ? 'saved' : 'local'));
+  open();
+  fireEvent.click(button('전체 삭제'));
+  expect(screen.getByRole('alertdialog').textContent).toContain(
+    '최근 정산 방 2개를 계정과 이 기기의 목록에서 모두 지울까요?',
+  );
 });

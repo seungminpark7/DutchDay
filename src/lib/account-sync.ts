@@ -31,7 +31,7 @@ import {
   mergeRemoved,
   toSyncedRemoved,
 } from './removed-rooms';
-import type { RemovedRoom, RemovedScope } from './removed-rooms';
+import type { RemovalLoss, RemovedRoom, RemovedScope } from './removed-rooms';
 import {
   fromSyncedDefaults,
   hasLocalDefaults,
@@ -494,6 +494,14 @@ export function createAccountSync({
       update((state) => ({ dropped: [...new Set([...state.dropped, ...inAccount])] }));
     }
   };
+  /** 지금 지우면 어느 보관함에 넣을지. 계정에 합치지 않은 방은 이 기기의 보관함에 둔다. */
+  const scopeFor = (roomId: string): RemovedScope => {
+    const state = read();
+    return state && !state.held.includes(roomId) ? 'account' : 'local';
+  };
+  /** 최근 방 목록에 있어 보관함에서 잃어도 되는지. 목록에 총무 키가 없고 보관함에 있으면 아니다. */
+  const isListed = ({ roomId, hostKey }: RemovedRoom, listed: RecentRoom | undefined): boolean =>
+    listed?.roomId === roomId && (hostKey === undefined || listed.hostKey !== undefined);
   /** 목록에 다시 들어온 방은 보이지 않는다. 목록에 총무 키가 없고 보관함에 있으면 남겨 되찾게 한다. */
   const listRemoved = (): RemovedRoom[] => {
     const here = new Map(rooms.list().map((room) => [room.roomId, room]));
@@ -506,10 +514,7 @@ export function createAccountSync({
       found.set(room.roomId, other ? mergeRemoved(other, room) : room);
     }
     return [...found.values()]
-      .filter(({ roomId, hostKey }) => {
-        const listed = here.get(roomId);
-        return !listed || (hostKey !== undefined && listed.hostKey === undefined);
-      })
+      .filter((room) => !isListed(room, here.get(room.roomId)))
       .sort((a, b) => b.removedAt - a.removedAt);
   };
 
@@ -628,13 +633,38 @@ export function createAccountSync({
     },
     /** 지운 방 보관함. 최근에 지운 것부터. */
     listRemoved,
-    /** 최근 방 목록에서 보관함으로 옮긴다. 계정에 합치지 않은 방은 이 기기의 보관함에 둔다. */
+    /** 이 방들을 목록에서 지우면 보관함이 넘쳐 되찾을 수 없게 되는 방. */
+    removalLoss(roomIds: readonly string[]): RemovalLoss {
+      const removedAt = now();
+      const list = rooms.list();
+      const removing = list
+        .filter(({ roomId }) => roomIds.includes(roomId))
+        .map((room) => ({ ...room, removedAt }));
+      const lost = (['account', 'local'] as const).flatMap((scope) =>
+        removedRooms.overflow(
+          scope,
+          removing.filter(({ roomId }) => scopeFor(roomId) === scope),
+        ),
+      );
+      const isRemoving = ({ roomId }: RemovedRoom): boolean => roomIds.includes(roomId);
+      return {
+        kept: lost.filter(
+          (room) =>
+            !isRemoving(room) &&
+            !isListed(
+              room,
+              list.find(({ roomId }) => roomId === room.roomId),
+            ),
+        ),
+        removing: lost.filter(isRemoving),
+      };
+    },
+    /** 최근 방 목록에서 보관함으로 옮긴다. */
     removeRoom(roomId: string): void {
       const room = rooms.get(roomId);
       if (!room) return;
-      const state = read();
       const removed = { ...room, removedAt: now() };
-      if (state && !state.held.includes(roomId)) {
+      if (scopeFor(roomId) === 'account') {
         removedRooms.put('account', { ...removed, unsent: true });
         update((latest) => ({ dropped: without(latest.dropped, roomId) }));
       } else {

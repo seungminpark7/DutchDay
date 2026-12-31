@@ -9,13 +9,22 @@ import { isSubmitEnter } from '../lib/ime';
 /** 글자를 적지 않는 input. */
 const NOT_TEXT = new Set(['button', 'checkbox', 'file', 'hidden', 'radio', 'reset', 'submit']);
 
-/** 지금 적을 수 있는 칸인지. 막힌 칸과 닫힌 details 안의 칸은 아니다. */
+/** 자신이나 조상이 display:none 이면 초점을 받지 못한다. */
+function displayed(input: HTMLElement): boolean {
+  for (let element: HTMLElement | null = input; element; element = element.parentElement) {
+    if (getComputedStyle(element).display === 'none') return false;
+  }
+  return true;
+}
+
+/** 지금 적을 수 있는 칸인지. 막힌 칸, 숨긴 칸, 닫힌 details 안의 칸은 아니다. */
 function usable(input: HTMLInputElement): boolean {
   return (
     !NOT_TEXT.has(input.type) &&
     !input.readOnly &&
     !input.matches(':disabled') &&
-    input.closest('details:not([open])') === null
+    input.closest('[hidden], [inert], details:not([open])') === null &&
+    displayed(input)
   );
 }
 
@@ -34,10 +43,11 @@ export function focusField(target: HTMLInputElement | null): void {
   else closeKeyboard();
 }
 
-/** group 안에서 from 다음에 적을 수 있는 칸. */
-const nextField = (group: HTMLElement, from: HTMLInputElement): HTMLInputElement | undefined => {
+/** group 안에서 from 다음에 적을 수 있는 칸. from 이 group 밖에 있으면 첫 칸으로 가지 않고 null 이다. */
+const nextField = (group: HTMLElement, from: HTMLInputElement): HTMLInputElement | null => {
   const inputs = [...group.querySelectorAll('input')];
-  return inputs.slice(inputs.indexOf(from) + 1).find(usable);
+  const at = inputs.indexOf(from);
+  return at === -1 ? null : (inputs.slice(at + 1).find(usable) ?? null);
 };
 
 /** 여러 사람의 금액처럼 이어진 칸에서 다음 칸으로 옮긴다. 마지막 칸이면 onLast 를 부른다. */
@@ -70,10 +80,11 @@ export function focusProblem(root: HTMLElement | null | undefined, at: FieldName
   target.scrollIntoView?.({ block: 'center' });
 }
 
-/** 칸들을 감싼 요소의 onKeyDown 에 건다. 그 안의 다음 칸으로 옮긴다. */
+/** 칸들을 감싼 요소의 onKeyDown 에 건다. 그 안의 다음 칸으로 옮긴다. 체크박스에서 누른 것은 두고 본다. */
 export function focusNextOnEnter(event: KeyboardEvent<HTMLElement>): void {
   const from = event.target;
-  if (!(from instanceof HTMLInputElement) || !isSubmitEnter(event.nativeEvent)) return;
+  if (!(from instanceof HTMLInputElement) || NOT_TEXT.has(from.type)) return;
+  if (!isSubmitEnter(event.nativeEvent)) return;
   event.preventDefault();
-  focusField(nextField(event.currentTarget, from) ?? null);
+  focusField(nextField(event.currentTarget, from));
 }

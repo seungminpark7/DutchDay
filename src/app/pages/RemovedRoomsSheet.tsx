@@ -1,7 +1,7 @@
 /** 최근 정산 방에서 지운 방을 되돌리거나 아주 지운다. 보관 규칙은 src/lib/removed-rooms.ts 에 있다. */
 import { useState } from 'react';
 import { MAX_RECENT_ROOMS } from '../../lib/recent-rooms';
-import { daysLeft, REMOVED_ROOM_DAYS } from '../../lib/removed-rooms';
+import { daysLeft, MAX_REMOVED_ROOMS, REMOVED_ROOM_DAYS } from '../../lib/removed-rooms';
 import type { RemovedRoom } from '../../lib/removed-rooms';
 import { ConfirmButton } from '../components/Confirm';
 import { Sheet } from '../components/Sheet';
@@ -10,26 +10,26 @@ import { useAccount } from '../hooks';
 import { account, handovers, isHostRoom, rooms } from '../services';
 import { showToast } from '../toasts';
 
-/** 홈의 '되돌리기'와 보관함의 '복구'가 함께 쓴다. */
-export function restoreRoom(roomId: string): void {
+/** 홈의 '되돌리기'와 보관함의 '복구'가 함께 쓴다. 되돌리지 못했으면 화면에 보인 까닭을 돌려준다. */
+export function restoreRoom(roomId: string): string | null {
   const result = account.restoreRoom(roomId);
-  showToast(
+  const problem =
     result === 'restored'
-      ? '최근 정산 방으로 되돌렸어요.'
+      ? null
       : result === 'full'
         ? `최근 정산 방이 ${MAX_RECENT_ROOMS}개로 가득 찼어요. 목록에서 방을 지운 뒤 복구해 주세요.`
-        : '보관함에 없는 방이에요.',
-  );
+        : '보관함에 없는 방이에요.';
+  showToast(problem ?? '최근 정산 방으로 되돌렸어요.');
+  return problem;
 }
 
-/** 홈에서 한꺼번에 지운 방들을 되돌린다. */
-export function restoreRooms(roomIds: readonly string[]): void {
+/** 홈에서 한꺼번에 지운 방들을 되돌린다. 하나라도 되돌리지 못했으면 화면에 보인 까닭을 돌려준다. */
+export function restoreRooms(roomIds: readonly string[]): string | null {
   const failed = roomIds.filter((roomId) => account.restoreRoom(roomId) !== 'restored').length;
-  showToast(
-    failed === 0
-      ? `방 ${roomIds.length}개를 최근 정산 방으로 되돌렸어요.`
-      : `방 ${failed}개는 되돌리지 못했어요. 지운 방 보관함을 확인해 주세요.`,
-  );
+  const problem =
+    failed === 0 ? null : `방 ${failed}개는 되돌리지 못했어요. 지운 방 보관함을 확인해 주세요.`;
+  showToast(problem ?? `방 ${roomIds.length}개를 최근 정산 방으로 되돌렸어요.`);
+  return problem;
 }
 
 /** 보관함에서 아주 지운 방은 넘기던 총무의 키도 버린다. 최근 방 목록에도 있는 방이면 남긴다. */
@@ -94,8 +94,8 @@ export function RemovedRoomsSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title="지운 방 보관함" onClose={onClose}>
       <p className="text-sm text-sub">
-        목록에서 지운 방은 {REMOVED_ROOM_DAYS}일간 보관돼요. 서버에서 삭제·만료된 방은 복구해도
-        열리지 않아요.
+        목록에서 지운 방은 {REMOVED_ROOM_DAYS}일간 보관돼요. 최대 {MAX_REMOVED_ROOMS}개이고, 넘치면
+        총무가 아닌 방부터 영구 삭제돼요. 서버에서 삭제·만료된 방은 복구해도 열리지 않아요.
       </p>
       {list.length === 0 ? (
         <p className="py-4 text-center font-semibold text-sub">보관 중인 방이 없어요.</p>

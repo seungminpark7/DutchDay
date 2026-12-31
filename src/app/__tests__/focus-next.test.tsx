@@ -8,8 +8,10 @@ import { EMPTY_ACCOUNT } from '../../lib/account-request';
 import { sampleView, HOST } from '../../lib/__tests__/view-fixture';
 import { AccountFields } from '../components/AccountFields';
 import { AmountInput, AmountList } from '../components/AmountInput';
-import { focusNextOnEnter } from '../focus-next';
+import { focusField, focusNextOnEnter, focusNextOr } from '../focus-next';
+import { MyAccountsSheet } from '../pages/MyAccountsSheet';
 import { QuickPage } from '../pages/QuickPage';
+import { AccountForm } from '../pages/room/AccountForm';
 import { ExpenseSheet } from '../pages/room/ExpenseSheet';
 import type { RoomSession } from '../pages/room/session';
 import { api } from '../services';
@@ -120,6 +122,67 @@ describe('focusNextOnEnter', () => {
   });
 });
 
+describe('숨긴 칸과 묶음 밖의 칸', () => {
+  it('hidden, inert, display:none 인 칸과 그 안의 칸은 건너뛴다', () => {
+    render(
+      <div onKeyDown={focusNextOnEnter}>
+        <input aria-label="첫째" />
+        <input data-testid="skip" hidden />
+        <div hidden>
+          <input data-testid="skip" />
+        </div>
+        <div inert>
+          <input data-testid="skip" />
+        </div>
+        <input data-testid="skip" style={{ display: 'none' }} />
+        <div style={{ display: 'none' }}>
+          <p>
+            <input data-testid="skip" />
+          </p>
+        </div>
+        <input aria-label="마지막" />
+      </div>,
+    );
+    enter(box('첫째'));
+    expect(document.activeElement).toBe(box('마지막'));
+    const skipped = screen.getAllByTestId<HTMLInputElement>('skip');
+    expect(skipped).toHaveLength(5);
+    for (const input of skipped) {
+      box('첫째').focus();
+      focusField(input);
+      expect(document.activeElement).toBe(document.body);
+    }
+  });
+
+  it('묶음에 없는 칸에서는 묶음의 첫 칸으로 가지 않는다', () => {
+    render(
+      <>
+        <div data-testid="group">
+          <input aria-label="안" />
+        </div>
+        <input aria-label="밖" />
+      </>,
+    );
+    box('밖').focus();
+    const onLast = vi.fn();
+    focusNextOr(screen.getByTestId('group'), box('밖'), onLast);
+    expect(onLast).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(box('밖'));
+  });
+
+  it('체크박스에서 누른 Enter 로는 옮기지 않는다', () => {
+    render(
+      <div onKeyDown={focusNextOnEnter}>
+        <input type="checkbox" aria-label="체크" />
+        <input aria-label="다음" />
+      </div>,
+    );
+    const check = screen.getByRole('checkbox');
+    expect(enter(check)).toBe(false);
+    expect(document.activeElement).toBe(check);
+  });
+});
+
 describe('입력 칸마다의 이동', () => {
   it("금액 칸의 키보드 글자는 '완료'가 기본이고, 정한 곳만 '다음'이다", () => {
     render(
@@ -148,6 +211,55 @@ describe('입력 칸마다의 이동', () => {
       const next = order[index + 1];
       expect(document.activeElement).toBe(next ? box(next) : document.body);
     });
+  });
+
+  const ACCOUNT = ['계좌번호', '예금주', '카카오페이 송금 링크 (선택)'];
+  const ALIAS = '계좌 별칭 (선택)';
+
+  it('내 계좌: 카카오페이 다음에 별칭으로 가고, 별칭에서 저장하지 않고 키보드만 닫는다', () => {
+    render(<MyAccountsSheet onClose={() => {}} />);
+    walk([...ACCOUNT, ALIAS]);
+    expect(document.activeElement).toBe(screen.getByRole('dialog'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('방의 계좌: 별칭은 저장하기를 켠 때만 이어지고, 끄면 카카오페이에서 끝난다', () => {
+    const view = sampleView();
+    const run = vi.fn();
+    render(
+      <AccountForm
+        session={{ roomId: view.room.room_id, view, keys: {} } as RoomSession}
+        member={view.members[0]!}
+        write={{ busy: false, error: null, setError: () => {}, run }}
+        onDone={() => {}}
+      />,
+    );
+    walk(ACCOUNT);
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.click(screen.getByRole('checkbox', { name: /계좌 저장하기/ }));
+    walk([...ACCOUNT, ALIAS]);
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.click(screen.getByRole('checkbox', { name: /계좌 저장하기/ }));
+    walk(ACCOUNT);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("방의 '더 보기': 차수·환율·메모는 '완료'이고, Enter 의 기본 동작을 막고 저장한다", () => {
+    const create = sheet();
+    click(/더 보기/);
+    fireEvent.change(screen.getByLabelText('통화'), { target: { value: 'JPY' } });
+    const names = ['차수', /^환율/, /^실제 카드 청구액/, '메모'];
+    for (const name of names) {
+      expect(box(name).getAttribute('enterkeyhint')).toBe('done');
+      // 금액이 비어 저장은 막히고, 고칠 칸으로 초점이 간다.
+      expect(enter(box(name))).toBe(true);
+      expect(document.activeElement).toBe(box('현지 금액 (JPY)'));
+    }
+    expect(enter(box('내용'))).toBe(true);
+    fill('현지 금액 (JPY)', '5000');
+    fill(/^환율/, '900');
+    expect(enter(box(/^환율/))).toBe(true);
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it('빠른 정산의 이름 넣기: 마지막 친구에서 시작하지 않고 키보드만 닫는다', () => {

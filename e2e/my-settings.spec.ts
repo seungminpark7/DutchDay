@@ -49,7 +49,14 @@ test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 �
   await expect(saved.getByRole('listitem')).toHaveCount(1);
   await expect(saved).toContainText('대표 계좌');
   await saved.getByRole('button', { name: /수정$/ }).click();
-  await accounts.getByLabel('계좌 별칭 (선택)').fill('모임통장');
+  await accounts.getByLabel('예금주').press('Enter');
+  await expect(accounts.getByLabel('카카오페이 송금 링크 (선택)')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(accounts.getByLabel('계좌 별칭 (선택)')).toBeFocused();
+  await page.keyboard.type('모임통장');
+  await page.keyboard.press('Enter');
+  await expect(accounts).toBeFocused();
+  await expect(saved).not.toContainText('모임통장');
   await accounts.getByRole('button', { name: '계좌 저장' }).click();
   await expect(saved).toContainText('모임통장');
   expect(await storageDump(page)).not.toContain(FAKE_ACCOUNT);

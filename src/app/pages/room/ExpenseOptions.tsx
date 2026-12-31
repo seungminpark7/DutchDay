@@ -65,7 +65,9 @@ export function ExpenseOptions({
   const [deductionOpen] = useState(hasDeduction);
   const preview = form.splitType === 'weight' || hasDeduction ? previewShares(form, members) : null;
   const enter = (event: KeyboardEvent): void => {
-    if (isSubmitEnter(event.nativeEvent)) onEnter();
+    if (!isSubmitEnter(event.nativeEvent)) return;
+    event.preventDefault();
+    onEnter();
   };
 
   const hint = form.currency === '' ? null : rateHint(form.rate, form.currency);
@@ -99,6 +101,7 @@ export function ExpenseOptions({
             placeholder="1차"
             maxLength={ROUND_LABEL_MAX}
             value={form.roundLabel}
+            enterKeyHint="done"
             onChange={(event) => change({ roundLabel: event.target.value })}
             onKeyDown={enter}
           />
@@ -126,6 +129,7 @@ export function ExpenseOptions({
             placeholder="은행 앱이나 검색으로 확인한 값"
             maxLength={20}
             value={form.rate}
+            enterKeyHint="done"
             onChange={(event) => change({ rate: event.target.value.replace(/[^\d.,]/g, '') })}
             onBlur={() => {
               const scaled = form.currency === '' ? null : parseRate(form.rate, form.currency);
@@ -258,6 +262,7 @@ export function ExpenseOptions({
         data-field="memo"
         maxLength={MEMO_MAX}
         value={form.memo}
+        enterKeyHint="done"
         onChange={(event) => change({ memo: event.target.value })}
         onKeyDown={enter}
       />

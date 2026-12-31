@@ -26,6 +26,7 @@ export function AmountInput({
   ariaLabel?: string;
   value: string;
   onChange: (value: string) => void;
+  /** 없으면 이 칸을 감싼 쪽(focusNextOnEnter)이 옮긴다. */
   onEnter?: (input: HTMLInputElement) => void;
   /** '-' 를 적었을 때. 값에는 들어가지 않는다. */
   onMinus?: () => void;
