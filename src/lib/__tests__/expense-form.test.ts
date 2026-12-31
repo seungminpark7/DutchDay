@@ -248,7 +248,7 @@ describe('지출 입력', () => {
     });
     expect(previewShares(solo, active)?.get(a)).toBe(7000);
     const over = buildExpenseBody(form({ deductions: { [a]: '10,001' } }), active);
-    expect(over).toEqual({ ok: false, message: '혼자 먹은 금액이 지출 금액보다 커요.' });
+    expect(over).toMatchObject({ ok: false, message: '혼자 먹은 금액이 지출 금액보다 커요.' });
   });
 
   it('환불은 금액·선차감·직접 지정·외화의 부호를 모두 바꾸고 -0 을 만들지 않는다', () => {

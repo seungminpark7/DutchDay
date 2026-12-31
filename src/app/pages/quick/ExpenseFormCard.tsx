@@ -3,6 +3,7 @@ import { splitExpense } from '../../../core/calc';
 import { parseAmount } from '../../../lib/amount';
 import type { ReceiptDraft } from '../../../lib/api-types';
 import type { AutoBatch } from '../../../lib/expense-batch';
+import type { FieldName } from '../../../lib/form-field';
 import { localDate } from '../../../lib/format';
 import { isSubmitEnter } from '../../../lib/ime';
 import { NO_PAYERS } from '../../../lib/payers';
@@ -17,7 +18,7 @@ import { AmountInput } from '../../components/AmountInput';
 import { ParticipantPicker } from '../../components/ParticipantPicker';
 import { PayerPicker } from '../../components/PayerPicker';
 import { Button, Card, ErrorText, TextInput } from '../../components/ui';
-import { focusField } from '../../focus-next';
+import { focusField, focusProblem } from '../../focus-next';
 import { useAutoFill } from '../../hooks';
 import { api, ownGeminiKey } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
@@ -58,6 +59,7 @@ export function ExpenseFormCard() {
   // 지출 목록의 '수정'은 화면 밖 위쪽의 입력 칸을 채우므로 그곳으로 데려간다.
   const card = useRef<HTMLElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
+  const amountInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (form.editingId) card.current?.scrollIntoView?.({ block: 'start' });
   }, [form.editingId]);
@@ -68,8 +70,14 @@ export function ExpenseFormCard() {
   };
   const submit = (): void => {
     if (scanning) return;
-    const problem = attempt((current) => submitExpense(current, localDate(new Date())));
+    let at = undefined as FieldName | undefined;
+    const problem = attempt((current) => {
+      const result = submitExpense(current, localDate(new Date()));
+      if (!result.ok) at = result.at;
+      return result;
+    });
     setError(problem);
+    if (at) focusProblem(card.current, at);
     if (problem !== null) return;
     setFilled(null);
     setEntry(entry + 1);
@@ -90,8 +98,14 @@ export function ExpenseFormCard() {
     change(patch);
     setFilled({ message: VOICE_NOTICE, warnings });
   };
-  const submitOnEnter = (event: React.KeyboardEvent): void => {
-    if (isSubmitEnter(event.nativeEvent)) submit();
+  /** 화면에 적힌 순서(차수 → 내용 → 금액)대로 옮긴다. */
+  const enterTo = (
+    event: React.KeyboardEvent,
+    next: React.RefObject<HTMLInputElement | null>,
+  ): void => {
+    if (!isSubmitEnter(event.nativeEvent)) return;
+    event.preventDefault();
+    focusField(next.current);
   };
 
   return (
@@ -117,31 +131,36 @@ export function ExpenseFormCard() {
         <div className="w-24 shrink-0">
           <TextInput
             label="차수"
+            data-field="roundLabel"
             placeholder={nextRoundLabel(draft)}
             maxLength={ROUND_LABEL_MAX}
             value={form.roundLabel}
+            enterKeyHint="next"
             onChange={(event) => change({ roundLabel: event.target.value })}
-            onKeyDown={submitOnEnter}
+            onKeyDown={(event) => enterTo(event, titleInput)}
           />
         </div>
         <TextInput
           ref={titleInput}
           label="내용"
+          data-field="title"
           placeholder="저녁, 택시…"
           maxLength={TITLE_MAX}
           value={form.title}
-          enterKeyHint="done"
+          enterKeyHint="next"
           onChange={(event) => change({ title: event.target.value })}
-          onKeyDown={submitOnEnter}
+          onKeyDown={(event) => enterTo(event, amountInput)}
         />
       </div>
       <AmountInput
+        ref={amountInput}
         large
         label="금액"
+        field="amount"
         value={form.amount}
-        enterKeyHint="next"
+        enterKeyHint="done"
         onChange={(amount) => change({ amount, amountFromPayers: false })}
-        onEnter={() => focusField(titleInput.current)}
+        onEnter={submit}
       />
       <PayerPicker
         form={form}

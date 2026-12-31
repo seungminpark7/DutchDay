@@ -67,6 +67,9 @@ async function expectOneLine(line: Locator): Promise<void> {
   expect(rows, (await line.textContent()) ?? '').toBe(1);
 }
 
+/** WebKit 은 같은 줄의 두 요소도 0.05px 쯤 다르게 잴 때가 있다. 눈에 보이는 어긋남은 1px 부터다. */
+const SUBPIXEL = 0.5;
+
 const HINT = /^(1원 단위에서는|가장 가까운|\d+원 미만)/;
 
 test('금액 맞춤 설명은 단위와 방식을 따라간다', async ({ page }) => {
@@ -234,7 +237,7 @@ test('거절을 누르면 두 버튼 줄이 확인 물음으로 바뀌고, 취�
     const sibling = element.parentElement!.querySelector('[aria-label^="거절"]')!;
     return sibling.getBoundingClientRect().top - element.getBoundingClientRect().top;
   });
-  expect(rowTop).toBe(0);
+  expect(Math.abs(rowTop)).toBeLessThan(SUBPIXEL);
   const a = await approve.boundingBox();
 
   await reject.click();
@@ -247,7 +250,7 @@ test('거절을 누르면 두 버튼 줄이 확인 물음으로 바뀌고, 취�
   await ask.getByRole('button', { name: '취소' }).click();
   await expect(approve).toBeVisible();
   await expect(reject).toBeFocused();
-  expect((await approve.boundingBox())!.width).toBe(a!.width);
+  expect(Math.abs((await approve.boundingBox())!.width - a!.width)).toBeLessThan(SUBPIXEL);
 
   await reject.click();
   await confirmIn(page, '거절하기');

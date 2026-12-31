@@ -8,7 +8,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
@@ -60,8 +60,8 @@ import { useQuickStore } from '../stores/useQuickStore';
 import { showToast, toasts } from '../toasts';
 import { AccountSheet } from './AccountSheet';
 import { InstallGuide } from './InstallGuide';
-import { PushButton, PushSheet, pushUnavailable } from './PushSheet';
-import { restoreRoom } from './RemovedRoomsSheet';
+import { BulkToggle, PushButton, PushSheet, pushUnavailable } from './PushSheet';
+import { restoreRoom, restoreRooms } from './RemovedRoomsSheet';
 
 /** 닉네임이 '나' 그대로면 '나' 를 두 번 적지 않는다. */
 const hostLabel = (name: string): string =>
@@ -277,6 +277,15 @@ function removeQuestion(room: RecentRoom): string {
   return `${place} 목록에서 지울까요? 방은 남고, 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간 복구할 수 있어요.`;
 }
 
+/** 홈 오른쪽 위 버튼의 이름을 따른다. 로그인하지 않았으면 '로그인'이다. */
+const removedNotice = (what: string): string => {
+  const entry = account.getSnapshot().username === null ? '로그인' : '내 계정';
+  return `${what} ${entry} > 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간 복구할 수 있어요.`;
+};
+
+/** 방 하나가 아니라 목록 전체를 지울지 묻는 중. 방 ID 와 겹치지 않는다. */
+const ALL = 'all';
+
 function RecentRoomList({
   list,
   alerts,
@@ -287,33 +296,73 @@ function RecentRoomList({
   onGuide: () => void;
 }) {
   const [asking, setAsking] = useState<string | null>(null);
+  const removeAll = useRef<HTMLButtonElement>(null);
 
-  const remove = (room: RecentRoom): void => {
-    const bell = alerts.bells.get(room.roomId);
-    const target = alerts.rooms.find((item) => item.roomId === room.roomId);
-    const left = push.leave(room.roomId, room.hostKey);
-    account.removeRoom(room.roomId);
-    // 홈 오른쪽 위 버튼의 이름을 따른다. 로그인하지 않았으면 '로그인'이다.
-    const entry = account.getSnapshot().username === null ? '로그인' : '내 계정';
-    showToast(
-      `목록에서 지웠어요. ${entry} > 지운 방 보관함에서 ${REMOVED_ROOM_DAYS}일간 복구할 수 있어요.`,
-      {
-        label: '되돌리기',
-        run: () => {
-          restoreRoom(room.roomId);
-          // 지우면서 끈 알림도 다시 켠다.
-          if (bell?.on && target) {
-            void left.then(() => push.setRooms([{ ...target, ...bell }], true));
-          }
-        },
+  /** 앞서 지운 방의 안내가 물음을 가리지 않게 닫는다. 그 방은 보관함에서 복구한다. */
+  const ask = (what: string): void => {
+    toasts.close();
+    setAsking(asking === what ? null : what);
+  };
+
+  const remove = (gone: readonly RecentRoom[], message: string, restore: () => void): void => {
+    const ids = new Set(gone.map((room) => room.roomId));
+    const ringing = alerts.rooms.flatMap((room) => {
+      const bell = alerts.bells.get(room.roomId);
+      return ids.has(room.roomId) && bell?.on ? [{ ...room, ...bell }] : [];
+    });
+    const left = Promise.all(gone.map((room) => push.leave(room.roomId, room.hostKey)));
+    for (const { roomId } of gone) account.removeRoom(roomId);
+    showToast(removedNotice(message), {
+      label: '되돌리기',
+      run: () => {
+        restore();
+        // 지우면서 끈 알림도 다시 켠다.
+        if (ringing.length > 0) void left.then(() => push.setRooms(ringing, true));
       },
-    );
+    });
   };
 
   if (list.length === 0) return null;
   const visits = visitLabels(list);
   return (
-    <Card title="최근 정산 방">
+    <Card
+      title="최근 정산 방"
+      action={
+        (alerts.rooms.length > 0 || list.length > 1) && (
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+            {alerts.rooms.length > 0 && <BulkToggle alerts={alerts} onGuide={onGuide} />}
+            {list.length > 1 && (
+              <button
+                ref={removeAll}
+                type="button"
+                className={`min-h-11 min-w-11 text-right text-sm font-semibold whitespace-nowrap text-send ${PRESS}`}
+                onClick={() => ask(ALL)}
+              >
+                전체 삭제
+              </button>
+            )}
+          </div>
+        )
+      }
+    >
+      {asking === ALL && list.length > 1 && (
+        <ConfirmPanel
+          question={`최근 정산 방 ${list.length}개를 목록에서 모두 지울까요? 지운 방 보관함에서 다시 볼 수 있어요.`}
+          confirmLabel="모두 지우기"
+          // 알림을 켜는 중에 지우면 지운 방의 알림이 켜진 채 남는다.
+          disabled={alerts.working.size > 0}
+          onCancel={() => {
+            setAsking(null);
+            removeAll.current?.focus();
+          }}
+          onConfirm={() => {
+            setAsking(null);
+            remove(list, `방 ${list.length}개를 목록에서 지웠어요.`, () =>
+              restoreRooms(list.map((room) => room.roomId)),
+            );
+          }}
+        />
+      )}
       <ul className="flex flex-col gap-1">
         {list.map((room) => (
           <li key={room.roomId} className="flex flex-wrap items-center gap-x-2">
@@ -343,11 +392,7 @@ function RecentRoomList({
                 type="button"
                 aria-label={`${room.title || '방'} 목록에서 지우기`}
                 className={`flex size-11 shrink-0 items-center justify-center rounded-xl text-sub ${PRESS}`}
-                onClick={() => {
-                  // 앞서 지운 방의 안내가 물음을 가리지 않게 닫는다. 그 방은 보관함에서 복구한다.
-                  toasts.close();
-                  setAsking(asking === room.roomId ? null : room.roomId);
-                }}
+                onClick={() => ask(room.roomId)}
               >
                 <Trash2 aria-hidden size={18} />
               </button>
@@ -359,7 +404,7 @@ function RecentRoomList({
                 onCancel={() => setAsking(null)}
                 onConfirm={() => {
                   setAsking(null);
-                  remove(room);
+                  remove([room], '목록에서 지웠어요.', () => restoreRoom(room.roomId));
                 }}
               />
             )}

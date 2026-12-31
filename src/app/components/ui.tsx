@@ -55,16 +55,26 @@ export function Remainder({ remainder }: { remainder: number }) {
 
 export function Card({
   title,
+  action,
   children,
   ref,
 }: {
   title?: ReactNode;
+  /** 제목 줄 오른쪽 끝의 버튼들. 아주 좁은 화면에서만 다음 줄로 내린다. */
+  action?: ReactNode;
   children: ReactNode;
   ref?: Ref<HTMLElement>;
 }) {
   return (
     <section ref={ref} className="animate-rise rounded-2xl bg-card p-4">
-      {title !== undefined && <h2 className="mb-3 text-lg font-bold">{title}</h2>}
+      {action ? (
+        <div className="mb-1 flex min-h-11 flex-wrap items-center justify-between gap-x-2">
+          <h2 className="text-lg font-bold whitespace-nowrap">{title}</h2>
+          {action}
+        </div>
+      ) : (
+        title !== undefined && <h2 className="mb-3 text-lg font-bold">{title}</h2>
+      )}
       <div className="flex flex-col gap-3">{children}</div>
     </section>
   );

@@ -338,6 +338,124 @@ describe('방 카드의 벨', () => {
   });
 });
 
+describe('최근 정산 방의 전체 켜기·끄기', () => {
+  const bulk = () =>
+    screen.queryByRole<HTMLButtonElement>('button', {
+      name: /^전체 (켜기|끄기), 총무인 방의 알림$/,
+    });
+  const dialog = () => screen.queryByRole('dialog', { name: '알림 설정' });
+
+  it('총무인 방이 없으면 없고, 하나라도 있으면 있다', async () => {
+    support();
+    addRoom('남의 방', { host: false });
+    addRoom('다른 방', { host: false });
+    open();
+    expect(bulk()).toBeNull();
+    expect(screen.getByRole('button', { name: '전체 삭제' })).toBeTruthy();
+    addRoom('제주 여행');
+    open();
+    await findBell('제주 여행');
+    expect(bulk()?.textContent).toBe('전체 켜기');
+  });
+
+  it('모두 꺼져 있으면 모두 켜고, 하나라도 켜져 있으면 켜진 방만 끈다', async () => {
+    support();
+    fake.permission = 'granted';
+    addRoom('제주 여행');
+    addRoom('동창회');
+    addRoom('남의 방', { host: false });
+    const put = vi.mocked(api.putPushSubscription);
+    const { release } = holdFrom(put, 2);
+    open();
+    await findBell('제주 여행');
+    await findBell('동창회');
+    fireEvent.click(bulk()!);
+    // 첫 방만 켜진 중간에도 말이 뒤집히지 않고, 다시 누를 수 없다.
+    await waitFor(() => expect(flipped(true)).toBe(1));
+    expect(bulk()?.textContent).toBe('전체 켜기');
+    expect(bulk()?.disabled).toBe(true);
+    release();
+    await waitFor(() => expect(flipped(true)).toBe(2));
+    await waitFor(() => expect(bulk()?.textContent).toBe('전체 끄기'));
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(toasts.get()?.message).toBe('전체 방 알림을 켰어요.');
+    expect(entry()?.textContent).toBe('켜짐');
+
+    fireEvent.click(bell('제주 여행')!);
+    await waitFor(() => expect(pressed('제주 여행')).toBe('false'));
+    expect(bulk()?.textContent).toBe('전체 끄기');
+    await waitFor(() => expect(bulk()?.disabled).toBe(false));
+    fireEvent.click(bulk()!);
+    await waitFor(() => expect(bulk()?.textContent).toBe('전체 켜기'));
+    expect(flipped(true)).toBe(0);
+    expect(api.deletePushSubscription).toHaveBeenCalledTimes(2);
+    expect(toasts.get()?.message).toBe('전체 방 알림을 껐어요.');
+    expect(dialog()).toBeNull();
+  });
+
+  it.each<[string, NotificationPermission, string]>([
+    ['미설정', 'default', '전체 방 알림을 켤까요?'],
+    ['차단', 'denied', PUSH_BLOCKED],
+  ])('기기 알림이 %s 상태면 알림 설정 시트를 연다', async (_, permission, text) => {
+    support();
+    fake.permission = permission;
+    addRoom('제주 여행');
+    open();
+    await findBell('제주 여행');
+    fireEvent.click(bulk()!);
+    expect(dialog()?.textContent).toContain(text);
+    expect(api.putPushSubscription).not.toHaveBeenCalled();
+  });
+
+  it('확인하지 못한 방이 있으면 켜지 않고 시트에서 알린다', async () => {
+    support();
+    fake.permission = 'granted';
+    addRoom('제주 여행');
+    answers.set(addRoom('동창회').roomId, 'offline');
+    open();
+    await findBell('제주 여행');
+    fireEvent.click(bulk()!);
+    await within(dialog()!).findByText('확인하지 못한 방이 있어요. 연결을 확인해 주세요.');
+    expect(api.putPushSubscription).not.toHaveBeenCalled();
+  });
+
+  it('일부가 실패하면 남은 수와 까닭을 알린다', async () => {
+    support();
+    fake.permission = 'granted';
+    addRoom('제주 여행');
+    addRoom('동창회');
+    vi.mocked(api.putPushSubscription).mockRejectedValueOnce(
+      new ApiError(409, 'PUSH_SUBSCRIPTION_LIMIT', '기기 5대까지'),
+    );
+    open();
+    await findBell('제주 여행');
+    await findBell('동창회');
+    fireEvent.click(bulk()!);
+    await waitFor(() =>
+      expect(toasts.get()?.message).toBe('1개 방은 바꾸지 못했어요. 기기 5대까지'),
+    );
+  });
+
+  it('전체 삭제는 켜 둔 알림을 끄고, 되돌리면 켜져 있던 방만 다시 켠다', async () => {
+    support();
+    const on = addRoom('제주 여행');
+    addRoom('동창회');
+    await turnOn(on);
+    vi.mocked(api.putPushSubscription).mockClear();
+    open();
+    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: '전체 삭제' }));
+    fireEvent.click(screen.getByRole('button', { name: '모두 지우기' }));
+    expect(rooms.list()).toEqual([]);
+    await waitFor(() => expect(fake.browser).toBeNull());
+    expect(api.deletePushSubscription).toHaveBeenCalledTimes(1);
+    toasts.get()?.action?.run();
+    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
+    expect(pressed('동창회')).toBe('false');
+    expect(api.putPushSubscription).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('일괄 모달', () => {
   it('모두 꺼져 있으면 전체 켜기만, 모두 켜지면 전체 끄기만 있다', async () => {
     support();

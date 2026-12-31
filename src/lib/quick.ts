@@ -3,6 +3,8 @@ import { calculateSettlement, splitExpense } from '../core/calc';
 import type { SettlementResult, Split } from '../core/calc';
 import { MAX_AMOUNT_KRW, parseAmount } from './amount';
 import type { CreateExpenseBody, RoundingMode, RoundingUnit, TransferMode } from './api-types';
+import { emptyOrLast, fieldProblem as fail } from './form-field';
+import type { FieldProblem } from './form-field';
 import { createToken } from './ids';
 import { checkPayers, NO_PAYERS } from './payers';
 import type { PayerFields } from './payers';
@@ -116,9 +118,8 @@ export function createDraft(defaults: RoomDefaults = PLAIN_DEFAULTS): QuickDraft
 }
 
 /** 입력을 받아들이지 못한 이유를 화면 문구로 돌려준다. */
-export type Result<T> = { ok: true; value: T } | { ok: false; message: string };
+export type Result<T> = { ok: true; value: T } | FieldProblem;
 
-const fail = (message: string): { ok: false; message: string } => ({ ok: false, message });
 const done = <T>(value: T): Result<T> => ({ ok: true, value });
 
 export function nameProblem(name: string, others: readonly string[]): string | null {
@@ -241,25 +242,26 @@ export function submitExpense(draft: QuickDraft, today: string): Result<QuickDra
   const { form, expenses, members } = draft;
   const amountKrw = parseAmount(form.amount);
   if (amountKrw === null || amountKrw <= 0 || amountKrw > MAX_AMOUNT_KRW) {
-    return fail('금액을 입력해 주세요.');
+    return fail('금액을 입력해 주세요.', 'amount');
   }
   const editing = expenses.find((expense) => expense.id === form.editingId);
   if (!editing && expenses.length >= MAX_EXPENSES) {
     return fail(`지출은 ${MAX_EXPENSES}건까지예요.`);
   }
-  for (const [value, max] of [
-    [form.title, TITLE_MAX],
-    [form.roundLabel, ROUND_LABEL_MAX],
+  for (const [at, max] of [
+    ['title', TITLE_MAX],
+    ['roundLabel', ROUND_LABEL_MAX],
   ] as const) {
-    const problem = textProblem(value, max);
-    if (problem && problem !== 'EMPTY') return fail(textProblemMessage(problem, max));
+    const problem = textProblem(form[at], max);
+    if (problem && problem !== 'EMPTY') return fail(textProblemMessage(problem, max), at);
   }
   const paid = form.payers && checkPayers(amountKrw, form.payers);
   if (paid && !paid.ok) return paid;
   const participants = formParticipants(draft);
   if (participants.length === 0) return fail('함께한 사람을 한 명 이상 골라 주세요.');
   if (form.splitType === 'exact' && exactRemainder(draft) !== 0) {
-    return fail('나눈 금액의 합이 지출 금액과 같아야 해요.');
+    const wrong = emptyOrLast(participants, ({ id }) => parseAmount(form.exact[id] ?? '') === null);
+    return fail('나눈 금액의 합이 지출 금액과 같아야 해요.', wrong && `exact:${wrong.id}`);
   }
   const split: QuickSplit =
     form.splitType === 'equal'

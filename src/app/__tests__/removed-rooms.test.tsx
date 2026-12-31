@@ -132,3 +132,48 @@ it('최근 방이 가득 차면 까닭을 알리고 보관함에 남긴다', () 
   expect(toasts.get()?.message).toContain('최근 정산 방이 30개로 가득 찼어요.');
   expect(account.listRemoved()).toHaveLength(1);
 });
+
+it('전체 삭제: 방이 2개 이상일 때만 있고, 한 번 물은 뒤 모두 지우며 되돌리거나 보관함에서 복구한다', () => {
+  addRoom('제주 여행');
+  const { unmount } = open();
+  expect(screen.queryByRole('button', { name: '전체 삭제' })).toBeNull();
+  unmount();
+  addRoom('남의 방', false);
+  addRoom('회식');
+  const before = rooms.list();
+  open();
+  expect(screen.getByRole('heading', { name: '최근 정산 방' })).toBeTruthy();
+  // 줄마다의 지우기 아이콘은 회색 그대로다.
+  expect(button('전체 삭제').className).toContain('text-send');
+  expect(button('전체 삭제').querySelector('svg')).toBeNull();
+  expect(button('회식 목록에서 지우기').className).toContain('text-sub');
+
+  fireEvent.click(button('전체 삭제'));
+  expect(screen.getByRole('alertdialog').textContent).toContain(
+    '최근 정산 방 3개를 목록에서 모두 지울까요? 지운 방 보관함에서 다시 볼 수 있어요.',
+  );
+  expect(rooms.list()).toHaveLength(3);
+  confirm('취소');
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(document.activeElement).toBe(button('전체 삭제'));
+  expect(rooms.list()).toHaveLength(3);
+
+  fireEvent.click(button('전체 삭제'));
+  confirm('모두 지우기');
+  expect(rooms.list()).toEqual([]);
+  expect(screen.queryByRole('heading', { name: '최근 정산 방' })).toBeNull();
+  expect(toasts.get()?.message).toBe(
+    '방 3개를 목록에서 지웠어요. 로그인 > 지운 방 보관함에서 30일간 복구할 수 있어요.',
+  );
+  fireEvent.click(button('되돌리기'));
+  expect(rooms.list()).toEqual(before);
+  expect(toasts.get()?.message).toBe('방 3개를 최근 정산 방으로 되돌렸어요.');
+
+  fireEvent.click(button('전체 삭제'));
+  confirm('모두 지우기');
+  const sheet = openTrash();
+  expect(within(sheet).getAllByRole('listitem')).toHaveLength(3);
+  fireEvent.click(button('제주 여행 복구'));
+  expect(link('제주 여행')?.textContent).toContain('총무');
+  expect(account.listRemoved()).toHaveLength(2);
+});

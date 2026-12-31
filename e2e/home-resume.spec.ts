@@ -93,6 +93,9 @@ test("지출 추가의 빈 금액 칸은 '0' 뒤에 커서 자리를 남긴다",
     .first()
     .click();
   const amount = page.getByRole('textbox', { name: '금액' });
+  // 영수증·음성 버튼을 키보드가 가리지 않게, 열 때는 금액에 초점을 두지 않는다.
+  await expect(page.getByRole('dialog', { name: '지출 추가' })).toBeFocused();
+  await amount.click();
   await expect(amount).toBeFocused();
   const gap = await amount.evaluate((input) =>
     parseFloat(getComputedStyle(input, '::placeholder').letterSpacing),
