@@ -2,6 +2,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MANUAL_PARTS, MANUAL_PPTX, MANUAL_SECTIONS } from '../../data/manual';
+import { OTHER_BANKS, SECURITIES_BANKS, TOSS_BANKS } from '../banks';
 import { isBlankQuery, normalizeSearch, searchManual } from '../manual-search';
 
 const find = (query: string): string[] =>
@@ -11,7 +12,8 @@ describe('매뉴얼 검색', () => {
   it('띄어쓰기, 문장부호, 대소문자를 무시하고 부분 일치로 찾는다', () => {
     expect(normalizeSearch('외화 · 인분 (CSV)')).toBe('외화인분csv');
     const spaced = find('총무 링크');
-    expect(spaced[0]).toBe('create-room');
+    expect(spaced[0]).toBe('room-links');
+    expect(spaced).toContain('create-room');
     expect(find('총무링크')).toEqual(spaced);
     expect(find(' 총 무 링 크 ')).toEqual(spaced);
     expect(find('gemini')).toEqual(find('GEMINI'));
@@ -116,14 +118,27 @@ describe('매뉴얼 자료', () => {
     const ids = MANUAL_SECTIONS.map(({ id }) => id);
     expect(new Set(ids).size).toBe(ids.length);
     ids.forEach((id) => expect(id).toMatch(/^[a-z][a-z-]*$/));
+    // 'part-' 는 파트 바로가기의 주소다(ManualPage).
+    ids.forEach((id) => expect(id).not.toMatch(/^part-/));
     for (const { id } of MANUAL_PARTS) {
       expect(MANUAL_SECTIONS.some(({ part }) => part === id)).toBe(true);
     }
   });
 
-  it('public/manual 에는 쓰는 그림 14장과 원본 PPTX 만 있다', () => {
+  it('지원 은행의 수와 이름은 화면의 선택지와 같다', () => {
+    const banks = MANUAL_SECTIONS.find(({ id }) => id === 'bank-accounts');
+    expect(banks?.steps.slice(0, 3).map(({ title, text }) => [title, text])).toEqual([
+      [`주요 은행 ${TOSS_BANKS.length}곳`, TOSS_BANKS.join(', ')],
+      [`증권사 ${SECURITIES_BANKS.length}곳`, SECURITIES_BANKS.join(', ')],
+      [`기타 은행 · 상호금융 ${OTHER_BANKS.length}곳`, OTHER_BANKS.join(', ')],
+    ]);
+    const total = TOSS_BANKS.length + SECURITIES_BANKS.length + OTHER_BANKS.length;
+    expect(banks?.summary).toContain(`${total}곳`);
+  });
+
+  it('public/manual 에는 쓰는 그림 18장과 원본 PPTX 만 있다', () => {
     const images = MANUAL_SECTIONS.flatMap(({ image }) => (image ? [image] : []));
-    expect(images).toHaveLength(14);
+    expect(images).toHaveLength(18);
     const used = [MANUAL_PPTX.href, ...images.map(({ src }) => src)].map((path) =>
       decodeURIComponent(path).replace('/manual/', ''),
     );

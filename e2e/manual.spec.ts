@@ -191,7 +191,7 @@ test('지운 방 보관함을 찾아가고, API 키는 Google API 로 적는다'
   expect(errors).toEqual([]);
 });
 
-test('PPTX 원본은 누를 때 내려받고, 그림 14장이 모두 열린다', async ({ page }) => {
+test('PPTX 원본은 누를 때 내려받고, 그림 18장이 모두 열린다', async ({ page }) => {
   const errors = watchAll(page);
   await page.goto('/#/manual');
   const href = await page.getByRole('link', { name: /PPTX 원본 내려받기/ }).getAttribute('href');
@@ -204,7 +204,7 @@ test('PPTX 원본은 누를 때 내려받고, 그림 14장이 모두 열린다',
   expect(readFileSync(await download.path()).equals(original)).toBe(true);
 
   const images = page.locator('main img');
-  await expect(images).toHaveCount(14);
+  await expect(images).toHaveCount(18);
   for (const image of await images.all()) {
     await expect(image).toHaveAttribute('loading', 'lazy');
     await image.scrollIntoViewIfNeeded();
@@ -220,10 +220,10 @@ test('PPTX 원본은 누를 때 내려받고, 그림 14장이 모두 열린다',
   expect(errors).toEqual([]);
 });
 
-test('그림 14장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어간다', async ({ page }) => {
+test('그림 18장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어간다', async ({ page }) => {
   await page.goto('/#/manual');
   const images = page.locator('main img');
-  await expect(images).toHaveCount(14);
+  await expect(images).toHaveCount(18);
   for (const width of [280, 320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     const frames = await images.evaluateAll((elements) =>
@@ -268,7 +268,7 @@ test('그림 14장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어�
       const [min, max] = [Math.min(...sizes), Math.max(...sizes)];
       expect(
         max - min,
-        `화면 ${width}px 틀 14개의 ${side}: 최소 ${min}px, 최대 ${max}px`,
+        `화면 ${width}px 틀 18개의 ${side}: 최소 ${min}px, 최대 ${max}px`,
       ).toBeLessThanOrEqual(0.5);
     }
     expect([...new Set(frames.map(({ look }) => look))]).toEqual([
@@ -276,6 +276,42 @@ test('그림 14장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어�
     ]);
     await expectCleanLayout(page, `매뉴얼 그림 ${width}px`);
   }
+});
+
+test('파트 바로가기 칩은 찾는 중에도 그 파트로 옮겨 가고, 히스토리를 쌓지 않는다', async ({
+  page,
+}) => {
+  const errors = watchAll(page);
+  await page.goto('/');
+  await page.goto('/#/manual');
+  const chips = page.getByRole('navigation', { name: '파트 바로가기' }).getByRole('button');
+  await expect(chips).toHaveText(['시작하기', '내 계정', '빠른 정산', '정산 방', '공유·설정']);
+  const parts = ['start', 'account', 'quick', 'room', 'share'];
+  for (const [index, id] of [...parts.entries()].reverse()) {
+    await chips.nth(index).click();
+    await expect(page.locator(`#part-${id}`)).toBeFocused();
+    await expectScrolledTo(page, `part-${id}`);
+  }
+  // 같은 칩을 다시 눌러도, 결과를 보는 중에 눌러도 옮겨 간다.
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await chips.nth(0).click();
+  await expectScrolledTo(page, 'part-start');
+  await search(page).fill('영수증');
+  const results = page.getByRole('region', { name: '검색 결과' });
+  await expect(results).toBeVisible();
+  await chips.nth(3).click();
+  await expect(results).toHaveCount(0);
+  await expect(search(page)).toHaveValue('');
+  await expectScrolledTo(page, 'part-room');
+  await page.reload();
+  await expectScrolledTo(page, 'part-room');
+  for (const width of [280, 360, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expectCleanLayout(page, `매뉴얼 바로가기 ${width}px`);
+  }
+  await page.goBack();
+  await expect(page.getByRole('button', { name: /여행·모임 정산 방/ })).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test('방 설정과 홈 화면에는 매뉴얼 버튼을 두지 않는다', async ({ page }) => {

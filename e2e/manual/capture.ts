@@ -1,17 +1,28 @@
 /**
- * 사용자 매뉴얼의 그림 14장을 로컬 서버의 실제 화면에서 찍는다. 휴대폰 테두리는 넣지 않는다.
+ * 사용자 매뉴얼의 그림 18장을 로컬 서버의 실제 화면에서 찍는다. 휴대폰 테두리는 넣지 않는다.
  * 테두리는 웹에서는 CSS(ManualPage.tsx)가, PPTX 에서는 scripts/manual_images.py 가 그린다.
  * 번호를 붙일 자리도 함께 재서 PPTX 의 번호가 화면과 어긋나지 않게 한다.
  */
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { confirmIn, openSettings, openTab, sheetsSettled, signSheet } from '../helpers';
+import {
+  confirmIn,
+  inviteLink,
+  newPhone,
+  openSettings,
+  openTab,
+  sheetsSettled,
+  signSheet,
+  storedRoom,
+} from '../helpers';
 
 const OUT = '.wrangler/manual';
 const ROOM = '제주 여행 매뉴얼 예시';
 /** 숫자를 모두 0 으로 쓴 가짜 계좌(AGENTS.md §3). */
 const ACCOUNT_NO = '0000-00-0000000';
+/** 언제 찍어도 저녁 모임의 날짜와 시각이 보이게 한다. */
+const NOW = '2026-12-28T20:10:00+09:00';
 
 type Box = readonly [x: number, y: number, width: number, height: number];
 const boxes: Record<string, Box[]> = {};
@@ -77,25 +88,42 @@ const scrollTo = (target: Locator, top: number): Promise<void> =>
     else window.scrollBy(0, move);
   }, top);
 
-/** 글칸에서 '■ 제목'부터 다음 빈 줄 앞까지의 자리. 그 위로 두 줄이 되는 긴 줄이 없어야 맞다. */
+/** 글칸에서 '■ 제목'부터 다음 빈 줄 앞까지의 자리. 두 줄로 접힌 줄도 세도록 같은 모양의 칸에서 잰다. */
 const paragraph = (text: Locator, title: string): Promise<Box> =>
   text.evaluate((area: HTMLTextAreaElement, heading) => {
-    const { lineHeight, paddingTop, paddingLeft } = getComputedStyle(area);
     const lines = area.value.split('\n');
     const first = lines.indexOf(`■ ${heading}`);
     const last = lines.indexOf('', first);
     if (first < 0 || last < 0) throw new Error(`글에 없음: ${heading}`);
-    const { x, y, width } = area.getBoundingClientRect();
-    const [line, top, left] = [lineHeight, paddingTop, paddingLeft].map(parseFloat) as [
+    const { font, letterSpacing, paddingTop, paddingLeft, paddingRight, wordBreak, overflowWrap } =
+      getComputedStyle(area);
+    const [top, left, right] = [paddingTop, paddingLeft, paddingRight].map(parseFloat) as [
       number,
       number,
       number,
     ];
+    const width = area.clientWidth - left - right;
+    const mirror = document.createElement('div');
+    Object.assign(mirror.style, { font, letterSpacing, wordBreak, overflowWrap });
+    Object.assign(mirror.style, {
+      position: 'absolute',
+      whiteSpace: 'pre-wrap',
+      width: `${width}px`,
+    });
+    document.body.append(mirror);
+    // 맨 끝의 빈 줄은 높이에 들지 않으므로 폭이 없는 글자를 붙여 잰다.
+    const heightOf = (count: number): number => {
+      mirror.textContent = `${lines.slice(0, count).join('\n')}\u200b`;
+      return mirror.getBoundingClientRect().height;
+    };
+    const [start, end] = [heightOf(first), heightOf(last)];
+    mirror.remove();
+    const box = area.getBoundingClientRect();
     return [
-      x + left,
-      y + top + first * line - area.scrollTop,
-      width - left * 2,
-      (last - first) * line,
+      box.x + area.clientLeft + left,
+      box.y + area.clientTop + top + start - area.scrollTop,
+      width,
+      end - start,
     ] as const;
   }, title);
 
@@ -104,12 +132,18 @@ const close = async (sheet: Locator): Promise<void> => {
   await expect(sheet).toBeHidden();
 };
 
-test('매뉴얼 그림', async ({ page, context }) => {
+test('매뉴얼 그림', async ({ page, context, browser }) => {
   await context.grantPermissions(['notifications']);
   test.setTimeout(180_000);
   mkdirSync(OUT, { recursive: true });
-  // 언제 찍어도 저녁 모임의 날짜와 시각이 보이게 한다.
-  await page.clock.setFixedTime('2026-12-28T20:10:00+09:00');
+  await page.clock.setFixedTime(NOW);
+  // 휴대폰처럼 공유를 지원하게 한다. 데스크톱 Chromium 에는 없어 '공유' 버튼이 숨는다.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: () => Promise.resolve(),
+    });
+  });
   // 알림과 영수증·음성 입력을 켠 서버처럼 답한다. 외부 서비스는 부르지 않는다.
   await page.route(/\/api\/rooms\/[\w-]+$/, async (route) => {
     if (route.request().method() !== 'GET') return route.continue();
@@ -128,6 +162,7 @@ test('매뉴얼 그림', async ({ page, context }) => {
   });
   const button = (name: string | RegExp, scope: Page | Locator = page) =>
     scope.getByRole('button', { name, exact: typeof name === 'string' });
+  const group = (name: string, scope: Page | Locator = page) => scope.getByRole('group', { name });
 
   await page.goto('/');
   await shoot(page, 'home', [
@@ -141,6 +176,14 @@ test('매뉴얼 그림', async ({ page, context }) => {
   await button('로그인').click();
   const sign = signSheet(page);
   await button('새 계정', sign).click();
+  // 쓸 수 없는 글자를 적으면 바로 알리는 모습을 보인다.
+  await sign.getByLabel('아이디').fill('ji_young');
+  await shoot(page, 'sign-up', [
+    [sign.getByRole('heading', { name: '새 계정' }), group('로그인 방법', sign)],
+    [sign.getByLabel('아이디'), sign.getByRole('status').filter({ hasText: '밑줄(_)' })],
+    [sign.getByLabel('비밀번호', { exact: true }), sign.getByText(/^8자 이상으로 정해 주세요/)],
+    button('새 계정 만들기', sign),
+  ]);
   await sign.getByLabel('아이디').fill('jiyoung');
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
@@ -245,7 +288,6 @@ test('매뉴얼 그림', async ({ page, context }) => {
   };
   await spend('저녁 식사', '90000');
   await scrollTo(page.getByRole('textbox', { name: '차수' }), 40);
-  const group = (name: string, scope: Page | Locator = page) => scope.getByRole('group', { name });
   await shoot(page, 'quick-expense', [
     ['차수', '내용', '금액'].map((name) => page.getByRole('textbox', { name })),
     button('분할 결제'),
@@ -279,6 +321,13 @@ test('매뉴얼 그림', async ({ page, context }) => {
   await button('방 만들기').click();
   await expect(page.getByRole('tablist')).toBeVisible();
 
+  await expect(page.getByRole('heading', { name: '방이 만들어졌어요' })).toBeVisible();
+  await shoot(page, 'invite', [
+    button('초대 링크 복사'),
+    button('초대 링크 공유'),
+    button('총무 링크 복사 (백업용)'),
+    button('확인했어요'),
+  ]);
   await button('확인했어요').click();
   await button('지출 추가').click();
   const expense = page.getByRole('dialog', { name: '지출 추가' });
@@ -309,15 +358,53 @@ test('매뉴얼 그림', async ({ page, context }) => {
     page.getByRole('heading', { name: '이렇게 보내세요' }),
     page.getByRole('tab', { name: '정산 현황' }),
   ]);
+  // 총무가 받을 때. 계좌가 없으면 이 시트에서 바로 등록한다.
   await button('민수 → 지영 받기 · QR').click();
-  const transfer = page.getByRole('dialog', { name: '민수 → 지영' });
-  await shoot(page, 'transfer', [
-    [transfer.getByRole('heading', { name: '민수 → 지영' }), transfer.getByText('7,500원')],
-    button('금액 복사', transfer),
-    button('받았어요', transfer),
+  const receive = page.getByRole('dialog', { name: '민수 → 지영' });
+  await shoot(page, 'receive', [
+    [receive.getByRole('heading', { name: '민수 → 지영' }), receive.getByText('7,500원')],
+    button('금액 복사', receive),
+    button('내 계좌 등록하기', receive),
+    button('받았어요', receive),
   ]);
-  await close(transfer);
+  await button('내 계좌 등록하기', receive).click();
+  const register = page.getByRole('dialog', { name: '내 계좌 등록' });
+  await register.getByLabel('은행', { exact: true }).selectOption('카카오뱅크');
+  await register.getByLabel('계좌번호').fill(ACCOUNT_NO);
+  await register.getByLabel('예금주').fill('김지영');
+  await button('계좌 저장', register).click();
+  await expect(register).toBeHidden();
+  await expect(receive).toContainText(ACCOUNT_NO);
+  await close(receive);
   await sheetsSettled(page);
+
+  // 참여자가 보낼 때. 다른 휴대폰에서 초대 링크로 들어온다.
+  const roomId = /room\/([\w-]+)/.exec(page.url())?.[1] ?? '';
+  const inviteKey = (await storedRoom(page, roomId))?.inviteKey ?? '';
+  const [guestContext, guest] = await newPhone(browser);
+  await guest.clock.setFixedTime(NOW);
+  // 등록일은 서버 시계라 찍는 날마다 달라진다. 등록한 지 오래된 계좌의 평소 화면을 보인다.
+  await guest.route('**/transfer-sheet', async (route) => {
+    const response = await route.fetch();
+    const sheet = (await response.json()) as { accounts: { account_updated_at: number }[] };
+    const accounts = sheet.accounts.map((account) => ({ ...account, account_updated_at: 0 }));
+    return route.fulfill({ response, json: { ...sheet, accounts } });
+  });
+  await guest.goto(inviteLink({ roomId, inviteKey, hostKey: '' }));
+  await guest
+    .getByRole('dialog', { name: '내 이름을 골라 주세요' })
+    .getByText('민수', { exact: true })
+    .click();
+  await openTab(guest, '정산 현황');
+  await button('민수 → 지영 송금하기', guest).click();
+  const transfer = guest.getByRole('dialog', { name: '민수 → 지영' });
+  await expect(transfer.getByRole('link', { name: '토스로 송금' })).toBeVisible();
+  await shoot(guest, 'transfer', [
+    [transfer.getByRole('heading', { name: '민수 → 지영' }), transfer.getByText('7,500원')],
+    [transfer.getByRole('link', { name: '토스로 송금' }), button('금액 복사', transfer)],
+    button('송금했어요', transfer),
+  ]);
+  await guestContext.close();
   await button('회비 · 미리 보낸 돈 적기').click();
   const record = page.getByRole('dialog', { name: '회비 · 미리 보낸 돈' });
   await shoot(page, 'prepaid', [
@@ -343,10 +430,22 @@ test('매뉴얼 그림', async ({ page, context }) => {
   await close(message);
   await sheetsSettled(page);
   const settings = await openSettings(page);
+  // 1원 단위에서는 맞춤 방식을 고를 수 없는 모습을 보인다. 저장하지는 않는다.
+  await group('금액 맞춤 단위', settings).getByRole('button', { name: '1원', exact: true }).click();
+  await expect(group('금액 맞춤 방식', settings).getByRole('button').first()).toBeDisabled();
+  // 누르면서 내려간 화면을 맨 위로 되돌린다.
+  await scrollTo(button('내 이름 바꾸기', settings), 844);
   await shoot(page, 'room-settings', [
     [group('금액 맞춤 단위', settings), group('금액 맞춤 방식', settings)],
     settings.getByRole('switch', { name: /^참여자 지출 총무 승인/ }),
     settings.getByRole('switch', { name: /^이 기기로 알림 받기/ }),
+  ]);
+  await scrollTo(settings.getByRole('heading', { name: '링크', exact: true }), 104);
+  await shoot(page, 'room-links', [
+    [button('초대 링크 복사', settings), button('초대 링크 공유', settings)],
+    button('총무 링크 복사 (백업용)', settings),
+    button('초대 링크 새로 만들기', settings),
+    button('총무 링크 새로 만들기', settings),
   ]);
   await close(settings);
 
