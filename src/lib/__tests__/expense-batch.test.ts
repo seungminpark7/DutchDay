@@ -218,7 +218,7 @@ describe('빠른 정산에 넣기', () => {
   it('하나라도 받을 수 없으면 아무것도 넣지 않는다', () => {
     const draft = start();
     const batch = receipts({}, { total: null });
-    expect(addQuickExpenses(draft, forms(draft, batch), today)).toEqual({
+    expect(addQuickExpenses(draft, forms(draft, batch), today)).toMatchObject({
       ok: false,
       message: '금액을 입력해 주세요.',
     });

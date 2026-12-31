@@ -10,6 +10,7 @@ import {
   inviteLink,
   joinRoom,
   newPhone,
+  openQuick,
   openSettings,
   openTab,
   storageDump,
@@ -167,6 +168,47 @@ test('초대 링크 공유: 방 안내와 설정에서 주소만 보내고, 지�
   const alone = again.getByRole('button', { name: '초대 링크 복사' });
   const row = await alone.evaluate((button) => button.parentElement!.clientWidth);
   await expect.poll(async () => (await alone.boundingBox())?.width).toBeCloseTo(row, 0);
+});
+
+test('빠른 정산: 차수 → 내용 → 금액 순서로 Enter 를 누르면 지출을 넣는다', async ({ page }) => {
+  await openQuick(page);
+  const amount = page.getByRole('textbox', { name: '금액', exact: true });
+  await page.getByRole('textbox', { name: '차수' }).press('Enter');
+  await expect(page.getByRole('textbox', { name: '내용' })).toBeFocused();
+  await page.keyboard.type('커피');
+  await page.keyboard.press('Enter');
+  await expect(amount).toBeFocused();
+  // 금액 없이 누르면 까닭을 알리고 금액 칸을 화면에 보인다.
+  await page.getByRole('button', { name: '지출 추가' }).click();
+  await expect(page.getByRole('alert')).toHaveText('금액을 입력해 주세요.');
+  await expect(amount).toBeFocused();
+  await expect(amount).toBeInViewport();
+  await page.keyboard.type('9000');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('main')).toContainText('커피');
+  await expect(amount).toHaveValue('');
+});
+
+test('지출 시트: 저장이 막히면 접어 둔 직접 지정 칸까지 펼쳐 데려간다', async ({ page }) => {
+  await createRoom(page);
+  await page.getByRole('button', { name: '지출 추가' }).click();
+  const sheet = page.getByRole('dialog', { name: '지출 추가' });
+  await sheet.getByRole('textbox', { name: '금액' }).fill('12000');
+  await sheet.getByRole('button', { name: /더 보기/ }).click();
+  await sheet.getByRole('button', { name: '직접 지정' }).click();
+  await sheet.getByRole('textbox', { name: '지영 몫' }).fill('5000');
+  await sheet.getByRole('button', { name: /접기/ }).click();
+  await sheet.getByRole('button', { name: '추가하기' }).click();
+  await expect(sheet.getByRole('alert')).toHaveText('나눈 금액의 합이 지출 금액과 같아야 해요.');
+  const share = sheet.getByRole('textbox', { name: '민수 몫' });
+  await expect(share).toBeFocused();
+  await expect(share).toBeInViewport();
+  await page.keyboard.type('4000');
+  await page.keyboard.press('Enter');
+  await expect(sheet.getByRole('textbox', { name: '수진 몫' })).toBeFocused();
+  await page.keyboard.type('3000');
+  await page.keyboard.press('Enter');
+  await expect(sheet).toBeHidden();
 });
 
 test('지출 시트: 금액에서 Enter 는 내용으로 가고, 내용에서 Enter 는 저장한다', async ({ page }) => {

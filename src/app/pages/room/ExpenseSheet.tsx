@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { ApiError } from '../../../lib/api';
 import type { ReceiptDraft, RoomExpense, RoomView } from '../../../lib/api-types';
 import {
@@ -18,6 +19,7 @@ import {
   splitPayBlocked,
 } from '../../../lib/expense-form';
 import type { ExpenseDraft, SheetForm } from '../../../lib/expense-form';
+import type { FieldProblem } from '../../../lib/form-field';
 import { localDate } from '../../../lib/format';
 import { createToken } from '../../../lib/ids';
 import { isSubmitEnter } from '../../../lib/ime';
@@ -35,7 +37,7 @@ import { ParticipantPicker } from '../../components/ParticipantPicker';
 import { PayerPicker } from '../../components/PayerPicker';
 import { Sheet } from '../../components/Sheet';
 import { Button, ErrorText, TextInput } from '../../components/ui';
-import { focusField } from '../../focus-next';
+import { focusField, focusProblem, problemField } from '../../focus-next';
 import { useAutoFill } from '../../hooks';
 import { api, ownGeminiKey, storage } from '../../services';
 import { AutoFill, FilledBanner } from './AutoFill';
@@ -234,10 +236,22 @@ export function ExpenseSheet({
     }
   };
 
+  /** 까닭을 보이고 고칠 칸으로 데려간다. 키보드가 열리도록 누른 그 순간에 초점을 옮긴다. */
+  const reject = ({ message, at }: FieldProblem): void => {
+    const sheet = titleInput.current?.closest<HTMLElement>('[role=dialog]');
+    if (at) {
+      // 고칠 칸이 '더 보기' 안에 접혀 있으면 먼저 그린다.
+      if (!problemField(sheet, at)) flushSync(() => setMore(true));
+      focusProblem(sheet, at);
+    }
+    // 외화 칸은 초점을 잃을 때 값을 다듬으며 오류를 지운다. 초점을 옮긴 뒤에 적는다.
+    setError(message);
+  };
+
   const submit = (): void => {
     if (running.current || !editable || scanning) return;
     const built = buildExpenseBody(form, members);
-    if (!built.ok) return setError(built.message);
+    if (!built.ok) return reject(built);
     // 보내기 전에 op_id 를 저장한다. 응답을 잃거나 새로고침해도 같은 요청으로 다시 보낸다.
     const sending = markSent(draft, built.value);
     setDraft(sending);
@@ -341,8 +355,8 @@ export function ExpenseSheet({
       {form.currency === '' ? (
         <AmountInput
           large
-          autoFocus={isNew}
           label="금액"
+          field="amount"
           value={form.amount}
           enterKeyHint="next"
           onChange={(amount) => change({ amount, amountFromPayers: false })}
@@ -360,6 +374,7 @@ export function ExpenseSheet({
       <TextInput
         ref={titleInput}
         label="내용"
+        data-field="title"
         placeholder="저녁, 택시…"
         maxLength={TITLE_MAX}
         value={form.title}

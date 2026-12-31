@@ -24,7 +24,7 @@ import {
 import type { SheetForm } from '../../../lib/expense-form';
 import { isSubmitEnter } from '../../../lib/ime';
 import { ROUND_LABEL_MAX } from '../../../lib/text';
-import { AmountInput } from '../../components/AmountInput';
+import { AmountInput, AmountList } from '../../components/AmountInput';
 import {
   Segmented,
   SelectBox,
@@ -87,6 +87,7 @@ export function ExpenseOptions({
       <div className={round ? 'grid grid-cols-2 gap-2' : 'flex'}>
         <TextInput
           label="날짜"
+          data-field="date"
           type="date"
           value={form.date}
           onChange={(event) => change({ date: event.target.value })}
@@ -94,6 +95,7 @@ export function ExpenseOptions({
         {round && (
           <TextInput
             label="차수"
+            data-field="roundLabel"
             placeholder="1차"
             maxLength={ROUND_LABEL_MAX}
             value={form.roundLabel}
@@ -119,6 +121,7 @@ export function ExpenseOptions({
         <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
           <TextInput
             label={`환율 (${quoteLabel(form.currency)}에 몇 원)`}
+            data-field="rate"
             inputMode="decimal"
             placeholder="은행 앱이나 검색으로 확인한 값"
             maxLength={20}
@@ -139,6 +142,7 @@ export function ExpenseOptions({
           )}
           <AmountInput
             label="실제 카드 청구액 (나중에 적어도 돼요)"
+            field="billed"
             value={form.billed}
             onChange={(billed) => change({ billed })}
             onEnter={onEnter}
@@ -192,15 +196,16 @@ export function ExpenseOptions({
       )}
       {form.splitType === 'exact' ? (
         <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
-          {participants.map((member) => (
-            <AmountInput
-              key={member.member_id}
-              label={`${member.name} 몫`}
-              value={form.exact[member.member_id] ?? ''}
-              onChange={(value) => change({ exact: { ...form.exact, [member.member_id]: value } })}
-              onEnter={onEnter}
-            />
-          ))}
+          <AmountList
+            items={participants.map(({ member_id: id, name }) => ({
+              id,
+              label: `${name} 몫`,
+              value: form.exact[id] ?? '',
+              field: `exact:${id}`,
+              onChange: (value) => change({ exact: { ...form.exact, [id]: value } }),
+            }))}
+            onEnter={onEnter}
+          />
           <p
             role="status"
             className={`font-semibold ${remainder === 0 ? 'text-sub' : 'text-send'}`}
@@ -217,17 +222,16 @@ export function ExpenseOptions({
             <p className="text-sm text-sub">
               혼자 먹은 금액은 그 사람이 내고, 나머지만 함께 나눠요.
             </p>
-            {participants.map((member) => (
-              <AmountInput
-                key={member.member_id}
-                label={`${member.name} 혼자 먹은 금액`}
-                value={form.deductions[member.member_id] ?? ''}
-                onChange={(value) =>
-                  change({ deductions: { ...form.deductions, [member.member_id]: value } })
-                }
-                onEnter={onEnter}
-              />
-            ))}
+            <AmountList
+              items={participants.map(({ member_id: id, name }) => ({
+                id,
+                label: `${name} 혼자 먹은 금액`,
+                value: form.deductions[id] ?? '',
+                field: `deduction:${id}`,
+                onChange: (value) => change({ deductions: { ...form.deductions, [id]: value } }),
+              }))}
+              onEnter={onEnter}
+            />
           </div>
         </details>
       )}
@@ -251,6 +255,7 @@ export function ExpenseOptions({
       />
       <TextInput
         label="메모"
+        data-field="memo"
         maxLength={MEMO_MAX}
         value={form.memo}
         onChange={(event) => change({ memo: event.target.value })}

@@ -2,10 +2,10 @@
 import { Bell, BellOff, BellRing } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Sheet } from '../components/Sheet';
-import { Button, ErrorText } from '../components/ui';
+import { Button, ErrorText, PRESS } from '../components/ui';
 import { isIos } from '../install';
 import { PUSH_BLOCKED, pushPermission } from '../push';
-import type { PushChange, PushPermission, PushTarget } from '../push';
+import type { Bell as RoomBell, PushChange, PushPermission, PushTarget } from '../push';
 import type { RoomAlerts } from '../push-hooks';
 import { install, push } from '../services';
 import { showToast } from '../toasts';
@@ -67,13 +67,74 @@ function guide(permission: 'blocked' | 'unsupported'): readonly string[] {
       ];
 }
 
-function BulkControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => void }) {
-  const { rooms, bells, working } = alerts;
-  const [error, setError] = useState<string | null>(null);
-  const targets = rooms.flatMap((room): (PushTarget & { on: boolean })[] => {
+/** 켜고 끌 수 있는 방과 지금 상태. 확인하지 못했거나 알림을 쓸 수 없는 방은 뺀다. */
+const bulkTargets = ({ rooms, bells }: RoomAlerts): (PushTarget & RoomBell)[] =>
+  rooms.flatMap((room) => {
     const bell = bells.get(room.roomId);
     return bell ? [{ ...room, ...bell }] : [];
   });
+
+/** 일괄로 바꾸지 못한 까닭. 다 바꿨으면 null. */
+const bulkProblem = ({ failed, message }: PushChange, total: number): string | null =>
+  message !== null && failed < total ? `${failed}개 방은 바꾸지 못했어요. ${message}` : message;
+
+const bulkDone = (on: boolean): string =>
+  on ? '전체 방 알림을 켰어요.' : '전체 방 알림을 껐어요.';
+
+/**
+ * '최근 정산 방' 제목 줄의 버튼. 하나라도 켜져 있으면 모두 끄고, 모두 꺼져 있으면 모두 켠다. 기기의 알림을
+ * 아직 허용하지 않았거나 확인하지 못한 방이 있으면 알림 설정 시트가 이어받는다.
+ */
+export function BulkToggle({ alerts, onGuide }: { alerts: RoomAlerts; onGuide: () => void }) {
+  /** 여기서 시작한 작업. 방이 하나씩 바뀌는 동안 버튼의 말이 뒤집히지 않게 한다. */
+  const [running, setRunning] = useState<boolean | null>(null);
+  const targets = bulkTargets(alerts);
+  const on = targets.filter((target) => target.on);
+  const next = running ?? on.length === 0;
+
+  const toggle = async (): Promise<void> => {
+    const checked = alerts.rooms.every((room) => {
+      const status = push.peek(room)?.status;
+      return status === 'ready' || status === 'denied';
+    });
+    const list = next ? targets : on;
+    if (alerts.permission !== 'allowed' || list.length === 0 || (next && !checked)) {
+      return onGuide();
+    }
+    setRunning(next);
+    try {
+      const result = await push.setRooms(list, next);
+      if (!result) return;
+      if (pushPermission() === 'blocked') return onGuide();
+      showToast(bulkProblem(result, list.length) ?? bulkDone(next));
+    } finally {
+      setRunning(null);
+    }
+  };
+
+  const Icon = next ? Bell : BellOff;
+  const label = next ? '전체 켜기' : '전체 끄기';
+  return (
+    <button
+      type="button"
+      aria-label={`${label}, 총무인 방의 알림`}
+      aria-busy={running !== null}
+      disabled={alerts.working.size > 0}
+      className={`flex min-h-11 min-w-11 items-center gap-1 text-sm font-semibold whitespace-nowrap text-sub ${PRESS} ${
+        running === null ? '' : 'animate-pulse'
+      }`}
+      onClick={() => void toggle()}
+    >
+      <Icon aria-hidden size={18} className="shrink-0" />
+      {label}
+    </button>
+  );
+}
+
+function BulkControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => void }) {
+  const { rooms, working } = alerts;
+  const [error, setError] = useState<string | null>(null);
+  const targets = bulkTargets(alerts);
   const on = targets.filter((target) => target.on);
   const off = targets.filter((target) => !target.on);
   const statuses = rooms.map((room) => push.peek(room)?.status);
@@ -108,14 +169,9 @@ function BulkControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => voi
     if (!result) return;
     // 허용 창에서 차단하면 이 시트가 곧바로 푸는 방법으로 바뀐다.
     if (pushPermission() === 'blocked') return;
-    if (result.message !== null) {
-      return setError(
-        result.failed < total
-          ? `${result.failed}개 방은 바꾸지 못했어요. ${result.message}`
-          : result.message,
-      );
-    }
-    showToast(next ? '전체 방 알림을 켰어요.' : '전체 방 알림을 껐어요.');
+    const problem = bulkProblem(result, total);
+    if (problem !== null) return setError(problem);
+    showToast(bulkDone(next));
     onDone();
   };
 

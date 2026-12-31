@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 /** Enter('다음')로 칸을 옮기는 규칙. */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { EMPTY_ACCOUNT } from '../../lib/account-request';
 import { sampleView, HOST } from '../../lib/__tests__/view-fixture';
 import { AccountFields } from '../components/AccountFields';
-import { AmountInput } from '../components/AmountInput';
+import { AmountInput, AmountList } from '../components/AmountInput';
 import { focusNextOnEnter } from '../focus-next';
 import { QuickPage } from '../pages/QuickPage';
 import { ExpenseSheet } from '../pages/room/ExpenseSheet';
@@ -29,6 +29,42 @@ const enter = (input: HTMLElement, init: object = {}): boolean => {
   return !fireEvent.keyDown(input, { key: 'Enter', ...init });
 };
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const fill = (name: string | RegExp, value: string) =>
+  fireEvent.change(box(name), { target: { value } });
+
+const quick = () =>
+  render(
+    <MemoryRouter>
+      <QuickPage />
+    </MemoryRouter>,
+  );
+
+/** 방의 '지출 추가' 시트. 저장 요청은 끝나지 않는다. */
+const sheet = () => {
+  const view = sampleView();
+  const session: RoomSession = {
+    roomId: view.room.room_id,
+    view,
+    keys: { hostKey: 'h', inviteKey: 'i' },
+    isHost: true,
+    handingOver: false,
+    me: HOST,
+    keepMe: vi.fn(),
+    refresh: vi.fn(() => Promise.resolve(view)),
+    reload: vi.fn(),
+  };
+  const create = vi.spyOn(api, 'createExpense').mockReturnValue(new Promise(() => {}));
+  render(
+    <ExpenseSheet
+      session={session}
+      target="new"
+      onClose={vi.fn()}
+      onBatch={vi.fn()}
+      onNotice={vi.fn()}
+    />,
+  );
+  return create;
+};
 
 describe('focusNextOnEnter', () => {
   const fields = () =>
@@ -114,13 +150,6 @@ describe('입력 칸마다의 이동', () => {
     });
   });
 
-  const quick = () =>
-    render(
-      <MemoryRouter>
-        <QuickPage />
-      </MemoryRouter>,
-    );
-
   it('빠른 정산의 이름 넣기: 마지막 친구에서 시작하지 않고 키보드만 닫는다', () => {
     quick();
     click('이름 넣고 시작');
@@ -133,42 +162,36 @@ describe('입력 칸마다의 이동', () => {
     expect(screen.getByRole('button', { name: '시작하기' })).toBeTruthy();
   });
 
-  it('빠른 정산의 지출: 금액에서 내용으로 가고, 내용에서 넣는다', () => {
+  it('빠른 정산의 지출: 화면 순서대로 차수 → 내용 → 금액으로 가고, 금액에서 넣는다', () => {
     quick();
     click('바로 시작');
-    fireEvent.change(box('금액'), { target: { value: '30000' } });
-    expect(enter(box('금액'))).toBe(true);
+    const saved = () => useQuickStore.getState().draft.expenses;
+    for (const name of ['차수', '내용']) {
+      expect(box(name).getAttribute('enterkeyhint')).toBe('next');
+    }
+    expect(box('금액').getAttribute('enterkeyhint')).toBe('done');
+    fill('금액', '30000');
+    // 한글을 조합하는 중의 Enter 로는 옮기지 않는다.
+    enter(box('차수'), { isComposing: true });
+    expect(document.activeElement).toBe(box('차수'));
+    expect(enter(box('차수'))).toBe(true);
     expect(document.activeElement).toBe(box('내용'));
+    expect(enter(box('내용'))).toBe(true);
+    expect(document.activeElement).toBe(box('금액'));
     // 누르고 있던 Enter 가 옮긴 칸에서 저장을 누르지 않는다.
-    enter(box('내용'), { repeat: true });
-    expect(useQuickStore.getState().draft.expenses).toHaveLength(0);
-    enter(box('내용'));
-    expect(useQuickStore.getState().draft.expenses).toHaveLength(1);
+    enter(box('금액'), { repeat: true });
+    expect(saved()).toHaveLength(0);
+    enter(box('금액'));
+    expect(saved()).toHaveLength(1);
+  });
+
+  it('방의 지출: 열 때는 어느 칸에도 초점을 두지 않아 사진·음성 버튼을 가리지 않는다', () => {
+    sheet();
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: '지출 추가' }));
   });
 
   it('방의 지출: 원화와 외화 금액 모두 내용으로 가고, 내용에서 저장한다', () => {
-    const view = sampleView();
-    const session: RoomSession = {
-      roomId: view.room.room_id,
-      view,
-      keys: { hostKey: 'h', inviteKey: 'i' },
-      isHost: true,
-      handingOver: false,
-      me: HOST,
-      keepMe: vi.fn(),
-      refresh: vi.fn(() => Promise.resolve(view)),
-      reload: vi.fn(),
-    };
-    const create = vi.spyOn(api, 'createExpense').mockReturnValue(new Promise(() => {}));
-    render(
-      <ExpenseSheet
-        session={session}
-        target="new"
-        onClose={vi.fn()}
-        onBatch={vi.fn()}
-        onNotice={vi.fn()}
-      />,
-    );
+    const create = sheet();
     fireEvent.change(box('금액'), { target: { value: '30000' } });
     enter(box('금액'));
     expect(document.activeElement).toBe(box('내용'));
@@ -187,5 +210,191 @@ describe('입력 칸마다의 이동', () => {
     fireEvent.change(box('내용'), { target: { value: '저녁' } });
     enter(box('내용'));
     expect(create).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** 이어진 금액 칸들: 앞의 칸은 '다음', 마지막 칸만 '완료'다. Enter 를 누르며 끝까지 간다. */
+const walk = (names: readonly string[]) => {
+  names.forEach((name, index) => {
+    const next = names[index + 1];
+    expect(box(name).getAttribute('enterkeyhint')).toBe(next ? 'next' : 'done');
+    if (!next) return;
+    // 조합 중이거나 누르고 있어 반복된 Enter 로는 옮기지 않는다.
+    enter(box(name), { isComposing: true });
+    enter(box(name), { repeat: true });
+    expect(document.activeElement).toBe(box(name));
+    expect(enter(box(name))).toBe(true);
+    expect(document.activeElement).toBe(box(next));
+  });
+  enter(box(names.at(-1)!));
+};
+
+describe('여러 사람의 금액', () => {
+  it('빠른 정산의 분할 결제와 직접 지정: 다음 사람으로 가고 마지막 사람에서 넣는다', () => {
+    quick();
+    click('바로 시작');
+    const saved = () => useQuickStore.getState().draft.expenses;
+    const payers = within(screen.getByRole('group', { name: '결제한 사람' }));
+    fill('금액', '30000');
+    fireEvent.click(payers.getByRole('button', { name: '분할 결제' }));
+    for (const name of ['친구 1', '친구 2']) {
+      fireEvent.click(payers.getByRole('button', { name }));
+    }
+    const names = ['나 결제 금액', '친구 1 결제 금액', '친구 2 결제 금액'];
+    for (const name of names) fill(name, '10000');
+    walk(names);
+    expect(saved()).toHaveLength(1);
+
+    fill('금액', '40000');
+    click('직접 지정');
+    const shares = ['나', '친구 1', '친구 2', '친구 3'];
+    for (const name of shares) fill(name, '10000');
+    walk(shares);
+    expect(saved()).toHaveLength(2);
+  });
+
+  it('방의 직접 지정과 혼자 먹은 금액: 마지막 사람에서만 저장한다', () => {
+    const create = sheet();
+    fill('금액', '30000');
+    click(/더 보기/);
+    fireEvent.click(screen.getByText('혼자 먹은 것 빼기'));
+    screen.getByText('혼자 먹은 것 빼기').closest('details')!.open = true;
+    const names = (suffix: string) =>
+      screen
+        .getAllByRole('textbox', { name: new RegExp(`${suffix}$`) })
+        .map((input) => input.getAttribute('aria-label')!);
+    const deductions = names('혼자 먹은 금액');
+    expect(deductions.length).toBeGreaterThan(1);
+    // 비운 금액은 없는 것이라 저장까지 간다.
+    walk(deductions);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('막힌 칸은 건너뛰고, 뒤에 적을 칸이 없으면 마지막으로 본다', () => {
+    const onEnter = vi.fn();
+    const item = (id: string) => ({
+      id,
+      label: id,
+      value: '',
+      field: `exact:${id}` as const,
+      onChange: () => {},
+    });
+    render(<AmountList items={['가', '나', '다', '라'].map(item)} onEnter={onEnter} />);
+    box('나').disabled = true;
+    box('라').disabled = true;
+    enter(box('가'));
+    expect(document.activeElement).toBe(box('다'));
+    expect(onEnter).not.toHaveBeenCalled();
+    enter(box('다'));
+    expect(onEnter).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('검증에 걸린 칸으로 옮기기', () => {
+  /** jsdom 에는 scrollIntoView 가 없다. */
+  const scrolled = vi.fn();
+  beforeEach(() => {
+    scrolled.mockClear();
+    Element.prototype.scrollIntoView = function (this: Element, options) {
+      scrolled(this, options);
+    };
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+  const expectAt = (name: string | RegExp, message: string) => {
+    expect(screen.getByRole('alert').textContent).toContain(message);
+    expect(document.activeElement).toBe(box(name));
+    expect(scrolled).toHaveBeenLastCalledWith(box(name), { block: 'center' });
+  };
+
+  it('빠른 정산: 총 금액, 분할 결제, 직접 지정, 내용', () => {
+    quick();
+    click('바로 시작');
+    click('지출 추가');
+    expectAt('금액', '금액을 입력해 주세요.');
+
+    fill('금액', '30000');
+    const payers = within(screen.getByRole('group', { name: '결제한 사람' }));
+    fireEvent.click(payers.getByRole('button', { name: '분할 결제' }));
+    fireEvent.click(payers.getByRole('button', { name: '친구 1' }));
+    fireEvent.click(payers.getByRole('button', { name: '친구 2' }));
+    fill('나 결제 금액', '10000');
+    fill('친구 1 결제 금액', '0');
+    click('지출 추가');
+    expectAt('친구 1 결제 금액', '사람마다 금액을');
+    fill('친구 1 결제 금액', '10000');
+    fill('친구 2 결제 금액', '5000');
+    click('지출 추가');
+    expectAt('친구 2 결제 금액', '분할 결제한 금액의 합이');
+
+    fireEvent.click(payers.getByRole('button', { name: '분할 결제' }));
+    click('직접 지정');
+    fill('나', '10000');
+    click('지출 추가');
+    expectAt('친구 1', '나눈 금액의 합이');
+    for (const name of ['친구 1', '친구 2', '친구 3']) fill(name, '1000');
+    click('지출 추가');
+    expectAt('친구 3', '나눈 금액의 합이');
+
+    fill('내용', '000-000000-000');
+    click('지출 추가');
+    expectAt('내용', '계좌번호');
+    expect(useQuickStore.getState().draft.expenses).toHaveLength(0);
+  });
+
+  it('방의 지출: 원화와 외화 금액, 접어 둔 칸까지 펼쳐서 옮긴다', () => {
+    const create = sheet();
+    click('추가하기');
+    expectAt('금액', '금액을 입력해 주세요.');
+
+    fill('금액', '30000');
+    click('분할 결제');
+    const people = within(screen.getByRole('group', { name: '결제한 사람' }));
+    fireEvent.click(people.getAllByRole('button', { pressed: false })[0]!);
+    const paid = screen.getAllByRole<HTMLInputElement>('textbox', { name: /결제 금액$/ });
+    expect(paid).toHaveLength(2);
+    fireEvent.change(paid[0]!, { target: { value: '10000' } });
+    click('추가하기');
+    expectAt(paid[1]!.getAttribute('aria-label')!, '사람마다 금액을');
+    fireEvent.change(paid[1]!, { target: { value: '10000' } });
+    click('추가하기');
+    expectAt(paid[1]!.getAttribute('aria-label')!, '분할 결제한 금액의 합이');
+    click('분할 결제');
+
+    click(/더 보기/);
+    click('직접 지정');
+    click(/접기/);
+    click('추가하기');
+    const shares = screen.getAllByRole('textbox', { name: / 몫$/ });
+    expectAt(shares[0]!.getAttribute('aria-label')!, '나눈 금액의 합이');
+
+    click('균등');
+    const [first] = screen.getAllByRole('textbox', { name: /혼자 먹은 금액$/, hidden: true });
+    fireEvent.change(first!, { target: { value: '90000' } });
+    click(/접기/);
+    click('추가하기');
+    expectAt(first!.getAttribute('aria-label')!, '혼자 먹은 금액이 지출 금액보다');
+
+    fireEvent.change(screen.getByLabelText('통화'), { target: { value: 'JPY' } });
+    fill('현지 금액 (JPY)', '');
+    click('추가하기');
+    expectAt('현지 금액 (JPY)', '현지 금액을 확인해 주세요.');
+    fill('현지 금액 (JPY)', '5000');
+    fill(/^환율/, '');
+    click(/접기/);
+    click('추가하기');
+    expectAt(/^환율/, '환율을 확인해 주세요.');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('적는 칸이 없는 문제에는 초점을 옮기지 않는다', () => {
+    sheet();
+    fill('금액', '30000');
+    click('분할 결제');
+    click('추가하기');
+    expect(screen.getByRole('alert').textContent).toContain('두 명 이상');
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: '지출 추가' }));
+    expect(scrolled).not.toHaveBeenCalled();
   });
 });

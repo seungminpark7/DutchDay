@@ -3,6 +3,8 @@ import { CalcError, resolvePayers } from '../core/calc';
 import type { Payer } from '../core/calc';
 import { formatDigits, MAX_AMOUNT_KRW, parseAmount } from './amount';
 import type { RoomExpense, RoomMember } from './api-types';
+import { emptyOrLast, fieldProblem } from './form-field';
+import type { FieldProblem } from './form-field';
 import { formatWon } from './format';
 import { isToken } from './ids';
 import { memberName } from './room-view';
@@ -59,7 +61,7 @@ export function restForLast(total: number, payers: readonly PayerInput[]): numbe
 export function checkPayers(
   amountKrw: number,
   inputs: readonly PayerInput[],
-): { ok: true; value: readonly Payer[] } | { ok: false; message: string } {
+): { ok: true; value: readonly Payer[] } | FieldProblem {
   const payers = inputs.map((item) => ({
     memberId: item.id,
     amountKrw: parseAmount(item.amount) ?? 0,
@@ -68,17 +70,20 @@ export function checkPayers(
     return { ok: true, value: resolvePayers(amountKrw, payers[0]?.memberId ?? '', payers) };
   } catch (error) {
     const code = error instanceof CalcError ? error.code : '';
-    return {
-      ok: false,
-      message:
+    if (code !== 'PAYER_AMOUNT_INVALID' && code !== 'PAYERS_SUM_MISMATCH') {
+      return fieldProblem(
         code === 'PAYERS_TOO_FEW'
           ? '분할 결제한 사람을 두 명 이상 골라 주세요.'
-          : code === 'PAYER_AMOUNT_INVALID'
-            ? '분할 결제한 사람마다 금액을 적어 주세요.'
-            : code === 'PAYERS_SUM_MISMATCH'
-              ? '분할 결제한 금액의 합이 지출 금액과 같아야 해요.'
-              : '결제한 사람을 다시 골라 주세요.',
-    };
+          : '결제한 사람을 다시 골라 주세요.',
+      );
+    }
+    const wrong = emptyOrLast(payers, (payer) => payer.amountKrw === 0);
+    return fieldProblem(
+      code === 'PAYER_AMOUNT_INVALID'
+        ? '분할 결제한 사람마다 금액을 적어 주세요.'
+        : '분할 결제한 금액의 합이 지출 금액과 같아야 해요.',
+      wrong && `payer:${wrong.memberId}`,
+    );
   }
 }
 

@@ -22,6 +22,16 @@ export function restoreRoom(roomId: string): void {
   );
 }
 
+/** 홈에서 한꺼번에 지운 방들을 되돌린다. */
+export function restoreRooms(roomIds: readonly string[]): void {
+  const failed = roomIds.filter((roomId) => account.restoreRoom(roomId) !== 'restored').length;
+  showToast(
+    failed === 0
+      ? `방 ${roomIds.length}개를 최근 정산 방으로 되돌렸어요.`
+      : `방 ${failed}개는 되돌리지 못했어요. 지운 방 보관함을 확인해 주세요.`,
+  );
+}
+
 /** 보관함에서 아주 지운 방은 넘기던 총무의 키도 버린다. 최근 방 목록에도 있는 방이면 남긴다. */
 function forgetHandover(roomId: string): void {
   if (!rooms.get(roomId)) handovers.remove(roomId);

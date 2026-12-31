@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import { formatDigits, parseAmount } from '../../lib/amount';
 import { payersTotal, restForLast, shortPayers, withPayers } from '../../lib/payers';
 import type { NamedPayer, PayerFields } from '../../lib/payers';
-import { AmountInput } from './AmountInput';
+import { AmountList } from './AmountInput';
 import { ChipRow, MANY_PEOPLE } from './ChipRow';
 import { Button, Chip, PRESS, Won } from './ui';
 
@@ -128,20 +128,20 @@ export function PayerPicker({
       )}
       {payers !== null && payers.length > 0 && (
         <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
-          {payers.map(({ id, amount }) => {
-            const name = people.find((person) => person.id === id)?.name ?? '?';
-            return (
-              <div key={id} className="flex">
-                <AmountInput
-                  label={name}
-                  ariaLabel={`${name}${refund ? ' 환불받은 금액' : ' 결제 금액'}`}
-                  value={amount}
-                  onChange={(value) => write(id, value)}
-                  onEnter={onEnter}
-                />
-              </div>
-            );
-          })}
+          <AmountList
+            items={payers.map(({ id, amount }) => {
+              const name = people.find((person) => person.id === id)?.name ?? '?';
+              return {
+                id,
+                label: name,
+                ariaLabel: `${name}${refund ? ' 환불받은 금액' : ' 결제 금액'}`,
+                value: amount,
+                field: `payer:${id}`,
+                onChange: (value) => write(id, value),
+              };
+            })}
+            onEnter={onEnter}
+          />
           {/* 버튼이 없을 때도 높이를 두어, 숫자를 적는 동안 아래가 밀리지 않게 한다. */}
           <div className="flex min-h-11 items-center justify-between gap-2">
             <p

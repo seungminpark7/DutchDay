@@ -1,5 +1,5 @@
 import type { ExpenseForm, QuickMember } from '../../../lib/quick';
-import { AmountInput } from '../../components/AmountInput';
+import { AmountList } from '../../components/AmountInput';
 import { Remainder, Segmented } from '../../components/ui';
 
 type SplitForm = Pick<ExpenseForm, 'splitType' | 'exact'>;
@@ -32,15 +32,16 @@ export function SplitFields({
       />
       {form.splitType === 'exact' && (
         <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
-          {participants.map((member) => (
-            <AmountInput
-              key={member.id}
-              label={member.name}
-              value={form.exact[member.id] ?? ''}
-              onChange={(value) => change({ exact: { ...form.exact, [member.id]: value } })}
-              onEnter={onEnter}
-            />
-          ))}
+          <AmountList
+            items={participants.map(({ id, name }) => ({
+              id,
+              label: name,
+              value: form.exact[id] ?? '',
+              field: `exact:${id}`,
+              onChange: (value) => change({ exact: { ...form.exact, [id]: value } }),
+            }))}
+            onEnter={onEnter}
+          />
           <p
             role="status"
             className={`font-semibold ${remainder === 0 ? 'text-sub' : 'text-send'}`}

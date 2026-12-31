@@ -24,6 +24,7 @@ export function ForeignAmount({
     <>
       <TextInput
         label={`현지 금액 (${currency})`}
+        data-field="foreign"
         inputMode="decimal"
         placeholder="0"
         maxLength={20}

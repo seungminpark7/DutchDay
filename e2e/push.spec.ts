@@ -304,6 +304,58 @@ test('헤더의 알림 버튼으로 전체 방의 알림을 켜고 끈다', asyn
   );
 });
 
+test('최근 정산 방 제목 줄에서 전체 방의 알림을 켜고 끈다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await fakeBrowserPush(page, 'granted');
+  await createRoom(page);
+  await createRoom(page);
+  await enableServer(page);
+  await page.goto('/');
+  await page.reload();
+  await expect(bell(page)).toHaveCount(2);
+  const bulk = page.getByRole('button', { name: /^전체 (켜기|끄기), 총무인 방의 알림$/ });
+
+  // 기기 알림이 미설정이면 헤더의 버튼과 같은 시트로 이어진다.
+  await expect(entry(page)).toHaveText('미설정');
+  await expect(bulk).toHaveText('전체 켜기');
+  await bulk.click();
+  await alertsSheet(page).getByRole('button', { name: '전체 켜기' }).click();
+  await expect(alertsSheet(page)).toBeHidden();
+  await sheetsSettled(page);
+  await expect(bulk).toHaveText('전체 끄기');
+
+  await bulk.click();
+  await expect(bulk).toHaveText('전체 켜기');
+  await expect(entry(page)).toHaveText('꺼짐');
+  await bulk.click();
+  await expect(bulk).toHaveText('전체 끄기');
+  await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect(bell(page).nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // 좁은 화면에서도 제목과 한 줄이고, 오른쪽 끝이 아래의 지우기 아이콘과 맞는다.
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const lines = await page.getByRole('heading', { name: '최근 정산 방' }).evaluate((title) => {
+      const middle = (element: Element) => {
+        const box = element.getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      const buttons = [...title.parentElement!.querySelectorAll('button')];
+      const icon = title.closest('section')!.querySelector('li button[aria-label$="지우기"] svg')!;
+      return {
+        off: buttons.map((button) => Math.abs(middle(button) - middle(title))),
+        edge: buttons.at(-1)!.getBoundingClientRect().right - icon.getBoundingClientRect().right,
+      };
+    });
+    expect(lines.off).toHaveLength(2);
+    expect(Math.max(...lines.off)).toBeLessThan(2);
+    expect(Math.abs(lines.edge)).toBeLessThan(3);
+    await expectCleanLayout(page, `홈 · 전체 제어 ${width}px`);
+  }
+  expect(errors).toEqual([]);
+});
+
 test('서버가 알림을 끄면 켜 두었던 방에도 벨을 그리지 않는다', async ({ page }) => {
   await fakeBrowserPush(page, 'granted');
   await createRoom(page);

@@ -11,6 +11,7 @@ import {
   parseForeign,
   parseRate,
 } from './currency';
+import { emptyOrLast, fieldProblem as fail } from './form-field';
 import { createToken, isToken } from './ids';
 import { checkPayers, cleanPayers, NO_PAYERS } from './payers';
 import type { PayerFields, PayerInput } from './payers';
@@ -255,8 +256,6 @@ export function appliedOptions(form: SheetForm, members: readonly RoomMember[]):
   ].filter((label) => label !== false);
 }
 
-const fail = (message: string): { ok: false; message: string } => ({ ok: false, message });
-
 /** 서버(routes/expenses.ts)가 받을 본문. 고쳐서 보내지 않고 문제를 알려 준다. */
 export function buildExpenseBody(
   form: SheetForm,
@@ -266,24 +265,29 @@ export function buildExpenseBody(
   const foreign = currency === '' ? null : parseForeign(form.foreign, currency);
   const rate = currency === '' ? null : parseRate(form.rate, currency);
   if (currency !== '') {
-    if (foreign === null) return fail('현지 금액을 확인해 주세요.');
-    if (rate === null) return fail('환율을 확인해 주세요.');
+    if (foreign === null) return fail('현지 금액을 확인해 주세요.', 'foreign');
+    if (rate === null) return fail('환율을 확인해 주세요.', 'rate');
   }
   const amount = amountOf(form);
   if (amount === null || amount <= 0 || amount > MAX_AMOUNT_KRW) {
-    return fail(currency === '' ? '금액을 입력해 주세요.' : '원화로 바꾼 금액이 너무 작거나 커요.');
+    return currency === ''
+      ? fail('금액을 입력해 주세요.', 'amount')
+      : fail(
+          '원화로 바꾼 금액이 너무 작거나 커요.',
+          parseAmount(form.billed) === null ? 'foreign' : 'billed',
+        );
   }
   // 환불은 모든 금액의 부호를 바꾼다. 0 은 -0 이 되지 않게 둔다.
   const signed = (value: number): number => (form.refund && value !== 0 ? -value : value);
-  for (const [label, value, max] of [
-    ['내용', form.title, TITLE_MAX],
-    ['차수', form.roundLabel, ROUND_LABEL_MAX],
+  for (const [label, at, max] of [
+    ['내용', 'title', TITLE_MAX],
+    ['차수', 'roundLabel', ROUND_LABEL_MAX],
     // 메모는 줄바꿈을 받지 않는 한 줄 입력이다.
-    ['메모', form.memo, MEMO_MAX],
+    ['메모', 'memo', MEMO_MAX],
   ] as const) {
-    const problem = textProblem(value, max);
+    const problem = textProblem(form[at], max);
     if (problem && problem !== 'EMPTY') {
-      return fail(`${label}: ${textProblemMessage(problem, max)}`);
+      return fail(`${label}: ${textProblemMessage(problem, max)}`, at);
     }
   }
   const several = activePayers(form);
@@ -297,7 +301,11 @@ export function buildExpenseBody(
   const participants = participantsOf(form, members);
   if (participants.length === 0) return fail('함께한 사람을 한 명 이상 골라 주세요.');
   if (form.splitType === 'exact' && remainderOf(form, members) !== 0) {
-    return fail('나눈 금액의 합이 지출 금액과 같아야 해요.');
+    const wrong = emptyOrLast(
+      participants,
+      (member) => parseAmount(form.exact[member.member_id] ?? '') === null,
+    );
+    return fail('나눈 금액의 합이 지출 금액과 같아야 해요.', wrong && `exact:${wrong.member_id}`);
   }
   const deductions = deductionsOf(form, participants).map((item) => ({
     ...item,
@@ -305,12 +313,13 @@ export function buildExpenseBody(
   }));
   if (form.splitType !== 'exact') {
     if (Math.abs(deductions.reduce((sum, item) => sum + item.amount_krw, 0)) > amount) {
-      return fail('혼자 먹은 금액이 지출 금액보다 커요.');
+      const last = deductions.at(-1);
+      return fail('혼자 먹은 금액이 지출 금액보다 커요.', last && `deduction:${last.member_id}`);
     }
     // 남은 금액이 있는데 나눌 사람이 없는 경우다(모두 0인분).
     if (!previewShares(form, members)) return fail('나눌 인분을 확인해 주세요.');
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date)) return fail('날짜를 골라 주세요.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date)) return fail('날짜를 골라 주세요.', 'date');
   const billed = parseAmount(form.billed);
   const extra = deductions.length > 0 ? { deductions } : {};
   return {

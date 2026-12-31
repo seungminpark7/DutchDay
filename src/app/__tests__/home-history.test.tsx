@@ -17,9 +17,24 @@ vi.mock('virtual:pwa-register/react', () => ({
 /** 키가 없어 서버를 부르지 않고 '초대 링크가 필요해요' 를 그리는 방. */
 const ROOM = `#/room/${'r'.repeat(22)}`;
 
-/** jsdom 의 history.go 와 그 뒤의 정리는 다음 태스크에서 끝난다. */
-const settle = () => new Promise((done) => setTimeout(done, 30));
 const state = () => window.history.state as { idx?: number; dutchdaySheet?: number } | null;
+const tick = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** 주소, 히스토리, 화면이 더 바뀌지 않을 때까지. 느린 CI 에서는 정해 둔 시간 안에 끝나지 않는다. */
+const settle = async (): Promise<void> => {
+  const look = () => JSON.stringify([window.location.hash, state(), document.body.innerHTML]);
+  for (let before = '', same = 0; same < 3;) {
+    await tick(10);
+    const now = look();
+    same = now === before ? same + 1 : 0;
+    before = now;
+  }
+};
+/**
+ * 바뀌기를 기다린다. 앞 테스트에서 되감기가 취소됐으면 sheet-history 가 1초(REWIND_MS) 동안 기다린 뒤에야
+ * 시트 엔트리를 쌓으므로, waitFor 의 기본값(1초)으로는 모자란다.
+ */
+const until = (check: () => void) => waitFor(check, { timeout: 5000 });
+vi.setConfig({ testTimeout: 20_000 });
 const home = () => screen.queryByRole('button', { name: /여행·모임 정산 방/ });
 const homeLink = () => screen.getByRole('link', { name: '홈으로' });
 const toQuick = () => fireEvent.click(screen.getByRole('link', { name: /빠른 정산/ }));
@@ -61,13 +76,12 @@ describe('홈으로 돌아오기', () => {
     await open('#/');
     const push = vi.spyOn(window.history, 'pushState');
     toQuick();
-    await settle();
-    expect(state()?.idx).toBe(1);
+    await until(() => expect(state()?.idx).toBe(1));
     expect(push).toHaveBeenCalledTimes(1);
 
     const go = vi.spyOn(window.history, 'go');
     fireEvent.click(homeLink());
-    await waitFor(() => expect(home()).toBeTruthy());
+    await until(() => expect(home()).toBeTruthy());
     await settle();
     expect(go.mock.calls).toEqual([[-1]]);
     expect(push).toHaveBeenCalledTimes(1);
@@ -81,7 +95,7 @@ describe('홈으로 돌아오기', () => {
     const replace = vi.spyOn(window.history, 'replaceState');
     const go = vi.spyOn(window.history, 'go');
     fireEvent.click(homeLink());
-    await waitFor(() => expect(home()).toBeTruthy());
+    await until(() => expect(home()).toBeTruthy());
     await settle();
     expect(window.location.hash).toBe('#/');
     expect(replace).toHaveBeenCalled();
@@ -94,10 +108,9 @@ describe('홈으로 돌아오기', () => {
     await open(ROOM);
     // 주소를 직접 바꿔 연 화면도 순번을 이어서 센다.
     window.location.hash = '#/quick';
-    await settle();
-    expect(state()?.idx).toBe(1);
+    await until(() => expect(state()?.idx).toBe(1));
     fireEvent.click(homeLink());
-    await waitFor(() => expect(home()).toBeTruthy());
+    await until(() => expect(home()).toBeTruthy());
     await settle();
     expect(window.location.hash).toBe('#/');
     expect(state()?.idx).toBe(0);
@@ -112,7 +125,7 @@ describe('홈으로 돌아오기', () => {
     const link = homeLink();
     fireEvent.click(link);
     fireEvent.click(link);
-    await waitFor(() => expect(home()).toBeTruthy());
+    await until(() => expect(home()).toBeTruthy());
     await settle();
     expect(go.mock.calls).toEqual([[-1]]);
     expect(await back()).toBe('#/before');
@@ -133,8 +146,7 @@ describe('화면을 옮기는 순간의 시트', () => {
   const dialog = () => screen.queryByRole('dialog');
   const openAccount = async () => {
     fireEvent.click(screen.getByRole('button', { name: '로그인' }));
-    await settle();
-    expect(state()?.dutchdaySheet).toBe(1);
+    await until(() => expect(state()?.dutchdaySheet).toBe(1));
   };
   const closeAccount = () =>
     fireEvent.click(dialog()!.querySelector<HTMLButtonElement>('[aria-label="닫기"]')!);
@@ -144,18 +156,19 @@ describe('화면을 옮기는 순간의 시트', () => {
     toQuick();
     await settle();
     fireEvent.click(homeLink());
-    await waitFor(() => expect(home()).toBeTruthy());
+    await until(() => expect(home()).toBeTruthy());
     // 화면을 옮긴 뒤의 정리를 기다리지 않는다.
     fireEvent.click(screen.getByRole('button', { name: '로그인' }));
     closeAccount();
     await settle();
+    await until(() => expect(state()?.dutchdaySheet ?? 0).toBe(0));
     expect(dialog()).toBeNull();
     expect(home()).toBeTruthy();
     expect(state()?.idx).toBe(0);
-    expect(state()?.dutchdaySheet ?? 0).toBe(0);
 
     await openAccount();
     closeAccount();
+    await until(() => expect(state()?.dutchdaySheet ?? 0).toBe(0));
     await settle();
     expect(home()).toBeTruthy();
     expect(await back()).toBe('#/before');
@@ -168,15 +181,23 @@ describe('화면을 옮기는 순간의 시트', () => {
       await openAccount();
       const link = screen.getByRole('link', { name: /빠른 정산/ });
       const go = window.history.go.bind(window.history);
-      vi.spyOn(window.history, 'go').mockImplementationOnce((steps) => {
-        go(steps);
-        setTimeout(() => fireEvent.click(link), ms);
+      const moved = new Promise<void>((done) => {
+        vi.spyOn(window.history, 'go').mockImplementationOnce((steps) => {
+          go(steps);
+          setTimeout(() => {
+            fireEvent.click(link);
+            done();
+          }, ms);
+        });
       });
       closeAccount();
-      await new Promise((done) => setTimeout(done, 100));
-      expect(dialog()).toBeNull();
-      expect(home() === null).toBe(window.location.hash === '#/quick');
-      expect(state()?.dutchdaySheet ?? 0).toBe(0);
+      await moved;
+      await settle();
+      await until(() => {
+        expect(dialog()).toBeNull();
+        expect(home() === null).toBe(window.location.hash === '#/quick');
+        expect(state()?.dutchdaySheet ?? 0).toBe(0);
+      });
     },
   );
 
@@ -191,14 +212,17 @@ describe('화면을 옮기는 순간의 시트', () => {
       go(steps - 1);
     });
     closeAccount();
-    await new Promise((done) => setTimeout(done, 100));
-    expect(window.location.hash).toBe('#/');
-    expect(home()).toBeTruthy();
+    await until(() => expect(dialog()).toBeNull());
+    await settle();
+    await until(() => {
+      expect(window.location.hash).toBe('#/');
+      expect(home()).toBeTruthy();
+    });
     // 다음 이동도 제대로 된다.
     toQuick();
+    await until(() => expect(home()).toBeNull());
     await settle();
     expect(window.location.hash).toBe('#/quick');
-    expect(home()).toBeNull();
     expect(state()?.idx).toBe(1);
   });
 
@@ -213,18 +237,20 @@ describe('화면을 옮기는 순간의 시트', () => {
       fireEvent.click(link);
     });
     closeAccount();
-    await new Promise((done) => setTimeout(done, 1100));
+    await until(() => expect(home()).toBeNull());
+    // 취소된 되돌리기를 그만 기다릴 때까지(REWIND_MS) 둔다. 그 뒤에도 화면은 그대로다.
+    await tick(1100);
     expect(window.location.hash).toBe('#/quick');
     expect(home()).toBeNull();
 
     fireEvent.click(homeLink());
-    await waitFor(() => expect(home()).toBeTruthy());
+    await until(() => expect(home()).toBeTruthy());
     await settle();
     await openAccount();
     // 시트를 닫는 popstate 는 다른 곳에 알리지 않는다.
     window.history.back();
+    await until(() => expect(dialog()).toBeNull());
     await settle();
-    expect(dialog()).toBeNull();
     expect(home()).toBeTruthy();
     expect(state()?.idx).toBe(0);
   });
@@ -263,14 +289,12 @@ describe('시트가 열린 채 홈으로', () => {
   it('시트 엔트리를 먼저 되돌리고 첫 홈까지 되감는다', async () => {
     await open('#/', <Demo />);
     fireEvent.click(screen.getByRole('link', { name: '방' }));
-    await settle();
-    expect(state()?.idx).toBe(1);
+    await until(() => expect(state()?.idx).toBe(1));
     fireEvent.click(screen.getByRole('button', { name: '설정 열기' }));
-    await settle();
-    expect(state()?.dutchdaySheet).toBe(1);
+    await until(() => expect(state()?.dutchdaySheet).toBe(1));
 
     fireEvent.click(screen.getByRole('button', { name: '삭제' }));
-    await waitFor(() => expect(screen.getByRole('link', { name: '방' })).toBeTruthy());
+    await until(() => expect(screen.getByRole('link', { name: '방' })).toBeTruthy());
     await settle();
     expect(window.location.hash).toBe('#/');
     expect(state()?.idx).toBe(0);

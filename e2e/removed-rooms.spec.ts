@@ -220,3 +220,35 @@ test('방 즉시 삭제로 지운 방은 보관함에 남지 않는다. 로그�
   trash = await openTrash(page, '로그인');
   await expect(trash).toContainText('보관 중인 방이 없어요.');
 });
+
+test('전체 삭제: 한 번 확인한 뒤 모두 지우고, 보관함에서 되찾는다', async ({ page }) => {
+  await createRoom(page);
+  await page.goto('/');
+  await expect(roomLink(page)).toHaveCount(1);
+  const all = page.getByRole('button', { name: '전체 삭제', exact: true });
+  await expect(all).toHaveCount(0);
+  await createRoom(page);
+  await page.goto('/');
+  await all.click();
+  const ask = page.getByRole('alertdialog', { name: '확인' });
+  await expect(ask).toContainText(
+    '최근 정산 방 2개를 목록에서 모두 지울까요? 지운 방 보관함에서 다시 볼 수 있어요.',
+  );
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expectCleanLayout(page, '홈 · 전체 삭제 확인');
+  await ask.getByRole('button', { name: '취소' }).click();
+  await expect(roomLink(page)).toHaveCount(2);
+
+  await all.click();
+  await confirmIn(page, '모두 지우기');
+  await expect(page.getByRole('heading', { name: '최근 정산 방' })).toHaveCount(0);
+  const trash = await openTrash(page, '로그인');
+  await expect(trash.getByRole('listitem')).toHaveCount(2);
+  await trash.getByRole('button', { name: '제주 여행 복구' }).first().click();
+  await closeSheets(page);
+  await expect(roomLink(page)).toHaveCount(1);
+  await roomLink(page).click();
+  // 총무 권한도 그대로다.
+  const settings = await openSettings(page);
+  await expect(settings.getByRole('button', { name: '방 즉시 삭제' })).toBeVisible();
+});
