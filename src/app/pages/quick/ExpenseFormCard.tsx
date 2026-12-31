@@ -18,7 +18,7 @@ import { AmountInput } from '../../components/AmountInput';
 import { ParticipantPicker } from '../../components/ParticipantPicker';
 import { PayerPicker } from '../../components/PayerPicker';
 import { Button, Card, ErrorText, TextInput } from '../../components/ui';
-import { focusField, focusProblem } from '../../focus-next';
+import { closeKeyboard, focusField, focusProblem } from '../../focus-next';
 import { useAutoFill } from '../../hooks';
 import { api, ownGeminiKey } from '../../services';
 import { useQuickStore } from '../../stores/useQuickStore';
@@ -68,8 +68,9 @@ export function ExpenseFormCard() {
     setError(null);
     update((current) => ({ ...current, form: { ...current.form, ...patch } }));
   };
-  const submit = (): void => {
+  const submit = (byEnter: boolean): void => {
     if (scanning) return;
+    const adding = form.editingId === null;
     let at = undefined as FieldName | undefined;
     const problem = attempt((current) => {
       const result = submitExpense(current, localDate(new Date()));
@@ -81,7 +82,11 @@ export function ExpenseFormCard() {
     if (problem !== null) return;
     setFilled(null);
     setEntry(entry + 1);
+    // Enter 로 넣었으면 다음 차수를 이어 적고, 버튼을 눌렀거나 고친 것이면 아래의 정산 결과를 본다.
+    if (byEnter && adding) focusField(titleInput.current);
+    else closeKeyboard();
   };
+  const submitByEnter = (): void => submit(true);
   /** 읽은 항목만 입력 칸에 덮는다. 저장은 사용자가 확인하고 '지출 추가'를 누를 때 한다. */
   const applyReceipt = (receipt: ReceiptDraft): void => {
     const { patch, warnings } = fillQuickFromReceipt(receipt);
@@ -160,7 +165,7 @@ export function ExpenseFormCard() {
         value={form.amount}
         enterKeyHint="done"
         onChange={(amount) => change({ amount, amountFromPayers: false })}
-        onEnter={submit}
+        onEnter={submitByEnter}
       />
       <PayerPicker
         form={form}
@@ -168,7 +173,7 @@ export function ExpenseFormCard() {
         payerId={payerId}
         onSingle={(id) => change({ payerId: id, ...NO_PAYERS })}
         onChange={change}
-        onEnter={submit}
+        onEnter={submitByEnter}
       />
       <ParticipantPicker
         people={members}
@@ -186,10 +191,10 @@ export function ExpenseFormCard() {
         participants={participants}
         remainder={remainder}
         change={change}
-        onEnter={submit}
+        onEnter={submitByEnter}
       />
       <ErrorText>{error}</ErrorText>
-      <Button variant="primary" disabled={scanning} onClick={submit}>
+      <Button variant="primary" disabled={scanning} onClick={() => submit(false)}>
         {form.editingId ? '수정 완료' : '지출 추가'}
       </Button>
       {form.editingId && (

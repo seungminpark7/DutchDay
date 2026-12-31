@@ -26,7 +26,7 @@ import { isSubmitEnter } from '../../lib/ime';
 import { parseRoomLink } from '../../lib/links';
 import { addPeople } from '../../lib/people';
 import { DEFAULT_MY_NAME, MAX_MEMBERS } from '../../lib/quick';
-import { visitLabels } from '../../lib/recent-rooms';
+import { firstVisitLabels } from '../../lib/recent-rooms';
 import { lossWarning, MAX_REMOVED_ROOMS, REMOVED_ROOM_DAYS } from '../../lib/removed-rooms';
 import { loadRoomDefaults } from '../../lib/room-defaults';
 import type { RecentRoom } from '../../lib/recent-rooms';
@@ -258,7 +258,8 @@ function RoomBell({
       {...(unavailable ? { 'aria-haspopup': 'dialog' } : { 'aria-pressed': bell.on })}
       aria-busy={working}
       disabled={alerts.working.size > 0}
-      className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${PRESS} ${
+      // 44px 버튼 가운데의 20px 아이콘이 열의 오른쪽 끝에 닿게 한다.
+      className={`-mr-3 flex size-11 shrink-0 items-center justify-center rounded-xl ${PRESS} ${
         bell.on ? 'text-accent' : 'text-sub'
       } ${working ? 'animate-pulse' : ''}`}
       onClick={(event) => {
@@ -334,6 +335,12 @@ const removedNotice = (what: string): string => {
 /** 방 하나가 아니라 목록 전체를 지울지 묻는 중. 방 ID 와 겹치지 않는다. */
 const ALL = 'all';
 
+/**
+ * '전체 삭제'와 그 아래 휴지통이 함께 쓰는 열. 폭이 같아야 왼쪽의 '전체 켜기'와 벨도 끝선이 맞는다.
+ * 지울 버튼이 없어도 자리를 남긴다.
+ */
+const REMOVE_COLUMN = 'flex w-17 shrink-0 justify-end';
+
 function RecentRoomList({
   list,
   alerts,
@@ -367,24 +374,26 @@ function RecentRoomList({
   };
 
   if (list.length === 0) return null;
-  const visits = visitLabels(list);
+  const dates = firstVisitLabels(list);
   return (
     <Card
       title="최근 정산 방"
       action={
         (alerts.rooms.length > 0 || list.length > 1) && (
-          <div className="ml-auto flex shrink-0 items-center gap-3">
+          <div className="ml-auto flex shrink-0 items-center">
             {alerts.rooms.length > 0 && <BulkToggle alerts={alerts} onGuide={onGuide} />}
-            {list.length > 1 && (
-              <button
-                ref={removeAll}
-                type="button"
-                className={`min-h-11 min-w-11 text-right text-sm font-semibold whitespace-nowrap text-send ${PRESS}`}
-                onClick={() => ask(ALL)}
-              >
-                전체 삭제
-              </button>
-            )}
+            <div className={REMOVE_COLUMN}>
+              {list.length > 1 && (
+                <button
+                  ref={removeAll}
+                  type="button"
+                  className={`min-h-11 min-w-11 text-right text-sm font-semibold whitespace-nowrap text-send ${PRESS}`}
+                  onClick={() => ask(ALL)}
+                >
+                  전체 삭제
+                </button>
+              )}
+            </div>
           </div>
         )
       }
@@ -416,10 +425,10 @@ function RecentRoomList({
             >
               <span className="truncate">{room.title || '이름을 아직 못 불러온 방'}</span>
               {/* 총무 표시는 날짜 줄에 둬 방 이름이 첫 줄을 다 쓰게 한다. */}
-              {(visits.has(room.roomId) || isHostRoom(room)) && (
+              {(dates.has(room.roomId) || isHostRoom(room)) && (
                 <span className="flex min-w-0 items-center gap-1.5 text-xs font-normal text-sub">
-                  {visits.has(room.roomId) && (
-                    <span className="truncate">{visits.get(room.roomId)}</span>
+                  {dates.has(room.roomId) && (
+                    <span className="truncate">{dates.get(room.roomId)}</span>
                   )}
                   {isHostRoom(room) && (
                     <span className="shrink-0 rounded-full bg-page px-2 py-0.5 font-semibold text-accent">
@@ -429,17 +438,19 @@ function RecentRoomList({
                 </span>
               )}
             </Link>
-            {/* 카드 오른쪽 끝에 붙이되, 벨을 누르려다 지우기를 누르지 않게 사이를 띄운다. */}
-            <div className="-mr-3 flex shrink-0 items-center gap-2.5">
+            <div className="flex shrink-0 items-center">
               <RoomBell room={room} alerts={alerts} onGuide={onGuide} />
-              <button
-                type="button"
-                aria-label={`${room.title || '방'} 목록에서 지우기`}
-                className={`flex size-11 shrink-0 items-center justify-center rounded-xl text-sub ${PRESS}`}
-                onClick={() => ask(room.roomId)}
-              >
-                <Trash2 aria-hidden size={18} />
-              </button>
+              <div className={REMOVE_COLUMN}>
+                <button
+                  type="button"
+                  aria-label={`${room.title || '방'} 목록에서 지우기`}
+                  // 44px 버튼 가운데의 18px 아이콘이 열의 오른쪽 끝에 닿게 한다.
+                  className={`-mr-[13px] flex size-11 shrink-0 items-center justify-center rounded-xl text-sub ${PRESS}`}
+                  onClick={() => ask(room.roomId)}
+                >
+                  <Trash2 aria-hidden size={18} />
+                </button>
+              </div>
             </div>
             {asking === room.roomId && (
               <ConfirmPanel
@@ -589,6 +600,7 @@ export function HomePage() {
             />
           </h1>
           <div className="flex min-w-0 items-center gap-3">
+            {/* 이 기기의 알림만 다룬다. 방의 알림을 한꺼번에 바꾸는 것은 '최근 정산 방'의 버튼이 맡는다. */}
             {alerts.rooms.length > 0 && (
               <PushButton alerts={alerts} onClick={() => setAlertsOpen(true)} />
             )}

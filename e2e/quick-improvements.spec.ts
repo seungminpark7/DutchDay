@@ -55,6 +55,36 @@ test('빠른 정산: 친구 이름을 눌러 바로 고치면 넣어 둔 지출�
   expect(errors).toEqual([]);
 });
 
+test("빠른 정산: Enter 로 넣으면 다음 차수의 '내용'으로, 버튼이나 수정이면 키보드를 닫는다", async ({
+  page,
+}) => {
+  await quickWithFriends(page);
+  const amount = page.getByRole('textbox', { name: '금액' });
+  const title = page.getByRole('textbox', { name: '내용' });
+  const typing = () => page.evaluate(() => document.activeElement instanceof HTMLInputElement);
+  await title.fill('저녁');
+  await title.press('Enter');
+  await expect(amount).toBeFocused();
+  await amount.fill('40000');
+  await amount.press('Enter');
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue('');
+  await expect(title).toBeInViewport();
+  await page.keyboard.type('coffee');
+  await page.keyboard.press('Enter');
+  await expect(amount).toBeFocused();
+  await amount.fill('12000');
+  await page.getByRole('button', { name: '지출 추가' }).click();
+  await expect(page.getByText('2차 · coffee')).toBeVisible();
+  expect(await typing()).toBe(false);
+
+  await page.getByRole('button', { name: /수정$/ }).first().click();
+  await amount.fill('41000');
+  await amount.press('Enter');
+  await expect(page.getByRole('button', { name: '지출 추가' })).toBeVisible();
+  expect(await typing()).toBe(false);
+});
+
 test('빠른 정산: 지출이 없어도 참여자와 방 이름으로 공유 방을 만든다', async ({ page }) => {
   await quickWithFriends(page);
   await page.getByRole('button', { name: '친구 1 이름 바꾸기' }).click();

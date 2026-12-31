@@ -28,9 +28,10 @@ function usable(input: HTMLInputElement): boolean {
   );
 }
 
-function closeKeyboard(): void {
+/** 적던 칸에서 초점을 뗀다. 버튼에 있는 초점은 키보드를 띄우지 않으므로 그대로 둔다. */
+export function closeKeyboard(): void {
   const active = document.activeElement;
-  if (!(active instanceof HTMLElement)) return;
+  if (!(active instanceof HTMLInputElement)) return;
   const sheet = active.closest<HTMLElement>('[role=dialog]');
   active.blur();
   // 초점이 시트 밖으로 나가면 Esc 로 닫을 수 없다.

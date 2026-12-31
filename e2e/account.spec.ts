@@ -195,6 +195,40 @@ test('공용 기기: 합치기는 꺼져 있고, 켜지 않으면 이 기기의 
   await laptop.context.close();
 });
 
+test("공용 기기: '합치지 않기'를 누르면 안내만 사라지고 방은 이 기기에 남는다", async ({
+  browser,
+}) => {
+  const shared = await open(browser);
+  const username = newName();
+  const room = await createRoom(shared.page);
+  await openSignIn(shared.page);
+  await join(shared.page, username);
+  await shared.page.goto('/');
+  await mine(shared.page, username).click();
+  const sheet = accountSheet(shared.page);
+  await expect(sheet).toContainText('계정에 합치지 않은 최근 방 1개');
+  await expectCleanLayout(shared.page, '합치지 않은 기록 안내');
+  await sheet.getByRole('button', { name: '합치지 않기' }).click();
+  await expect(sheet).not.toContainText('계정에 합치지 않은');
+  await sheet.getByRole('button', { name: '동기화', exact: true }).click();
+  await expect(sheet.getByRole('status').first()).toContainText('동기화');
+
+  // 새로 열어도 다시 권하지 않고, 방은 이 기기에만 그대로 있다.
+  await shared.page.goto('/');
+  await shared.page.reload();
+  await expect(roomLink(shared.page)).toBeVisible();
+  expect((await storedRoom(shared.page, room.roomId))?.hostKey).toBe(room.hostKey);
+  await mine(shared.page, username).click();
+  await expect(sheet).toBeVisible();
+  await expect(sheet).not.toContainText('계정에 합치지 않은');
+  const laptop = await open(browser);
+  await enter(laptop.page, username);
+  await expect(mine(laptop.page, username)).toBeVisible();
+  await expect(roomLink(laptop.page)).toHaveCount(0);
+  await shared.context.close();
+  await laptop.context.close();
+});
+
 test('로그인 쿠키가 응답보다 늦게 보여도 가입하면 바로 로그인 상태가 된다', async ({ page }) => {
   // WebKit 은 Set-Cookie 를 document.cookie 에 수십 ms 늦게 옮긴다. 모든 엔진에서 늘 늦게 보이게 한다.
   await page.addInitScript(() => {

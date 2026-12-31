@@ -245,6 +245,7 @@ describe('계정 동기화', () => {
       inviteKey: KEY,
       title: '제주',
       visitedAt: 1000,
+      firstVisitedAt: 1000,
     });
     expect(laptop.savedAccounts.getSnapshot().value).toMatchObject([
       { ...ACCOUNT, isDefault: true },
@@ -289,6 +290,57 @@ describe('계정 동기화', () => {
     expect(shared.accounts()).toEqual(['김지영']);
     expect(shared.backend.dump()).not.toContain(FAKE_ACCOUNT);
     expect(shared.sync.getSnapshot()).toMatchObject({ heldRooms: 0, localPresets: false });
+  });
+
+  it("'합치지 않기'는 이 기기의 것을 그대로 두고 권하지만 않는다. 다시 로그인하면 또 고를 수 있다", async () => {
+    const server = new Server();
+    const shared = device(server);
+    shared.rooms.remember({ roomId: A, inviteKey: KEY, title: '남의 방' });
+    await shared.save();
+    await shared.sync.signIn('jiyoung', PASSWORD, false);
+    expect(shared.sync.getSnapshot()).toMatchObject({ heldRooms: 1, keepLocal: false });
+    const calls = server.calls.length;
+    shared.sync.declineMerge();
+    expect(shared.sync.getSnapshot()).toMatchObject({
+      heldRooms: 1,
+      localPresets: true,
+      keepLocal: true,
+    });
+    expect(server.calls).toHaveLength(calls);
+
+    // 동기화해도 남의 기록은 계정에 섞이지 않고, 숨긴 것도 그대로다.
+    await shared.sync.sync();
+    expect([...server.rooms.keys()]).toEqual([]);
+    expect(server.accounts.accounts).toEqual([]);
+    expect(ids(shared.rooms.list())).toEqual([A]);
+    expect(shared.backend.dump()).toContain(FAKE_ACCOUNT);
+    expect(shared.sync.getSnapshot().keepLocal).toBe(true);
+
+    await shared.sync.signOut({ forget: false });
+    expect(shared.sync.getSnapshot().keepLocal).toBe(false);
+    expect(shared.sync.hasLocalData()).toBe(true);
+    await shared.sync.signIn('jiyoung', PASSWORD, false);
+    expect(shared.sync.getSnapshot()).toMatchObject({ heldRooms: 1, keepLocal: false });
+    await shared.sync.mergeLocal();
+    expect([...server.rooms.keys()]).toEqual([A]);
+  });
+
+  it('처음 연 날짜는 계정에 보내지 않고, 동기화하거나 보관함에서 되돌려도 이 기기의 것을 지킨다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    phone.rooms.remember({ roomId: A, inviteKey: KEY, title: '제주' });
+    await phone.sync.signIn('jiyoung', PASSWORD, true);
+    // 다른 기기에서 나중에 열었다.
+    server.rooms.set(A, { ...server.rooms.get(A)!, visited_at: 9000 });
+    await phone.sync.sync();
+    expect(phone.rooms.get(A)).toMatchObject({ visitedAt: 9000, firstVisitedAt: 1000 });
+    phone.sync.removeRoom(A);
+    await settled();
+    await phone.sync.sync();
+    phone.sync.restoreRoom(A);
+    await phone.sync.sync();
+    expect(phone.rooms.get(A)?.firstVisitedAt).toBe(1000);
+    expect(JSON.stringify(server.view())).not.toContain('irstVisited');
   });
 
   it('합치지 않은 방을 목록에서 지워도 계정에 알리지 않는다. 총무 권한이 이 기기에만 있으면 남겨 둔다', async () => {

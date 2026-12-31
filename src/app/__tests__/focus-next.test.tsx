@@ -402,6 +402,74 @@ describe('여러 사람의 금액', () => {
   });
 });
 
+describe('빠른 정산에서 지출을 넣은 뒤의 초점', () => {
+  const start = () => {
+    quick();
+    click('바로 시작');
+  };
+  const count = () => useQuickStore.getState().draft.expenses.length;
+  const add = (title: string, by: () => void) => {
+    fill('내용', title);
+    fill('금액', '30000');
+    box('금액').focus();
+    by();
+  };
+  const byEnter = () => void enter(box('금액'));
+  const byButton = () => click('지출 추가');
+
+  it("Enter 로 넣으면 다음 차수의 '내용'으로 옮겨 이어 적는다", () => {
+    start();
+    add('저녁', byEnter);
+    expect(count()).toBe(1);
+    expect(document.activeElement).toBe(box('내용'));
+    expect(box('내용').value).toBe('');
+    expect(box('차수').placeholder).toBe('2차');
+    add('노래방', byEnter);
+    expect(count()).toBe(2);
+    expect(document.activeElement).toBe(box('내용'));
+  });
+
+  it('직접 지정의 마지막 칸에서 Enter 로 넣어도 같다', () => {
+    start();
+    fill('금액', '4000');
+    click('직접 지정');
+    for (const name of ['나', '친구 1', '친구 2', '친구 3']) fill(name, '1000');
+    enter(box('친구 3'));
+    expect(count()).toBe(1);
+    expect(document.activeElement).toBe(box('내용'));
+  });
+
+  it("'지출 추가'를 누르면 키보드를 닫고 어느 칸으로도 옮기지 않는다", () => {
+    start();
+    add('저녁', byButton);
+    expect(count()).toBe(1);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it.each([
+    ['Enter', byEnter],
+    ['버튼', () => click('수정 완료')],
+  ])('%s 로 수정을 마치면 키보드를 닫는다', (_, by) => {
+    start();
+    add('저녁', byButton);
+    fireEvent.click(screen.getByRole('button', { name: /수정$/ }));
+    add('저녁 식사', by);
+    expect(useQuickStore.getState().draft.expenses.map(({ title }) => title)).toEqual([
+      '저녁 식사',
+    ]);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('Enter 로 넣다 검증에 걸리면 걸린 칸으로 옮긴다', () => {
+    start();
+    fill('내용', '저녁');
+    enter(box('금액'));
+    expect(count()).toBe(0);
+    expect(document.activeElement).toBe(box('금액'));
+    expect(screen.getByRole('alert').textContent).toContain('금액을 입력해 주세요.');
+  });
+});
+
 describe('검증에 걸린 칸으로 옮기기', () => {
   /** jsdom 에는 scrollIntoView 가 없다. */
   const scrolled = vi.fn();

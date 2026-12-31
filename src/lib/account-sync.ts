@@ -18,6 +18,7 @@ import { isToken } from './ids';
 import { mergePeople, remotePeople } from './people';
 import type { PeopleStore } from './people';
 import {
+  deviceOnly,
   fromSynced,
   MAX_RECENT_ROOMS,
   roomPriority,
@@ -55,6 +56,8 @@ interface SyncState {
   readonly known: readonly string[];
   /** 로그인하기 전부터 이 기기에 있었고 합치기를 고르지 않은 방. */
   readonly held: readonly string[];
+  /** 이 기기의 기록을 합치지 않겠다고 했다. 다시 로그인할 때까지 묻지 않는다. */
+  readonly keepLocal: boolean;
   /** 지운 방 보관함에서 뺐다고 알려야 하는 방. 넣을 방은 보관함에 표시(unsent)가 있다. */
   readonly dropped: readonly string[];
   /** 이 기기의 계좌, 자주 쓰는 참여자, 설정을 계정으로 옮겨야 한다. */
@@ -87,6 +90,8 @@ export interface AccountSnapshot {
   readonly localPresets: boolean;
   /** 이 기기에만 있는 새 방 기본 설정이 있다. */
   readonly localSettings: boolean;
+  /** 이 기기에만 있는 것을 합치지 않겠다고 해서 더 권하지 않는다. */
+  readonly keepLocal: boolean;
   /** 이 기기의 데이터를 지운 횟수. 바뀌면 화면을 새로 그린다. */
   readonly wipes: number;
 }
@@ -163,6 +168,7 @@ export function createAccountSync({
       removed: tokens(value.removed),
       known: tokens(value.known),
       held: tokens(value.held),
+      keepLocal: value.keepLocal === true,
       dropped: tokens(value.dropped),
       // 예전 화면은 로그인한 기기에도 계좌를 적어 두었다(account 표시). 계정으로 옮기고 기기에서 지운다.
       presets: value.presets === true || typeof value.account === 'boolean',
@@ -198,6 +204,7 @@ export function createAccountSync({
       localSettings:
         (storage.read(STORAGE_KEYS.accountDefaults) === null && hasLocalDefaults(storage)) ||
         (storage.read(STORAGE_KEYS.accountGroupAmounts) === null && hasLocalGrouping(storage)),
+      keepLocal: state?.keepLocal ?? false,
       wipes,
     };
   };
@@ -251,6 +258,7 @@ export function createAccountSync({
       removed: [],
       known: [],
       held: merge ? [] : here,
+      keepLocal: false,
       dropped: [],
       presets: merge,
       defaults: false,
@@ -370,10 +378,10 @@ export function createAccountSync({
     const mine = new Set([...dropped, ...unsent.map((room) => room.roomId)]);
     const remote = settings.removed_rooms
       .filter((room) => !mine.has(room.room_id))
-      .map((room) => {
-        const { authorKey } = before.get(room.room_id) ?? local.get(room.room_id) ?? {};
-        return { ...fromSyncedRemoved(room), ...(authorKey !== undefined && { authorKey }) };
-      });
+      .map((room) => ({
+        ...fromSyncedRemoved(room),
+        ...deviceOnly(before.get(room.room_id) ?? local.get(room.room_id)),
+      }));
     removedRooms.replace('account', [...unsent, ...remote]);
   };
 
@@ -420,11 +428,11 @@ export function createAccountSync({
       .slice(0, Math.max(0, MAX_RECENT_ROOMS - localOnly.length));
     const before = new Map(removedRooms.list('account').map((room) => [room.roomId, room]));
     rooms.replace(
-      [...merged, ...localOnly].map((room) => {
-        // 다른 기기에서 되돌린 방도 이 기기에서 올린 지출을 계속 고칠 수 있게 한다.
-        const authorKey = room.authorKey ?? before.get(room.roomId)?.authorKey;
-        return { ...room, ...(authorKey !== undefined && { authorKey }) };
-      }),
+      // 다른 기기에서 되돌린 방도 이 기기에서 올린 지출을 계속 고치고 처음 연 날짜도 그대로 보인다.
+      [...merged, ...localOnly].map((room) => ({
+        ...deviceOnly(before.get(room.roomId)),
+        ...room,
+      })),
     );
     applyRemoved(view, before, local);
 
@@ -784,6 +792,11 @@ export function createAccountSync({
         removedRooms.moveToAccount();
         await run(true);
       }),
+    /** 합치지 않기로 했다. 이 기기의 것은 지우지도 보내지도 않고, 이 로그인 동안 권하지만 않는다. */
+    declineMerge(): void {
+      update(() => ({ keepLocal: true }));
+      notify();
+    },
     /** forget 이면 이 기기의 데이터도 지운다. 계정에 모두 보낸 뒤에만 지운다. */
     signOut: ({ forget }: { forget: boolean }): Promise<void> =>
       enqueue(async () => {

@@ -26,6 +26,7 @@ export function createPushMarks(storage: JsonStorage) {
       else storage.remove(STORAGE_KEYS.push);
       return left;
     },
+    clear: (): void => storage.remove(STORAGE_KEYS.push),
   };
 }
 

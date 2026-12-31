@@ -314,6 +314,45 @@ test('파트 바로가기 칩은 찾는 중에도 그 파트로 옮겨 가고, �
   expect(errors).toEqual([]);
 });
 
+test('파트 바로가기 칩: 390px 에서는 한 줄에 다 보이고, 더 좁으면 스크롤바 없이 옆으로 넘긴다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/manual');
+  const nav = page.getByRole('navigation', { name: '파트 바로가기' });
+  await expect(nav.getByRole('button')).toHaveCount(5);
+  const measure = () =>
+    nav.evaluate((element) => {
+      const chips = [...element.querySelectorAll('button')];
+      const pill = (button: Element) => button.firstElementChild!.getBoundingClientRect();
+      return {
+        width: element.clientWidth,
+        overflow: element.scrollWidth - element.clientWidth,
+        // 스크롤바가 자리를 차지하면 0 보다 크다.
+        bar: (element as HTMLElement).offsetHeight - element.clientHeight,
+        right: pill(chips.at(-1)!).right,
+        tops: new Set(chips.map((chip) => Math.round(pill(chip).top))).size,
+        height: Math.min(...chips.map((chip) => chip.getBoundingClientRect().height)),
+        gap:
+          element.closest('header')!.getBoundingClientRect().bottom -
+          Math.max(...chips.map((chip) => pill(chip).bottom)),
+      };
+    });
+  const wide = await measure();
+  expect(wide.overflow).toBeLessThanOrEqual(0);
+  expect(wide.right).toBeLessThanOrEqual(390 - 8);
+  expect(wide.gap).toBeGreaterThanOrEqual(8);
+  expect(wide.height).toBeGreaterThanOrEqual(43.5);
+
+  await page.setViewportSize({ width: 300, height: 844 });
+  const narrow = await measure();
+  expect(narrow.overflow).toBeGreaterThan(0);
+  expect([wide.bar, narrow.bar, wide.tops, narrow.tops]).toEqual([0, 0, 1, 1]);
+  await nav.getByRole('button', { name: '공유·설정' }).click();
+  await expect(page.locator('#part-share')).toBeFocused();
+  expect(await nav.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+});
+
 test('방 설정과 홈 화면에는 매뉴얼 버튼을 두지 않는다', async ({ page }) => {
   await createRoom(page);
   const settings = await openSettings(page);

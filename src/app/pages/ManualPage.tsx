@@ -258,17 +258,23 @@ export function ManualPage() {
             </button>
           )}
         </form>
-        <nav aria-label="파트 바로가기" className="-mx-4 mt-2 overflow-x-auto overscroll-x-contain">
-          {/* 좁은 화면에서는 옆으로 넘긴다. 안쪽 여백이 있어야 첫 칩과 끝 칩이 화면에 붙지 않는다. */}
-          <ul className="flex w-max gap-2 px-4">
+        <nav
+          aria-label="파트 바로가기"
+          className="-mx-4 mt-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {/* 390px 안팎에서는 한 줄에 다 들어가고, 더 좁으면 옆으로 넘긴다. 안쪽 여백이 있어야 첫 칩과 끝 칩이 화면에 붙지 않는다. */}
+          <ul className="flex w-max gap-1 px-4">
             {MANUAL_PARTS.map(({ id, chip }) => (
               <li key={id}>
                 <button
                   type="button"
-                  className="min-h-11 rounded-full border border-line bg-card px-3 text-sm font-semibold whitespace-nowrap text-accent"
+                  className="flex min-h-11 min-w-11 items-center justify-center"
                   onClick={() => jump(id)}
                 >
-                  {chip}
+                  {/* 칩은 작게 그리고, 누르는 자리는 위아래 여백까지 44px 이다. */}
+                  <span className="rounded-full border border-line bg-card px-2 py-1.5 text-[13px] leading-5 font-semibold whitespace-nowrap text-accent">
+                    {chip}
+                  </span>
                 </button>
               </li>
             ))}

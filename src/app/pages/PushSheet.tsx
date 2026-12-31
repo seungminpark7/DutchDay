@@ -1,6 +1,9 @@
-/** 홈의 알림 버튼과 모달. 전체 켜고 끄거나, 쓸 수 없는 환경이면 해결 방법을 알린다. */
+/**
+ * 홈의 알림. 머리글의 버튼과 시트는 이 기기가 알림을 받을지만 다루고, 방들의 알림을 한꺼번에 켜고 끄는
+ * 것은 '최근 정산 방' 제목 줄의 BulkToggle 이 맡는다.
+ */
 import { Bell, BellOff, BellRing } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Sheet } from '../components/Sheet';
 import { Button, ErrorText, PRESS } from '../components/ui';
 import { isIos } from '../install';
@@ -14,12 +17,12 @@ import { showToast } from '../toasts';
 export const pushUnavailable = (permission: PushPermission): boolean =>
   permission === 'blocked' || permission === 'unsupported';
 
-/** 버튼에 쓰는 말. 'allowed' 는 켠 방이 있는지에 따라 켜짐과 꺼짐으로 나눈다. */
+/** 버튼에 쓰는 말. 'allowed' 는 알림을 받는 방이 있는지에 따라 켜짐과 허용됨으로 나눈다. */
 function stateWord({ permission, bells }: RoomAlerts): string {
   if (permission === 'unsupported') return '미지원';
   if (permission === 'blocked') return '차단됨';
   if (permission === 'ask') return '미설정';
-  return [...bells.values()].some((bell) => bell.on) ? '켜짐' : '꺼짐';
+  return [...bells.values()].some((bell) => bell.on) ? '켜짐' : '허용됨';
 }
 
 export function PushButton({ alerts, onClick }: { alerts: RoomAlerts; onClick: () => void }) {
@@ -30,7 +33,7 @@ export function PushButton({ alerts, onClick }: { alerts: RoomAlerts; onClick: (
     <button
       type="button"
       aria-haspopup="dialog"
-      aria-label={`알림 설정, ${word}`}
+      aria-label={`이 기기 알림 설정, ${word}`}
       className={`flex min-h-11 min-w-11 shrink-0 items-center gap-1 text-sm font-semibold ${
         active ? 'text-accent' : 'text-sub'
       }`}
@@ -81,9 +84,20 @@ const bulkProblem = ({ failed, message }: PushChange, total: number): string | n
 const bulkDone = (on: boolean): string =>
   on ? '전체 방 알림을 켰어요.' : '전체 방 알림을 껐어요.';
 
+/** 전체 켜기를 할 수 없는 까닭. 모든 방을 확인했고 켤 방이 있으면 null. */
+function notReady(rooms: RoomAlerts['rooms'], targets: readonly PushTarget[]): string | null {
+  const statuses = rooms.map((room) => push.peek(room)?.status);
+  if (statuses.includes('off')) return '지금은 서버에서 알림을 쓸 수 없어요.';
+  if (statuses.includes('unknown')) {
+    return '확인하지 못한 방이 있어요. 연결을 확인한 뒤 다시 눌러 주세요.';
+  }
+  if (statuses.includes(undefined)) return '방을 확인하는 중이에요. 잠시 뒤에 다시 눌러 주세요.';
+  return targets.length === 0 ? '알림을 켤 수 있는 방이 없어요.' : null;
+}
+
 /**
  * '최근 정산 방' 제목 줄의 버튼. 하나라도 켜져 있으면 모두 끄고, 모두 꺼져 있으면 모두 켠다. 기기의 알림을
- * 아직 허용하지 않았거나 확인하지 못한 방이 있으면 알림 설정 시트가 이어받는다.
+ * 아직 허용하지 않았으면 켜면서 묻고, 켤 수 없는 브라우저에서는 해결 방법을 연다.
  */
 export function BulkToggle({ alerts, onGuide }: { alerts: RoomAlerts; onGuide: () => void }) {
   /** 여기서 시작한 작업. 방이 하나씩 바뀌는 동안 버튼의 말이 뒤집히지 않게 한다. */
@@ -93,16 +107,17 @@ export function BulkToggle({ alerts, onGuide }: { alerts: RoomAlerts; onGuide: (
   const next = running ?? on.length === 0;
 
   const toggle = async (): Promise<void> => {
-    const checked = alerts.rooms.every((room) => {
-      const status = push.peek(room)?.status;
-      return status === 'ready' || status === 'denied';
-    });
-    const list = next ? targets : on;
-    if (alerts.permission !== 'allowed' || list.length === 0 || (next && !checked)) {
-      return onGuide();
+    if (pushUnavailable(alerts.permission)) return onGuide();
+    const problem = next ? notReady(alerts.rooms, targets) : null;
+    if (problem !== null) {
+      showToast(problem);
+      // 다시 누를 때는 확인돼 있게 한다. 60초 안에 확인한 방은 묻지 않는다.
+      return push.checkAll(alerts.rooms);
     }
+    const list = next ? targets : on;
     setRunning(next);
     try {
+      // iOS 는 누른 직후에만 허용을 묻는다. 앞에서 다른 일을 기다리지 않는다.
       const result = await push.setRooms(list, next);
       if (!result) return;
       if (pushPermission() === 'blocked') return onGuide();
@@ -131,108 +146,67 @@ export function BulkToggle({ alerts, onGuide }: { alerts: RoomAlerts; onGuide: (
   );
 }
 
-function BulkControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => void }) {
-  const { rooms, working } = alerts;
+/** 이 기기의 알림을 허용하거나 끈다. 어느 방의 알림을 받을지는 여기서 고르지 않는다. */
+function DeviceControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => void }) {
+  const { permission, rooms, working } = alerts;
   const [error, setError] = useState<string | null>(null);
-  const targets = bulkTargets(alerts);
-  const on = targets.filter((target) => target.on);
-  const off = targets.filter((target) => !target.on);
-  const statuses = rooms.map((room) => push.peek(room)?.status);
-  /** 이 시트에서 시작한 일괄 작업. true 는 켜기, false 는 끄기. */
-  const [running, setRunning] = useState<boolean | null>(null);
-  const busy = working.size > 0 || running !== null;
-  // 방이 하나씩 바뀌는 동안에는 시작할 때의 개수로 그려, 문구와 버튼이 중간에 달라지지 않게 한다.
-  const [held, setHeld] = useState({ on: on.length, off: off.length });
-  if (!busy && (held.on !== on.length || held.off !== off.length)) {
-    setHeld({ on: on.length, off: off.length });
+  const [asking, setAsking] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const on = bulkTargets(alerts).filter((target) => target.on);
+  // 끄는 동안 방이 하나씩 꺼져도 문구와 버튼이 중간에 바뀌지 않게 한다.
+  const receiving = stopping || on.length > 0;
+
+  if (rooms.some((room) => push.peek(room)?.status === 'off')) {
+    return <p className="text-sm text-sub">지금은 서버에서 알림을 쓸 수 없어요.</p>;
   }
-  const count = busy ? held : { on: on.length, off: off.length };
-  // 여기서 시작했으면 누른 쪽의 버튼만 남긴다.
-  const offerOn = running ?? count.off > 0;
-  const offerOff = running === null ? count.on > 0 : !running;
-  // 켜고 끈 방은 여기서 다시 확인한다. 60초 안에 확인한 나머지 방은 요청하지 않는다.
-  useEffect(() => {
-    void push.checkAll(rooms);
-  }, [rooms]);
 
-  const change = async (list: readonly PushTarget[], next: boolean): Promise<void> => {
+  /** 차단하면 이 시트가 곧바로 푸는 방법으로 바뀐다. */
+  const allow = async (): Promise<void> => {
     setError(null);
-    setRunning(next);
-    try {
-      report(await push.setRooms(list, next), list.length, next);
-    } finally {
-      setRunning(null);
-    }
+    setAsking(true);
+    setError(await push.allowDevice());
+    setAsking(false);
   };
-
-  const report = (result: PushChange | null, total: number, next: boolean): void => {
-    if (!result) return;
-    // 허용 창에서 차단하면 이 시트가 곧바로 푸는 방법으로 바뀐다.
-    if (pushPermission() === 'blocked') return;
-    const problem = bulkProblem(result, total);
-    if (problem !== null) return setError(problem);
-    showToast(bulkDone(next));
+  const stop = async (): Promise<void> => {
+    setError(null);
+    setStopping(true);
+    const done = await push.turnOffDevice(on);
+    setStopping(false);
+    if (!done) return setError('이 기기의 알림을 끄지 못했어요. 잠시 뒤에 다시 해 주세요.');
+    showToast('이 기기의 알림을 껐어요.');
     onDone();
   };
 
-  if (statuses.includes('off')) {
-    return <p className="text-sm text-sub">지금은 서버에서 알림을 쓸 수 없어요.</p>;
-  }
-  // 하는 중에는 방마다 다시 확인하므로, 확인 중 안내로 바꾸지 않는다.
-  if (!busy && (statuses.includes(undefined) || (statuses.includes('ready') && !targets.length))) {
-    return (
-      <p role="status" className="text-sm text-sub">
-        방을 확인하는 중…
-      </p>
-    );
-  }
-  const unchecked = !busy && statuses.includes('unknown');
   return (
     <>
-      {(offerOn || offerOff) && (
+      <p role="status" className="font-semibold">
+        {permission === 'ask'
+          ? '이 기기는 아직 알림을 허용하지 않았어요.'
+          : receiving
+            ? '이 기기에서 알림을 받고 있어요.'
+            : '이 기기는 알림을 받을 수 있어요.'}
+      </p>
+      <p className="text-sm text-sub">
+        총무인 방에 승인 요청이나 확인할 송금이 생기면 알려 드려요. 이름, 금액, 계좌는 알림에 나오지
+        않아요.
+      </p>
+      {permission === 'ask' ? (
+        <Button variant="primary" disabled={asking} onClick={() => void allow()}>
+          알림 허용
+        </Button>
+      ) : receiving ? (
         <>
-          <p className="font-semibold">
-            {!offerOff
-              ? '전체 방 알림을 켤까요?'
-              : !offerOn
-                ? '전체 방 알림을 끌까요?'
-                : `${count.on + count.off}개 방 중 ${count.on}개 방의 알림이 켜져 있어요.`}
-          </p>
-          <p className="text-sm text-sub">
-            총무인 방에 승인 요청이나 확인할 송금이 생기면 알려 드려요. 이름, 금액, 계좌는 알림에
-            나오지 않아요.
-          </p>
-          {offerOn && (
-            <Button variant="primary" disabled={busy} onClick={() => void change(off, true)}>
-              전체 켜기
-            </Button>
-          )}
-          {offerOff && (
-            <Button disabled={busy} onClick={() => void change(on, false)}>
-              전체 끄기
-            </Button>
-          )}
+          <Button disabled={stopping || working.size > 0} onClick={() => void stop()}>
+            {stopping ? '끄는 중…' : '이 기기 알림 끄기'}
+          </Button>
+          <p className="text-sm text-sub">끄면 이 기기에서는 어느 방의 알림도 오지 않아요.</p>
         </>
-      )}
-      {busy && (
-        <p role="status" className="text-sm text-sub">
-          {running === null
-            ? '바꾸는 중…'
-            : running
-              ? '전체 방 알림을 켜는 중…'
-              : '전체 방 알림을 끄는 중…'}
+      ) : (
+        <p className="text-sm text-sub">
+          알림을 받을 방은 ‘최근 정산 방’의 종 버튼으로 골라 주세요.
         </p>
       )}
       <ErrorText>{error}</ErrorText>
-      {unchecked && (
-        <>
-          <p className="text-sm text-sub">확인하지 못한 방이 있어요. 연결을 확인해 주세요.</p>
-          <Button onClick={() => void push.checkAll(rooms)}>다시 확인</Button>
-        </>
-      )}
-      {!busy && !unchecked && targets.length === 0 && (
-        <p className="text-sm text-sub">알림을 켤 수 있는 방이 없어요.</p>
-      )}
     </>
   );
 }
@@ -240,7 +214,7 @@ function BulkControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => voi
 export function PushSheet({ alerts, onClose }: { alerts: RoomAlerts; onClose: () => void }) {
   const { permission } = alerts;
   return (
-    <Sheet title="알림 설정" onClose={onClose}>
+    <Sheet title="이 기기 알림 설정" onClose={onClose}>
       {permission === 'blocked' || permission === 'unsupported' ? (
         <section aria-label="알림 안내" className="flex flex-col gap-1 rounded-xl bg-page p-3">
           {guide(permission).map((line) => (
@@ -250,7 +224,7 @@ export function PushSheet({ alerts, onClose }: { alerts: RoomAlerts; onClose: ()
           ))}
         </section>
       ) : (
-        <BulkControl alerts={alerts} onDone={onClose} />
+        <DeviceControl alerts={alerts} onDone={onClose} />
       )}
     </Sheet>
   );

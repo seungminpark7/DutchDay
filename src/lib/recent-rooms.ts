@@ -10,6 +10,8 @@ export interface RecentRoom {
   readonly hostKey?: string;
   readonly title: string;
   readonly visitedAt: number;
+  /** 이 기기에서 처음 연 때. 목록에 적는 날짜이며 다시 열어도 바뀌지 않는다. 모르면 없다. */
+  readonly firstVisitedAt?: number;
   /** 새로 만든 방: 총무 링크 보관 안내를 보여 준다. */
   readonly showKeyGuide?: boolean;
   /** 이 기기 사용자가 고른 내 멤버. 빈 값은 '건너뛰기'. */
@@ -20,22 +22,40 @@ export interface RecentRoom {
 
 export const MAX_RECENT_ROOMS = 30;
 
+/** 처음 연 때를 적기 전에 저장한 방은 남아 있는 가장 이른 때(마지막 방문)로 정한다. */
+function earliest(first: unknown, visitedAt: number): number | null {
+  const known = [first, visitedAt].filter(
+    (value): value is number => typeof value === 'number' && value > 0,
+  );
+  return known.length > 0 ? Math.min(...known) : null;
+}
+
 /** 저장하는 필드를 하나씩 적는다. 여기 없는 값은 들어가지 않는다. */
 export function toRecord(value: unknown): RecentRoom | null {
   if (!isRecord(value) || !isToken(value.roomId)) return null;
-  const { roomId, inviteKey, hostKey, title, visitedAt, showKeyGuide, myMemberId, authorKey } =
-    value;
+  const { roomId, inviteKey, hostKey, title, showKeyGuide, myMemberId, authorKey } = value;
+  const visitedAt = typeof value.visitedAt === 'number' ? value.visitedAt : 0;
+  const firstVisitedAt = earliest(value.firstVisitedAt, visitedAt);
   return {
     roomId,
     ...(isToken(inviteKey) && { inviteKey }),
     ...(isToken(hostKey) && { hostKey }),
     title: safeText(title),
-    visitedAt: typeof visitedAt === 'number' ? visitedAt : 0,
+    visitedAt,
+    ...(firstVisitedAt !== null && { firstVisitedAt }),
     ...(showKeyGuide === true && { showKeyGuide }),
     ...((myMemberId === '' || isToken(myMemberId)) && { myMemberId }),
     ...(isToken(authorKey) && { authorKey }),
   };
 }
+
+/** 계정에 보내지 않고 이 기기에만 적는 값. 계정에서 받은 방에 이어 붙인다. */
+export const deviceOnly = (
+  room: RecentRoom | undefined,
+): Pick<RecentRoom, 'authorKey' | 'firstVisitedAt'> => ({
+  ...(room?.authorKey !== undefined && { authorKey: room.authorKey }),
+  ...(room?.firstVisitedAt !== undefined && { firstVisitedAt: room.firstVisitedAt }),
+});
 
 /** 총무 키와 그 키의 보관 안내를 뺀다. */
 export function withoutHostKey(room: RecentRoom): RecentRoom {
@@ -77,14 +97,14 @@ export const roomPriority = (a: RecentRoom, b: RecentRoom): number =>
   Number(!!b.hostKey) - Number(!!a.hostKey) || b.visitedAt - a.visitedAt;
 
 /**
- * 최근 방 목록에서 이름이 같은 방을 구별할 방문 날짜('12월 23일'). 이름과 날짜가 모두 같은 방이 있으면
- * 시각도 붙인다('12월 23일 16:30'). 방문 시각을 모르는 방은 넣지 않는다.
+ * 최근 방 목록에서 이름이 같은 방을 구별할, 처음 연 날짜('12월 23일'). 이름과 날짜가 모두 같은 방이 있으면
+ * 시각도 붙인다('12월 23일 16:30'). 처음 연 때를 모르는 방은 넣지 않는다.
  */
-export function visitLabels(
-  rooms: readonly Pick<RecentRoom, 'roomId' | 'title' | 'visitedAt'>[],
+export function firstVisitLabels(
+  rooms: readonly Pick<RecentRoom, 'roomId' | 'title' | 'firstVisitedAt'>[],
 ): ReadonlyMap<string, string> {
-  const visited = rooms.flatMap(({ roomId, title, visitedAt }) => {
-    const at = new Date(visitedAt > 0 ? visitedAt : NaN);
+  const visited = rooms.flatMap(({ roomId, title, firstVisitedAt = 0 }) => {
+    const at = new Date(firstVisitedAt > 0 ? firstVisitedAt : NaN);
     if (Number.isNaN(at.getTime())) return [];
     const day = `${at.getMonth() + 1}월 ${at.getDate()}일`;
     const pad = (value: number): string => String(value).padStart(2, '0');
