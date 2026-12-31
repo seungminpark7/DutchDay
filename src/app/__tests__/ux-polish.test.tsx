@@ -135,6 +135,12 @@ describe('초대 링크 공유', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('화면에는 짧게 적고, 읽어 주는 이름은 무엇을 공유하는지 말한다', () => {
+    withShare(() => Promise.resolve());
+    render(<ShareButton label="초대 링크 공유" url={URL} />);
+    expect(screen.getByRole('button', { name: '초대 링크 공유' }).textContent).toBe('공유');
+  });
+
   it('주소만 넘기고, 여는 동안 다시 눌러도 한 번만 부른다', async () => {
     let finish = (): void => {};
     withShare(() => new Promise((done) => (finish = done)));

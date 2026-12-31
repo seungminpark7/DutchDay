@@ -1,5 +1,6 @@
 /** 총무가 받을 돈의 송금 시트, 초대 링크 공유, Enter 로 칸 옮기기. */
 import { expect, test } from '@playwright/test';
+import type { Locator } from '@playwright/test';
 import {
   addExpense,
   comeBack,
@@ -16,6 +17,18 @@ import {
 } from './helpers';
 
 test.use({ viewport: { width: 390, height: 844 } });
+
+/** 두 버튼의 위치와 높이가 같은지 잰다. 올라오는 카드는 애니메이션이 끝날 때까지 다시 잰다. */
+const expectSameRow = (left: Locator, right: Locator): Promise<void> =>
+  expect(async () => {
+    const [a, b] = await Promise.all([left.boundingBox(), right.boundingBox()]);
+    if (!a || !b) throw new Error('box');
+    expect(Math.abs(a.y - b.y)).toBeLessThan(1);
+    expect(Math.abs(a.height - b.height)).toBeLessThan(1);
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x);
+    // 글자가 두 줄이 되면 버튼이 높아진다.
+    expect(b.height).toBeLessThan(56);
+  }).toPass();
 
 test('계좌 없는 총무: 송금 시트 위에서 등록하면 새 계좌가 나오고, 받은 돈은 바로 확인 완료다', async ({
   page,
@@ -123,8 +136,15 @@ test('초대 링크 공유: 방 안내와 설정에서 주소만 보내고, 지�
   });
   const room = await createRoom(page);
   const share = page.getByRole('button', { name: '초대 링크 공유' });
-  await expect(page.getByRole('button', { name: '초대 링크 복사' })).toBeVisible();
+  const copy = page.getByRole('button', { name: '초대 링크 복사' });
+  await expect(copy).toBeVisible();
   await expect(share).toHaveCount(1);
+  // 가장 좁은 화면에서도 복사와 공유는 같은 높이의 한 줄이다.
+  const full = page.viewportSize();
+  if (!full) throw new Error('viewport');
+  await page.setViewportSize({ width: 360, height: full.height });
+  await expectSameRow(copy, share);
+  await page.setViewportSize(full);
   await share.click();
   await expectCleanLayout(page, '총무 링크 안내');
   await page.getByRole('button', { name: '보관했어요' }).click();
@@ -143,6 +163,10 @@ test('초대 링크 공유: 방 안내와 설정에서 주소만 보내고, 지�
   const again = await openSettings(page);
   await expect(again.getByRole('button', { name: '초대 링크 복사' })).toBeVisible();
   await expect(again.getByRole('button', { name: '초대 링크 공유' })).toHaveCount(0);
+  // 공유가 없으면 복사가 한 줄을 다 채운다.
+  const alone = again.getByRole('button', { name: '초대 링크 복사' });
+  const row = await alone.evaluate((button) => button.parentElement!.clientWidth);
+  await expect.poll(async () => (await alone.boundingBox())?.width).toBeCloseTo(row, 0);
 });
 
 test('지출 시트: 금액에서 Enter 는 내용으로 가고, 내용에서 Enter 는 저장한다', async ({ page }) => {
