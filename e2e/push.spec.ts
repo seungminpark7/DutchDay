@@ -183,6 +183,9 @@ async function reopen(page: Page) {
   return openSettings(page);
 }
 
+// 화면이 뒤에서 방을 다시 읽는 중에 테스트가 끝나면, 가로챈 응답을 읽다가 끊겨 실패한다. 모두 끝낸 뒤 닫는다.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
+
 test('시크릿이 없는 서버에서는 알림 설정을 숨기고 나머지 설정은 그대로다', async ({ page }) => {
   await fakeBrowserPush(page, 'granted');
   await createRoom(page);
