@@ -25,6 +25,11 @@ export function isIos({
   return /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
 }
 
+/** 홈 화면에 추가해 앱으로 연 iPhone·iPad. standalone 은 iOS 의 Safari 만 주는 값이다. */
+export const isIosApp = (
+  browser: Pick<Navigator, 'userAgent' | 'maxTouchPoints'> & { readonly standalone?: boolean },
+): boolean => browser.standalone === true && isIos(browser);
+
 export function createInstallFlow(target: InstallWindow) {
   const standalone = target.matchMedia('(display-mode: standalone)');
   /** iOS Safari 만 주는 값. */

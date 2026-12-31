@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createInstallFlow } from '../install';
+import { createInstallFlow, isIosApp } from '../install';
 
 function browser({ standalone = false, ios = false } = {}) {
   const page = new EventTarget();
@@ -61,5 +61,22 @@ describe('홈 화면에 추가', () => {
     expect(await flow.prompt()).toBe(false);
     offer(() => Promise.reject(new Error('blocked')));
     expect(await flow.prompt()).toBe(false);
+  });
+});
+
+describe('홈 화면에 추가해 연 iOS 앱', () => {
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)';
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+  const ANDROID = 'Mozilla/5.0 (Linux; Android 16)';
+  it.each([
+    ['iPhone 앱', IPHONE, 5, true, true],
+    ['iPad 앱', MAC, 5, true, true],
+    ['iPhone Safari', IPHONE, 5, false, false],
+    ['Mac', MAC, 0, undefined, false],
+    ['Android 앱', ANDROID, 5, undefined, false],
+  ])('%s', (_, userAgent, maxTouchPoints, standalone, expected) => {
+    expect(
+      isIosApp({ userAgent, maxTouchPoints, ...(standalone !== undefined && { standalone }) }),
+    ).toBe(expected);
   });
 });

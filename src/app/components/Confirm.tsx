@@ -11,6 +11,7 @@ export function ConfirmPanel({
   disabled = false,
   onConfirm,
   onCancel,
+  extra,
 }: {
   question: ReactNode;
   confirmLabel: string;
@@ -19,6 +20,8 @@ export function ConfirmPanel({
   disabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /** 확인하는 방법이 하나 더 있을 때의 버튼. 맨 뒤에 둔다. */
+  extra?: { readonly label: string; readonly onClick: () => void };
 }) {
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -54,6 +57,15 @@ export function ConfirmPanel({
         >
           {confirmLabel}
         </Button>
+        {extra && (
+          <Button
+            className="grow bg-card whitespace-nowrap"
+            disabled={disabled}
+            onClick={extra.onClick}
+          >
+            {extra.label}
+          </Button>
+        )}
       </div>
     </div>
   );

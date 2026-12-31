@@ -1,18 +1,18 @@
 /** 지출 시트의 '더 보기': 날짜·차수, 통화, 나누기, 혼자 먹은 것, 환불, 메모. 회비는 결제한 사람 칩에서 고른다. */
-import { Fragment, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import type { RoomExpense, RoomMember } from '../../../lib/api-types';
 import {
   CURRENCIES,
   formatRate,
   isFxCurrency,
-  lastRate,
-  parseForeign,
   parseRate,
   quoteLabel,
   rateHint,
 } from '../../../lib/currency';
 import {
+  changeCurrency,
   MEMO_MAX,
   participantsOf,
   PORTIONS,
@@ -34,6 +34,7 @@ import {
   Won,
   Remainder,
 } from '../../components/ui';
+import { focusField } from '../../focus-next';
 
 /** 표에 없는 인분(API 로 넣은 값)도 그대로 보여 준다. */
 const portionOptions = (current: number) =>
@@ -72,16 +73,13 @@ export function ExpenseOptions({
 
   const hint = form.currency === '' ? null : rateHint(form.rate, form.currency);
 
-  const changeCurrency = (value: string): void => {
+  const rateInput = useRef<HTMLInputElement>(null);
+  /** 사용자가 직접 고를 때만 불린다. 시트를 열거나 영수증·음성으로 채울 때는 초점을 옮기지 않는다. */
+  const pickCurrency = (value: string): void => {
     const currency = isFxCurrency(value) ? value : '';
-    // 원화 칸에 현지 금액을 먼저 적고 통화를 고르는 일이 많다. 적은 숫자를 옮겨 준다.
-    const typed = form.foreign || form.amount;
-    change({
-      currency,
-      foreign: currency !== '' && parseForeign(typed, currency) !== null ? typed : '',
-      rate: currency === '' ? '' : lastRate(expenses, currency),
-      billed: '',
-    });
+    // 환율 칸은 외화일 때만 있다. 키보드가 열리도록 고른 그 순간에 먼저 그리고 초점을 옮긴다.
+    flushSync(() => change(changeCurrency(form, currency, expenses)));
+    if (currency !== '') focusField(rateInput.current);
   };
 
   return (
@@ -111,7 +109,7 @@ export function ExpenseOptions({
       <SelectInput
         label="통화"
         value={form.currency}
-        onChange={(event) => changeCurrency(event.target.value)}
+        onChange={(event) => pickCurrency(event.target.value)}
       >
         <option value="">원화 (KRW)</option>
         {CURRENCIES.map(({ code, name }) => (
@@ -123,6 +121,7 @@ export function ExpenseOptions({
       {form.currency !== '' && (
         <div className="flex flex-col gap-2 rounded-xl bg-page p-3">
           <TextInput
+            ref={rateInput}
             label={`환율 (${quoteLabel(form.currency)}에 몇 원)`}
             data-field="rate"
             inputMode="decimal"

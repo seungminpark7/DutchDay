@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import type { KeyboardEvent, Ref } from 'react';
+import { flushSync } from 'react-dom';
 import { splitExpense } from '../../../core/calc';
 import { parseAmount } from '../../../lib/amount';
 import type { ReceiptDraft } from '../../../lib/api-types';
@@ -28,7 +30,13 @@ import { QuickBatchSheet } from './QuickBatchSheet';
 import { SplitFields } from './SplitFields';
 import { useOcrStatus } from './useOcrStatus';
 
-export function ExpenseFormCard() {
+/** 카드 밖에서 입력 중인 지출을 넣을 때 쓴다('공유 방으로 저장'). */
+export interface ExpenseFormHandle {
+  /** '지출 추가'를 누른 것과 같다. 넣지 못했으면 까닭을 화면에 보이고 false 를 돌려준다. */
+  submit(): boolean;
+}
+
+export function ExpenseFormCard({ ref }: { ref?: Ref<ExpenseFormHandle> }) {
   const draft = useQuickStore(({ draft }) => draft);
   const update = useQuickStore(({ update }) => update);
   const attempt = useQuickStore(({ attempt }) => attempt);
@@ -68,8 +76,12 @@ export function ExpenseFormCard() {
     setError(null);
     update((current) => ({ ...current, form: { ...current.form, ...patch } }));
   };
-  const submit = (byEnter: boolean): void => {
-    if (scanning) return;
+  /** 넣지 못하면 까닭을 적고 고칠 칸으로 옮긴다. 옮길 칸이 있었는지도 알린다. */
+  const submit = (byEnter: boolean): { readonly ok: boolean; readonly at?: FieldName } => {
+    if (scanning) {
+      setError('사진을 읽는 중이에요. 다 읽은 뒤에 다시 눌러 주세요.');
+      return { ok: false };
+    }
     const adding = form.editingId === null;
     let at = undefined as FieldName | undefined;
     const problem = attempt((current) => {
@@ -79,14 +91,25 @@ export function ExpenseFormCard() {
     });
     setError(problem);
     if (at) focusProblem(card.current, at);
-    if (problem !== null) return;
+    if (problem !== null) return { ok: false, ...(at && { at }) };
     setFilled(null);
     setEntry(entry + 1);
-    // Enter 로 넣었으면 다음 차수를 이어 적고, 버튼을 눌렀거나 고친 것이면 아래의 정산 결과를 본다.
-    if (byEnter && adding) focusField(titleInput.current);
+    // Enter 로 넣었으면 첫 칸부터 다음 지출을 이어 적고, 버튼을 눌렀거나 고친 것이면 아래의 정산 결과를 본다.
+    if (byEnter && adding) focusField(amountInput.current);
     else closeKeyboard();
+    return { ok: true };
   };
-  const submitByEnter = (): void => submit(true);
+  const submitByEnter = (): void => void submit(true);
+  useImperativeHandle(ref, () => ({
+    submit() {
+      const { ok, at } = flushSync(() => submit(false));
+      // 고칠 칸이 없는 오류는 글만 뜬다. 누른 버튼이 화면 아래쪽이라 글이 보이는 곳으로 데려온다.
+      if (!ok && !at) {
+        card.current?.querySelector('[role=alert]')?.scrollIntoView?.({ block: 'center' });
+      }
+      return ok;
+    },
+  }));
   /** 읽은 항목만 입력 칸에 덮는다. 저장은 사용자가 확인하고 '지출 추가'를 누를 때 한다. */
   const applyReceipt = (receipt: ReceiptDraft): void => {
     const { patch, warnings } = fillQuickFromReceipt(receipt);
@@ -103,14 +126,10 @@ export function ExpenseFormCard() {
     change(patch);
     setFilled({ message: VOICE_NOTICE, warnings });
   };
-  /** 화면에 적힌 순서(차수 → 내용 → 금액)대로 옮긴다. */
-  const enterTo = (
-    event: React.KeyboardEvent,
-    next: React.RefObject<HTMLInputElement | null>,
-  ): void => {
+  const submitOnEnter = (event: KeyboardEvent): void => {
     if (!isSubmitEnter(event.nativeEvent)) return;
     event.preventDefault();
-    focusField(next.current);
+    submitByEnter();
   };
 
   return (
@@ -132,19 +151,18 @@ export function ExpenseFormCard() {
       )}
       {!form.editingId && filled && <FilledBanner {...filled} />}
       {batch && <QuickBatchSheet batch={batch} onClose={() => setBatch(null)} />}
+      {/* 정산 방의 지출 시트와 같은 순서다. iOS 키패드의 ∨ 도 이 순서대로 옮긴다. */}
+      <AmountInput
+        ref={amountInput}
+        large
+        label="금액"
+        field="amount"
+        value={form.amount}
+        enterKeyHint="next"
+        onChange={(amount) => change({ amount, amountFromPayers: false })}
+        onEnter={() => focusField(titleInput.current)}
+      />
       <div className="flex gap-2">
-        <div className="w-24 shrink-0">
-          <TextInput
-            label="차수"
-            data-field="roundLabel"
-            placeholder={nextRoundLabel(draft)}
-            maxLength={ROUND_LABEL_MAX}
-            value={form.roundLabel}
-            enterKeyHint="next"
-            onChange={(event) => change({ roundLabel: event.target.value })}
-            onKeyDown={(event) => enterTo(event, titleInput)}
-          />
-        </div>
         <TextInput
           ref={titleInput}
           label="내용"
@@ -152,21 +170,23 @@ export function ExpenseFormCard() {
           placeholder="저녁, 택시…"
           maxLength={TITLE_MAX}
           value={form.title}
-          enterKeyHint="next"
+          enterKeyHint="done"
           onChange={(event) => change({ title: event.target.value })}
-          onKeyDown={(event) => enterTo(event, amountInput)}
+          onKeyDown={submitOnEnter}
         />
+        <div className="w-24 shrink-0">
+          <TextInput
+            label="차수"
+            data-field="roundLabel"
+            placeholder={nextRoundLabel(draft)}
+            maxLength={ROUND_LABEL_MAX}
+            value={form.roundLabel}
+            enterKeyHint="done"
+            onChange={(event) => change({ roundLabel: event.target.value })}
+            onKeyDown={submitOnEnter}
+          />
+        </div>
       </div>
-      <AmountInput
-        ref={amountInput}
-        large
-        label="금액"
-        field="amount"
-        value={form.amount}
-        enterKeyHint="done"
-        onChange={(amount) => change({ amount, amountFromPayers: false })}
-        onEnter={submitByEnter}
-      />
       <PayerPicker
         form={form}
         people={members}
@@ -194,7 +214,7 @@ export function ExpenseFormCard() {
         onEnter={submitByEnter}
       />
       <ErrorText>{error}</ErrorText>
-      <Button variant="primary" disabled={scanning} onClick={() => submit(false)}>
+      <Button variant="primary" disabled={scanning} onClick={() => void submit(false)}>
         {form.editingId ? '수정 완료' : '지출 추가'}
       </Button>
       {form.editingId && (

@@ -98,6 +98,8 @@ export function ExpenseSheet({
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const titleInput = useRef<HTMLInputElement>(null);
+  /** 본문 맨 아래의 오류 글과 버튼. */
+  const actions = useRef<HTMLDivElement>(null);
   /** 사진 여러 장을 읽는 중. 저장하면 시트가 닫혀 읽은 것을 잃으므로 그동안 막는다. */
   const [scanning, setScanning] = useState(false);
   /** 금액에 '-' 를 적었다. 환불은 따로 켜야 한다. */
@@ -132,6 +134,12 @@ export function ExpenseSheet({
   const editable = expense ? canEditExpense(view.room, isHost, expense) : !locked;
   /** 내가 저장하면 총무의 승인을 기다리는 지출이 된다. */
   const needsApproval = !isHost && view.room.require_expense_approval;
+
+  /** 고칠 칸이 따로 없는 오류. 본문과 함께 스크롤되는 글이라, 위쪽 칸에서 Enter 로 저장했어도 보이게 한다. */
+  const showError = (message: string): void => {
+    flushSync(() => setError(message));
+    actions.current?.scrollIntoView?.({ block: 'nearest' });
+  };
 
   const change = (patch: Partial<SheetForm>): void => {
     setError(null);
@@ -199,13 +207,13 @@ export function ExpenseSheet({
         const next = fresh(latest, item);
         setDraft(next);
         drafts.put(target, next);
-        setError('다른 사람이 먼저 고쳤어요. 최신 내용으로 바꿨으니 확인하고 다시 저장해 주세요.');
+        showError('다른 사람이 먼저 고쳤어요. 최신 내용으로 바꿨으니 확인하고 다시 저장해 주세요.');
       } else if (latest) {
         drafts.close(target, false);
         onNotice('다른 사람이 이 지출을 지웠어요. 최신 내용을 불러왔어요.', true);
         onClose();
       } else {
-        setError(writeMessage(caught));
+        showError(writeMessage(caught));
       }
     } else if (code === 'ID_TAKEN' && isNew) {
       await refresh();
@@ -214,7 +222,7 @@ export function ExpenseSheet({
       onClose();
     } else {
       if (code === 'ROOM_LOCKED' || code === 'EXPENSE_NOT_EDITABLE') await refresh();
-      setError(writeMessage(caught));
+      showError(writeMessage(caught));
     }
   };
 
@@ -239,11 +247,10 @@ export function ExpenseSheet({
   /** 까닭을 보이고 고칠 칸으로 데려간다. 키보드가 열리도록 누른 그 순간에 초점을 옮긴다. */
   const reject = ({ message, at }: FieldProblem): void => {
     const sheet = titleInput.current?.closest<HTMLElement>('[role=dialog]');
-    if (at) {
-      // 고칠 칸이 '더 보기' 안에 접혀 있으면 먼저 그린다.
-      if (!problemField(sheet, at)) flushSync(() => setMore(true));
-      focusProblem(sheet, at);
-    }
+    if (!at) return showError(message);
+    // 고칠 칸이 '더 보기' 안에 접혀 있으면 먼저 그린다.
+    if (!problemField(sheet, at)) flushSync(() => setMore(true));
+    focusProblem(sheet, at);
     // 외화 칸은 초점을 잃을 때 값을 다듬으며 오류를 지운다. 초점을 옮긴 뒤에 적는다.
     setError(message);
   };
@@ -294,29 +301,7 @@ export function ExpenseSheet({
   };
 
   return (
-    <Sheet
-      title={isNew ? '지출 추가' : '지출 수정'}
-      onClose={close}
-      footer={
-        <>
-          <ErrorText>{error}</ErrorText>
-          <Button variant="primary" disabled={busy || !editable || scanning} onClick={submit}>
-            {busy ? '저장 중…' : isNew ? '추가하기' : '저장하기'}
-          </Button>
-          {!isNew && editable && (
-            <ConfirmButton
-              variant="danger"
-              disabled={busy}
-              question="이 지출을 삭제할까요?"
-              confirmLabel="삭제하기"
-              onConfirm={remove}
-            >
-              이 지출 삭제
-            </ConfirmButton>
-          )}
-        </>
-      }
-    >
+    <Sheet title={isNew ? '지출 추가' : '지출 수정'} onClose={close}>
       {locked && (
         <p role="status" className="font-semibold text-accent">
           정산이 확정돼 바꿀 수 없어요.
@@ -434,6 +419,24 @@ export function ExpenseSheet({
           onEnter={submit}
         />
       )}
+      {/* 시트 아래에 붙이지 않는다. iOS 의 숫자 키패드가 올라오면 붙은 버튼이 '내용' 칸을 가린다. */}
+      <div ref={actions} className="flex flex-col gap-2 pt-1 pb-[env(safe-area-inset-bottom)]">
+        <ErrorText>{error}</ErrorText>
+        <Button variant="primary" disabled={busy || !editable || scanning} onClick={submit}>
+          {busy ? '저장 중…' : isNew ? '추가하기' : '저장하기'}
+        </Button>
+        {!isNew && editable && (
+          <ConfirmButton
+            variant="danger"
+            disabled={busy}
+            question="이 지출을 삭제할까요?"
+            confirmLabel="삭제하기"
+            onConfirm={remove}
+          >
+            이 지출 삭제
+          </ConfirmButton>
+        )}
+      </div>
     </Sheet>
   );
 }

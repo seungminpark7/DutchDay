@@ -4,6 +4,7 @@ import {
   amountOf,
   appliedOptions,
   buildExpenseBody,
+  changeCurrency,
   createExpenseDrafts,
   emptySheetForm,
   formFromExpense,
@@ -283,6 +284,68 @@ describe('지출 입력', () => {
           ],
         },
       },
+    });
+  });
+
+  describe('통화 바꾸기', () => {
+    const usd: RoomExpense = {
+      ...expense,
+      currency: 'USD',
+      original_amount: 1234,
+      fx_rate_snapshot: 1_400_000_000,
+    };
+    const change = (
+      before: SheetForm,
+      currency: SheetForm['currency'],
+      expenses: readonly RoomExpense[] = [],
+    ): SheetForm => ({ ...before, ...changeCurrency(before, currency, expenses) });
+
+    it('원화에서 외화로 가면 적은 원화 금액을 옮기지 않고 비운다', () => {
+      const next = change(form({ amount: '10,000,000' }), 'USD', [usd]);
+      expect(next).toMatchObject({ amount: '', foreign: '', rate: '1,400', billed: '' });
+      expect(amountOf(next)).toBeNull();
+      expect(buildExpenseBody(next, active)).toMatchObject({ ok: false, at: 'foreign' });
+      // 마지막에 쓴 환율이 없으면 비운다.
+      expect(change(form(), 'JPY', [usd]).rate).toBe('');
+    });
+
+    it('결제 금액의 합으로 채운 총액도 비우고, 원화로 돌아오면 그 합으로 다시 채운다', () => {
+      const payers = [
+        { id: a, amount: '7,000' },
+        { id: b, amount: '3,000' },
+      ];
+      const away = change(form({ payers, amountFromPayers: true }), 'USD');
+      expect(away).toMatchObject({ amount: '', amountFromPayers: false, payers });
+      expect(change(away, '')).toMatchObject({ amount: '10,000', amountFromPayers: true, payers });
+    });
+
+    it('외화끼리는 현지 금액만 두고 환율과 청구액은 앞 통화의 것을 쓰지 않는다', () => {
+      const yen = form({ amount: '', currency: 'JPY', foreign: '5,000', rate: '900', billed: '1' });
+      expect(change(yen, 'USD', [usd])).toMatchObject({
+        amount: '',
+        foreign: '5,000',
+        rate: '1,400',
+        billed: '',
+      });
+      expect(change(yen, 'EUR', [usd]).rate).toBe('');
+      // 엔에는 소수가 없어 읽을 수 없다.
+      const dollars = form({ amount: '', currency: 'USD', foreign: '12.34', rate: '1,400' });
+      expect(change(dollars, 'JPY')).toMatchObject({ foreign: '', rate: '' });
+    });
+
+    it('외화에서 원화로 가면 보이던 원화 금액을 잇고, 없으면 비운다', () => {
+      const dollars = form({ amount: '999', currency: 'USD', foreign: '10', rate: '1,400' });
+      expect(change(dollars, '')).toMatchObject({
+        currency: '',
+        amount: '14,000',
+        foreign: '',
+        rate: '',
+        billed: '',
+      });
+      expect(change({ ...dollars, billed: '15,000' }, '').amount).toBe('15,000');
+      // 예전에 저장한 원화 금액이 남아 있어도 되살리지 않는다.
+      expect(change({ ...dollars, rate: '' }, '').amount).toBe('');
+      expect(change(change(form({ amount: '10,000,000' }), 'USD'), '').amount).toBe('');
     });
   });
 

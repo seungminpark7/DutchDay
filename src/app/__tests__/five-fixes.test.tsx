@@ -589,7 +589,7 @@ describe('로그인 계좌를 받는 중', () => {
         useQuickStore.getState().update((draft) => addMembers(draft, ['민수']).draft);
         render(
           <MemoryRouter>
-            <ShareCard fallbackTitle="N빵" />
+            <ShareCard fallbackTitle="N빵" submitForm={() => true} />
           </MemoryRouter>,
         );
       },

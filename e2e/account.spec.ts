@@ -179,9 +179,7 @@ test('공용 기기: 합치기는 꺼져 있고, 켜지 않으면 이 기기의 
   // 합치지 않은 방은 이 기기에만 남고, 총무 링크를 보관하라는 안내도 그대로다.
   await expect(roomLink(shared.page)).toBeVisible();
   await roomLink(shared.page).click();
-  await expect(
-    shared.page.getByRole('heading', { name: '총무 전용 링크 (나만 보관)' }),
-  ).toBeVisible();
+  await expect(shared.page.getByRole('heading', { name: '총무 전용 링크 보관' })).toBeVisible();
 
   // 나중에 직접 합칠 수 있다.
   await shared.page.goto('/');

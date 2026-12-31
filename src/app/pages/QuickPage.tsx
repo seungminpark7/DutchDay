@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { defaultQuickTitle } from '../../lib/format';
 import { myDefaultName } from '../../lib/quick';
 import type { QuickDraft } from '../../lib/quick';
@@ -12,6 +12,7 @@ import { storage } from '../services';
 import { useQuickStore } from '../stores/useQuickStore';
 import { showToast } from '../toasts';
 import { ExpenseFormCard } from './quick/ExpenseFormCard';
+import type { ExpenseFormHandle } from './quick/ExpenseFormCard';
 import { ExpenseListCard } from './quick/ExpenseListCard';
 import { MembersCard } from './quick/MembersCard';
 import { QuickSetup } from './quick/QuickSetup';
@@ -25,6 +26,7 @@ export function QuickPage() {
   const choose = (patch: Partial<QuickDraft>) =>
     update((current) => ({ ...current, ...patch, settingsTouched: true }));
   const [asking, setAsking] = useState(false);
+  const expenseForm = useRef<ExpenseFormHandle>(null);
   // 이어서 할 것이 있으면 묻지 않는다. 화면에서 친구를 모두 빼도 위저드로 돌아가지 않는다.
   const [setup, setSetup] = useState(() =>
     isPristine(draft, myDefaultName(loadRoomDefaults(storage))),
@@ -64,7 +66,7 @@ export function QuickPage() {
           {/* 저장을 시작한 뒤에는 보낸 내용과 화면이 달라지지 않게 편집을 막는다. */}
           <fieldset disabled={draft.pending !== null} className="flex min-w-0 flex-col gap-3">
             <MembersCard />
-            <ExpenseFormCard />
+            <ExpenseFormCard ref={expenseForm} />
             <ExpenseListCard />
             <Card title="계산 방식">
               <Segmented
@@ -101,7 +103,10 @@ export function QuickPage() {
           {draft.expenses.length > 0 && (
             <ResultCard draft={draft} title={draft.title.trim() || fallbackTitle} />
           )}
-          <ShareCard fallbackTitle={fallbackTitle} />
+          <ShareCard
+            fallbackTitle={fallbackTitle}
+            submitForm={() => expenseForm.current?.submit() ?? false}
+          />
         </>
       )}
     </main>

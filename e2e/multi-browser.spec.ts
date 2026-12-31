@@ -77,10 +77,14 @@ test('방의 두 탭과 지출·송금·설정 시트', async ({ page, browser }
   await sheet.getByRole('button', { name: '인분', exact: true }).click();
   await sheet.getByText('혼자 먹은 것 빼기').click();
   await expectCleanLayout(page, '지출 시트 · 더 보기');
-  // 긴 내용의 끝(메모)까지 스크롤할 수 있고, 저장 버튼은 화면에 남는다.
+  // 저장 버튼은 아래에 붙어 있지 않고, 긴 내용의 끝(메모) 다음까지 스크롤하면 나온다.
+  const add = sheet.getByRole('button', { name: '추가하기' });
+  await sheet.getByRole('textbox', { name: '내용' }).scrollIntoViewIfNeeded();
+  await expect(add).not.toBeInViewport();
   await sheet.getByLabel('메모').scrollIntoViewIfNeeded();
   await expect(sheet.getByLabel('메모')).toBeInViewport();
-  await expect(sheet.getByRole('button', { name: '추가하기' })).toBeInViewport();
+  await add.scrollIntoViewIfNeeded();
+  await expect(add).toBeInViewport({ ratio: 1 });
   await sheet.getByRole('button', { name: '닫기', exact: true }).click();
 
   await openTab(page, '정산 현황');

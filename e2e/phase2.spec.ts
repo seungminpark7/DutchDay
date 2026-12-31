@@ -187,9 +187,12 @@ test('외화로 적고, 나중에 카드 청구액으로 고친다', async ({ pa
   await createRoom(page);
   let sheet = await openMore(page, '10000', '라멘');
   await sheet.getByLabel('통화', { exact: true }).selectOption('JPY');
-  // 먼저 적은 숫자는 현지 금액으로 옮겨진다.
-  await expect(sheet.getByLabel('현지 금액 (JPY)')).toHaveValue('10,000');
-  await sheet.getByLabel('환율 (100 JPY에 몇 원)').fill('912.34');
+  // 먼저 적은 원화 숫자는 현지 금액이 되지 않고, 환율부터 적는다.
+  await expect(sheet.getByLabel('현지 금액 (JPY)')).toHaveValue('');
+  await expect(sheet.getByLabel('환율 (100 JPY에 몇 원)')).toBeFocused();
+  await expect(sheet.getByLabel('환율 (100 JPY에 몇 원)')).toBeInViewport();
+  await page.keyboard.type('912.34');
+  await sheet.getByLabel('현지 금액 (JPY)').fill('10000');
   await expect(sheet).toContainText('환산 금액 91,234원');
   await save(sheet);
   await expect(expenseRow(page, '라멘')).toContainText('10,000 JPY');

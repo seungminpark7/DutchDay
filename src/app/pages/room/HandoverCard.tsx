@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { ApiError } from '../../../lib/api';
 import type { RoomKeys } from '../../../lib/api';
-import { finishHandover } from '../../../lib/handover';
+import { finishHandover, handOver } from '../../../lib/handover';
 import { buildRoomLink } from '../../../lib/links';
 import { withHonorific } from '../../../lib/names';
 import { ConfirmButton } from '../../components/Confirm';
@@ -12,19 +13,28 @@ import { writeMessage } from './useRoom';
 
 /**
  * 총무를 넘긴 뒤 새 총무 링크를 전달하는 카드. 방을 새로 열어도 '전달했어요'를 누를 때까지 남는다.
- * 이 링크는 여기에만 있으므로, 복사하지 않고 누르면 한 번 더 묻는다.
+ * 이 링크는 여기에만 있으므로, 복사하지 않고 누르면 한 번 더 묻는다. 전달하기 전에는 취소할 수 있다.
  */
 export function HandoverCard({
   roomId,
   keys: { inviteKey, hostKey },
   hostName,
+  version,
+  myMemberId,
   onDone,
+  onStale,
 }: {
   roomId: string;
   keys: RoomKeys;
   hostName: string;
+  /** 지금 보고 있는 방의 버전. */
+  version: number;
+  /** 취소하면 다시 총무가 될 사람. 모르면 취소 버튼을 내지 않는다. */
+  myMemberId: string | undefined;
   /** 키부터 다시 확인한다. */
   onDone: () => void;
+  /** 카드를 그대로 두고 방의 최신 상태를 받는다. */
+  onStale: () => Promise<void>;
 }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,6 +54,33 @@ export function HandoverCard({
       }
       onDone();
     } catch (caught) {
+      setError(writeMessage(caught));
+      setBusy(false);
+    }
+  };
+
+  /** 지금 가진 새 총무 키로 나를 다시 총무로 바꾼다. 키도 함께 바뀌어 이미 보낸 링크는 막힌다. */
+  const cancel = async (memberId: string): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await handOver(
+        { api, rooms, handovers },
+        roomId,
+        { hostKey, ...(inviteKey !== undefined && { inviteKey }) },
+        version,
+        memberId,
+      );
+      showToast('총무 넘기기를 취소했어요');
+      onDone();
+    } catch (caught) {
+      const status = caught instanceof ApiError ? caught.status : 0;
+      if (status === 401 || status === 403) {
+        // 새 총무가 이미 총무 링크를 바꿨다. 내 키가 막혔으므로 지금 가진 권한으로 다시 연다.
+        showToast('총무 링크가 이미 바뀌어 취소하지 못했어요. 최신 상태를 불러왔어요.');
+        return onDone();
+      }
+      if (status === 409) await onStale();
       setError(writeMessage(caught));
       setBusy(false);
     }
@@ -84,6 +121,18 @@ export function HandoverCard({
         {inviteKey === undefined &&
           ' 이 기기에는 초대 링크가 없어 방을 볼 수 없게 되니, 초대 링크를 먼저 받아 두세요.'}
       </p>
+      {myMemberId !== undefined && (
+        <ConfirmButton
+          variant="plain"
+          disabled={busy}
+          danger={false}
+          question="총무 넘기기를 취소할까요? 이미 복사한 새 총무 링크는 쓸 수 없게 돼요."
+          confirmLabel="내가 다시 총무 하기"
+          onConfirm={() => void cancel(myMemberId)}
+        >
+          총무 넘기기 취소
+        </ConfirmButton>
+      )}
     </Card>
   );
 }
