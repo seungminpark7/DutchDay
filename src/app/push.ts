@@ -219,7 +219,6 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
     try {
       await api.putPushSubscription(roomId, keys, createToken(), bodyOf(subscription));
       marks.put(roomId, await markOf(keys.hostKey, subscription.endpoint));
-      marks.setDeviceOff(false);
     } finally {
       invalidate(roomId);
       changed();
@@ -339,7 +338,6 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
       return () => void listeners.delete(listener);
     },
     version: (): number => version,
-    deviceOff: marks.deviceOff,
     working: (): ReadonlySet<string> => working,
     async checkAll(rooms: readonly PushRoom[]): Promise<void> {
       const queue = [...rooms];
@@ -370,9 +368,7 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
     /** 이 기기의 알림 허용만 묻는다. 방의 알림은 켜지 않는다. 안 되면 화면에 보일 까닭을 돌려준다. */
     async allowDevice(): Promise<string | null> {
       try {
-        const refused = await askPermission();
-        if (refused === null) marks.setDeviceOff(false);
-        return refused;
+        return await askPermission();
       } catch {
         return NOT_READY;
       } finally {
@@ -391,7 +387,6 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
         if (subscription !== null && !(await subscription.unsubscribe())) return false;
         // 구독이 없으면 남은 표시도 뜻이 없다.
         marks.clear();
-        marks.setDeviceOff(true);
         return true;
       } catch {
         return false;

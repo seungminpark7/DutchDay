@@ -143,25 +143,23 @@ describe('헤더 버튼', () => {
   });
 
   it.each([
-    ['미지원', '꺼짐', () => {}],
-    ['미설정', '꺼짐', () => support()],
+    ['미지원', () => {}],
+    ['미설정', () => support()],
     [
       '차단됨',
-      '꺼짐',
       () => {
         support();
         fake.permission = 'denied';
       },
     ],
     [
-      '허용됨',
-      '켜짐',
+      '꺼짐',
       () => {
         support();
         fake.permission = 'granted';
       },
     ],
-  ])('%s이면 버튼은 %s이고 벨은 꺼진 채로 남긴다', async (_, word, prepare) => {
+  ])('%s: 벨은 꺼진 채로 남긴다', async (word, prepare) => {
     prepare();
     addRoom('제주 여행');
     open();
@@ -292,7 +290,7 @@ describe('방 카드의 벨', () => {
     fake.permission = 'denied';
     fireEvent(document, new Event('visibilitychange'));
     await waitFor(() => expect(bell('제주 여행')).toBeNull());
-    expect(entry()?.textContent).toBe('꺼짐');
+    expect(entry()?.textContent).toBe('차단됨');
   });
 
   it('서버가 거절하면 까닭을 알리고 방을 다시 확인한다', async () => {
@@ -688,7 +686,7 @@ describe('이 기기 알림 설정 시트', () => {
     expect(inSheet(sheet, '알림 허용')).toBeNull();
     expect(inSheet(sheet, '이 기기 알림 끄기')).toBeNull();
     expectDeviceOnly(sheet);
-    expect(entry()?.textContent).toBe('켜짐');
+    expect(entry()?.textContent).toBe('꺼짐');
     expect(api.putPushSubscription).not.toHaveBeenCalled();
     expect(flipped(true)).toBe(0);
   });
@@ -704,7 +702,7 @@ describe('이 기기 알림 설정 시트', () => {
     fake.answer = 'denied';
     press(sheet, '알림 허용');
     await waitFor(() => expect(sheet.textContent).toContain(PUSH_BLOCKED));
-    expect(entry()?.textContent).toBe('꺼짐');
+    expect(entry()?.textContent).toBe('차단됨');
   });
 
   it('켜짐: 이 기기 알림을 끄면 켜 둔 방의 구독을 지우고 브라우저의 구독도 끝낸다', async () => {
@@ -729,13 +727,6 @@ describe('이 기기 알림 설정 시트', () => {
     expect(fake.browser).toBeNull();
     expect(toasts.get()?.message).toBe('이 기기의 알림을 껐어요.');
     await waitFor(() => expect(entry()?.textContent).toBe('꺼짐'));
-    const reopened = openSheet();
-    expect(reopened.textContent).toContain('이 기기의 알림은 꺼져 있어요.');
-    expect(reopened.textContent).toContain('다시 받으려면');
-    press(reopened, '닫기');
-    // 방의 종을 다시 누르면 켜짐으로 돌아온다.
-    fireEvent.click(bell('제주 여행')!);
-    await waitFor(() => expect(entry()?.textContent).toBe('켜짐'));
   });
 
   it('연결이 없어도 구독을 끝내 더 오지 않게 하고, 나중에 방마다 다시 켤 수 있다', async () => {

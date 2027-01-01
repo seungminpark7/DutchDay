@@ -281,7 +281,7 @@ test('방에서 켜고 돌아오면 벨이 켜져 있고, 벨을 한 번 눌러 
 
   await bell(page).click();
   await expect(bell(page)).toHaveAttribute('aria-pressed', 'false');
-  await expect(entry(page)).toHaveText('켜짐');
+  await expect(entry(page)).toHaveText('꺼짐');
   await bell(page).click();
   await expect(bell(page)).toHaveAttribute('aria-pressed', 'true');
   // 벨은 방으로 들어가지도 모달을 열지도 않는다.
@@ -306,7 +306,7 @@ test('헤더의 알림 버튼은 이 기기의 알림만 허용하고 끈다', a
   const calls = await enableServer(page);
   await page.goto('/');
   await expect(bell(page)).toHaveCount(2);
-  await expect(entry(page)).toHaveText('꺼짐');
+  await expect(entry(page)).toHaveText('미설정');
 
   await entry(page).click();
   const sheet = alertsSheet(page);
@@ -321,7 +321,7 @@ test('헤더의 알림 버튼은 이 기기의 알림만 허용하고 끈다', a
   await sheet.getByRole('button', { name: '닫기' }).click();
   await expect(sheet).toBeHidden();
   await sheetsSettled(page);
-  await expect(entry(page)).toHaveText('켜짐');
+  await expect(entry(page)).toHaveText('꺼짐');
 
   for (const index of [0, 1]) {
     await bell(page).nth(index).click();
@@ -355,7 +355,7 @@ test('최근 정산 방 제목 줄에서 전체 방의 알림을 켜고 끈다',
   const bulk = page.getByRole('button', { name: /^전체 (켜기|끄기), 총무인 방의 알림$/ });
 
   // 기기 알림이 미설정이어도 시트를 거치지 않고, 켜면서 묻는다.
-  await expect(entry(page)).toHaveText('꺼짐');
+  await expect(entry(page)).toHaveText('미설정');
   await expect(bulk).toHaveText('전체 켜기');
   await bulk.click();
   await expect(bulk).toHaveText('전체 끄기');
@@ -363,7 +363,7 @@ test('최근 정산 방 제목 줄에서 전체 방의 알림을 켜고 끈다',
 
   await bulk.click();
   await expect(bulk).toHaveText('전체 켜기');
-  await expect(entry(page)).toHaveText('켜짐');
+  await expect(entry(page)).toHaveText('꺼짐');
   await bulk.click();
   await expect(bulk).toHaveText('전체 끄기');
   await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'true');
@@ -478,7 +478,7 @@ test('차단했거나 아이폰 Safari 면 벨을 누를 때 해결 방법을 �
   await alertsSheet(page).getByRole('button', { name: '닫기' }).click();
   await expect(alertsSheet(page)).toBeHidden();
   await sheetsSettled(page);
-  await expect(entry(page)).toHaveText('꺼짐');
+  await expect(entry(page)).toHaveText('차단됨');
   await bell(page).click();
   await expect(alertsSheet(page)).toContainText('브라우저 설정에서');
   await expectCleanLayout(page, '홈의 알림 차단');
@@ -496,7 +496,7 @@ test('차단했거나 아이폰 Safari 면 벨을 누를 때 해결 방법을 �
   });
   await enableServer(iphone);
   await iphone.goto('/');
-  await expect(entry(iphone)).toHaveText('꺼짐');
+  await expect(entry(iphone)).toHaveText('미지원');
   await bell(iphone).click();
   await expect(alertsSheet(iphone)).toContainText('홈 화면에 추가한 앱으로 열어야');
   await expectCleanLayout(iphone, '아이폰 알림 안내');
