@@ -40,6 +40,8 @@ test('계좌와 카카오페이가 있으면 토스와 카카오페이 QR 을 �
 
   await expect(toss).toBeVisible();
   expect(await scanQr(toss)).toBe(tossUrl('국민', FAKE_ACCOUNT, 10_000));
+  // 방금 등록한 계좌라도 받는 본인에게는 등록·변경 경고를 보이지 않는다.
+  await expect(sheet.getByRole('alert')).toHaveCount(0);
   const box = await toss.boundingBox();
 
   await tab('카카오페이').click();

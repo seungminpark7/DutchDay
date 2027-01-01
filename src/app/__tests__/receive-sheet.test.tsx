@@ -149,11 +149,16 @@ describe('총무가 받을 돈', () => {
     expect(screen.getByRole('img', { name: '토스 송금 QR 코드' })).toBeTruthy();
   });
 
-  it('최근에 바뀐 내 계좌는 내 것이 맞는지 확인하라고 알린다', async () => {
-    await open({ ...WITH_ACCOUNT, accounts: [{ ...ACCOUNT, account_updated_at: Date.now() }] });
-    expect(screen.getByRole('alert').textContent).toMatch(
-      /등록·변경된 계좌예요\. 내 것이 맞는지 확인해 주세요\.$/,
-    );
+  it('방금 등록·변경한 내 계좌와 카카오페이는 받는 본인에게 경고하지 않는다', async () => {
+    await open({
+      ...WITH_ACCOUNT,
+      accounts: [{ ...ACCOUNT, account_updated_at: Date.now() }],
+      kakaopay: KAKAO_ONLY.kakaopay.map((item) => ({ ...item, updated_at: Date.now() })),
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    click('QR 보여주기');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/등록·변경된/)).toBeNull();
   });
 
   it('카카오페이만 있으면 QR 을 먼저 보이고 계좌 등록은 보조로 안내한다', async () => {

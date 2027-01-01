@@ -27,6 +27,12 @@ export function createPushMarks(storage: JsonStorage) {
       return left;
     },
     clear: (): void => storage.remove(STORAGE_KEYS.push),
+    /** 이 기기의 알림을 직접 껐는지. 방의 알림을 다시 켜거나 허용을 새로 받으면 지운다. */
+    deviceOff: (): boolean => storage.read(STORAGE_KEYS.pushOff) === true,
+    setDeviceOff(off: boolean): void {
+      if (off) storage.write(STORAGE_KEYS.pushOff, true);
+      else storage.remove(STORAGE_KEYS.pushOff);
+    },
   };
 }
 

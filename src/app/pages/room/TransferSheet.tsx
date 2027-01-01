@@ -192,15 +192,15 @@ export function TransferSheet({
   const qr = showQr && method !== null;
   const showKakao = !receiving && !qr && kakaoLink !== null && amount > 0;
   const kakaoQr = qr && method === 'kakaopay';
-  // 지금 보이는 수단이 바뀐 때를 알린다.
-  const changed = loaded
-    ? recentChangeNotice(
-        kakaoQr ? null : (account?.account_updated_at ?? null),
-        showKakao || kakaoQr ? (kakao?.updated_at ?? null) : null,
-        loaded.at,
-        receiving,
-      )
-    : null;
+  // 보내는 사람에게, 지금 보이는 수단이 바뀐 때를 알린다. 받는 본인에게는 알리지 않는다.
+  const changed =
+    loaded && !receiving
+      ? recentChangeNotice(
+          kakaoQr ? null : (account?.account_updated_at ?? null),
+          showKakao || kakaoQr ? (kakao?.updated_at ?? null) : null,
+          loaded.at,
+        )
+      : null;
   const mine = view.members.find((member) => member.member_id === me);
   const sender = view.settlement.balances.find((row) => row.member_id === from);
 

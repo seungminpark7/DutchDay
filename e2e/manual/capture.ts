@@ -591,7 +591,7 @@ test('로그인하지 않은 총무의 그림', async ({ page, browser }) => {
     row.getByText('12월 4일').locator('../..'),
     [row.getByRole('button').first(), row.getByRole('button').last()],
   ]);
-  const bell = button('이 기기 알림 설정, 허용됨');
+  const bell = button('이 기기 알림 설정, 켜짐');
   await bell.click();
   const alerts = page.getByRole('dialog', { name: '이 기기 알림 설정' });
   await shoot(page, 'notifications', [

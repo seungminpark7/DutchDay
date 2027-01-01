@@ -17,13 +17,9 @@ import { showToast } from '../toasts';
 export const pushUnavailable = (permission: PushPermission): boolean =>
   permission === 'blocked' || permission === 'unsupported';
 
-/** 버튼에 쓰는 말. 'allowed' 는 알림을 받는 방이 있는지에 따라 켜짐과 허용됨으로 나눈다. */
-function stateWord({ permission, bells }: RoomAlerts): string {
-  if (permission === 'unsupported') return '미지원';
-  if (permission === 'blocked') return '차단됨';
-  if (permission === 'ask') return '미설정';
-  return [...bells.values()].some((bell) => bell.on) ? '켜짐' : '허용됨';
-}
+/** 버튼에 쓰는 말. 허용했고 직접 끄지 않았으면 켜짐이다. 자세한 까닭은 시트가 알린다. */
+const stateWord = ({ permission, deviceOff }: RoomAlerts): '켜짐' | '꺼짐' =>
+  permission === 'allowed' && !deviceOff ? '켜짐' : '꺼짐';
 
 export function PushButton({ alerts, onClick }: { alerts: RoomAlerts; onClick: () => void }) {
   const word = stateWord(alerts);
@@ -148,7 +144,7 @@ export function BulkToggle({ alerts, onGuide }: { alerts: RoomAlerts; onGuide: (
 
 /** 이 기기의 알림을 허용하거나 끈다. 어느 방의 알림을 받을지는 여기서 고르지 않는다. */
 function DeviceControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => void }) {
-  const { permission, rooms, working } = alerts;
+  const { permission, deviceOff, rooms, working } = alerts;
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -184,7 +180,9 @@ function DeviceControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => v
           ? '이 기기는 아직 알림을 허용하지 않았어요.'
           : receiving
             ? '이 기기에서 알림을 받고 있어요.'
-            : '이 기기는 알림을 받을 수 있어요.'}
+            : deviceOff
+              ? '이 기기의 알림은 꺼져 있어요.'
+              : '이 기기는 알림을 받을 수 있어요.'}
       </p>
       <p className="text-sm text-sub">
         총무인 방에 승인 요청이나 확인할 송금이 생기면 알려 드려요. 이름, 금액, 계좌는 알림에 나오지
@@ -203,7 +201,8 @@ function DeviceControl({ alerts, onDone }: { alerts: RoomAlerts; onDone: () => v
         </>
       ) : (
         <p className="text-sm text-sub">
-          알림을 받을 방은 ‘최근 정산 방’의 종 버튼으로 골라 주세요.
+          {deviceOff ? '다시 받으려면' : '알림을 받을 방은'} ‘최근 정산 방’의 종 버튼으로 골라
+          주세요.
         </p>
       )}
       <ErrorText>{error}</ErrorText>

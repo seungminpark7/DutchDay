@@ -152,8 +152,9 @@ describe('송금 시트의 QR', () => {
     expect(tabs()).toBeNull();
   });
 
-  it('최근에 바뀐 카카오페이 링크는 그 QR 에서도 알린다', async () => {
-    await open({ accounts: [account()], kakaopay: [kakao(KAKAO, Date.now())] });
+  it('최근에 바뀐 카카오페이 링크는 보내는 사람의 그 QR 에서도 알린다', async () => {
+    const pay = { accounts: [account()], kakaopay: [kakao(KAKAO, Date.now())] };
+    await open(pay, { guest: true });
     click('QR 보여주기');
     expect(screen.queryByRole('alert')).toBeNull();
     click('카카오페이');

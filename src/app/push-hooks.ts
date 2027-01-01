@@ -34,6 +34,8 @@ const NONE: ReadonlyMap<string, Bell> = new Map();
 
 export interface RoomAlerts {
   readonly permission: PushPermission;
+  /** 이 기기의 알림을 직접 껐다. */
+  readonly deviceOff: boolean;
   /** 총무인 방. 하나도 없으면 알림 버튼을 그리지 않는다. */
   readonly rooms: readonly PushRoom[];
   /** 벨을 그릴 방. */
@@ -66,7 +68,7 @@ export function useRoomAlerts(list: readonly RecentRoom[]): RoomAlerts {
     };
   }, [rooms, permission, version, returned]);
 
-  return { permission, rooms, bells, working };
+  return { permission, deviceOff: push.deviceOff(), rooms, bells, working };
 }
 
 interface Writer {
