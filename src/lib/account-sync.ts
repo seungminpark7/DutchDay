@@ -151,12 +151,23 @@ export function createAccountSync({
   let wipes = 0;
   let hasRecoveryCode: boolean | null = null;
   let defaultsTimer: ReturnType<typeof setTimeout> | undefined;
-  // 앱을 닫은 사이 로그인이 끝났으면 계정의 설정을 쓰지 않는다.
-  if (!hasSession()) {
+
+  /** 로그인한 동안 이 기기에 적어 둔 계정의 설정과 지운 방. */
+  const dropAccountSettings = (): void => {
+    removedRooms.forgetAccount();
     storage.remove(STORAGE_KEYS.accountDefaults);
     storage.remove(STORAGE_KEYS.accountGroupAmounts);
-    removedRooms.forgetAccount();
-  }
+  };
+  /**
+   * 로그인이 끝났다. '이 기기에서 알림 받기'는 로그인해야 열리는 화면에만 있다. 남겨 두면 끌 수 없는 채로
+   * 새 방의 알림이 계속 켜진다.
+   */
+  const dropSignedInSettings = (): void => {
+    dropAccountSettings();
+    storage.remove(STORAGE_KEYS.pushNewRooms);
+  };
+  // 앱을 닫은 사이 로그인이 끝났으면 계정의 설정을 쓰지 않는다.
+  if (!hasSession()) dropSignedInSettings();
 
   const read = (): SyncState | null => {
     if (!hasSession()) return null;
@@ -229,13 +240,6 @@ export function createAccountSync({
     hasLocalDefaults(storage) ||
     hasLocalGrouping(storage);
 
-  /** 로그인한 동안 이 기기에 적어 둔 계정의 설정과 지운 방. */
-  const dropAccountSettings = (): void => {
-    removedRooms.forgetAccount();
-    storage.remove(STORAGE_KEYS.accountDefaults);
-    storage.remove(STORAGE_KEYS.accountGroupAmounts);
-  };
-
   /** 다른 계정으로 바뀌거나 로그아웃했다. 계정에서 받은 값을 잊는다. */
   const forgetMemory = (): void => {
     hasRecoveryCode = null;
@@ -243,10 +247,6 @@ export function createAccountSync({
     people.reset();
     geminiKey.reset();
     notify();
-  };
-  const forgetAccountData = (): void => {
-    dropAccountSettings();
-    forgetMemory();
   };
 
   /** 로그인한 직후. merge 면 이 기기에 있던 것을 모두 보낼 것으로, 아니면 이 기기에만 둘 것으로 적는다. */
@@ -266,7 +266,8 @@ export function createAccountSync({
       syncedAt: null,
     };
     storage.write(STORAGE_KEYS.accountSync, state);
-    forgetAccountData();
+    dropAccountSettings();
+    forgetMemory();
     if (merge) removedRooms.moveToAccount();
   };
 
@@ -274,7 +275,8 @@ export function createAccountSync({
   const end = (): void => {
     noteSession(false);
     storage.remove(STORAGE_KEYS.accountSync);
-    forgetAccountData();
+    dropSignedInSettings();
+    forgetMemory();
   };
 
   /** 서버가 확실히 거절한 변경은 버린다(기기에는 남는다). 나머지 실패는 그대로 던진다. */
@@ -740,7 +742,7 @@ export function createAccountSync({
     refresh(): void {
       // 다른 탭에서 로그아웃했거나 로그인이 끝났으면 메모리에 남은 계정의 값(API 키)을 바로 잊는다.
       if (snapshot.username !== null && snapshot.username !== read()?.username) {
-        if (!hasSession()) dropAccountSettings();
+        if (!hasSession()) dropSignedInSettings();
         forgetMemory();
       }
       if (storage.read(STORAGE_KEYS.pendingSignOut) === true) {

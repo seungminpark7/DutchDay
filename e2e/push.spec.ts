@@ -8,12 +8,15 @@ import {
   createRoom,
   expectCleanLayout,
   expectSwitchesApart,
+  FAKE_PUSH_ENDPOINT,
+  fakeBrowserPush,
   joinRoom,
   newPhone,
   openSettings,
   sheetsSettled,
   signSheet,
   storageDump,
+  storedRoom,
   watchErrors,
 } from './helpers';
 
@@ -21,7 +24,6 @@ const GUIDE = '홈 화면에 앱을 추가하면 승인 요청 알림을 받을 
 const PUBLIC_KEY = `B${'A'.repeat(86)}`;
 const IPHONE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
-const ENDPOINT = 'https://push.example.com/send/e2e-device';
 
 const section = (page: Page) => page.getByRole('region', { name: '승인 요청 알림' });
 const toggle = (page: Page) => section(page).getByRole('switch', { name: /이 기기로 알림 받기/ });
@@ -59,57 +61,6 @@ async function enableServer(page: Page): Promise<Call[]> {
   });
   return calls;
 }
-
-/**
- * 엔진마다 푸시 지원이 달라(그리고 시험에서는 푸시 서비스에 붙을 수 없어) 같은 가짜로 바꾼다.
- * 구독은 실제 브라우저처럼 새로고침해도 남는다.
- */
-const fakeBrowserPush = (page: Page, answer: NotificationPermission) =>
-  page.addInitScript(
-    ({ answer, endpoint }) => {
-      const KEY = 'e2e-push';
-      const read = () => JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, string>;
-      const write = (patch: Record<string, string>) =>
-        localStorage.setItem(KEY, JSON.stringify({ ...read(), ...patch }));
-      const subscription = () => ({
-        endpoint,
-        options: { applicationServerKey: null },
-        getKey: (name: string) => new ArrayBuffer(name === 'auth' ? 16 : 65),
-        unsubscribe: () => {
-          write({ subscribed: '' });
-          return Promise.resolve(true);
-        },
-      });
-      const registration = {
-        pushManager: {
-          getSubscription: () => Promise.resolve(read().subscribed ? subscription() : null),
-          subscribe: () => {
-            write({ subscribed: '1' });
-            return Promise.resolve(subscription());
-          },
-        },
-      };
-      const define = (target: object, name: string, value: unknown) =>
-        Object.defineProperty(target, name, { configurable: true, value });
-      define(window, 'PushManager', class {});
-      define(
-        window,
-        'Notification',
-        class {
-          static get permission() {
-            return read().permission ?? 'default';
-          }
-          static requestPermission() {
-            write({ permission: answer });
-            return Promise.resolve(answer);
-          }
-        },
-      );
-      define(navigator.serviceWorker, 'getRegistration', () => Promise.resolve(registration));
-      define(navigator.serviceWorker, 'ready', Promise.resolve(registration));
-    },
-    { answer, endpoint: ENDPOINT },
-  );
 
 const card = (page: Page) => page.getByRole('link', { name: /제주 여행/ });
 const bell = (page: Page) => page.getByRole('button', { name: /^제주 여행.* 알림$/ });
@@ -233,10 +184,10 @@ test('켜면 이 기기의 구독을 보내고, 새로고침해도 켜져 있으
     {
       method: 'POST',
       hostKey: room.hostKey,
-      body: { endpoint: ENDPOINT, p256dh: 'A'.repeat(87), auth: 'A'.repeat(22) },
+      body: { endpoint: FAKE_PUSH_ENDPOINT, p256dh: 'A'.repeat(87), auth: 'A'.repeat(22) },
     },
   ]);
-  expect(await storageDump(page)).not.toContain(ENDPOINT);
+  expect(await storageDump(page)).not.toContain(FAKE_PUSH_ENDPOINT);
   await toggle(page).scrollIntoViewIfNeeded();
   await expectCleanLayout(page, '알림 켜짐');
   await expectSwitchesApart(settings);
@@ -248,7 +199,7 @@ test('켜면 이 기기의 구독을 보내고, 새로고침해도 켜져 있으
   expect(calls[1]).toEqual({
     method: 'DELETE',
     hostKey: room.hostKey,
-    body: { endpoint: ENDPOINT },
+    body: { endpoint: FAKE_PUSH_ENDPOINT },
   });
   await reopen(page);
   await expect(toggle(page)).toHaveAttribute('aria-checked', 'false');
@@ -387,6 +338,64 @@ test('홈 위쪽에는 계정 버튼만 있다. 새 방 기본 설정에서 켜�
   await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'false');
   await expect(bell(page).nth(1)).toHaveAttribute('aria-pressed', 'true');
   expect(calls).toHaveLength(2);
+  expect(errors).toEqual([]);
+});
+
+test("방 설정의 '새 방으로 복사'도 새 방의 알림을 켜고, 로그아웃하면 더는 저절로 켜지 않는다", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await fakeBrowserPush(page, 'granted');
+  const calls = await enableServer(page);
+  const source = await createRoom(page);
+  await page.goto('/');
+  const username = await signUp(page);
+  await deviceSwitch(await openDefaults(page, username)).click();
+  await expect.poll(() => storageDump(page)).toContain('dutchday:push-new-rooms:v1');
+  expect(calls).toEqual([]);
+
+  await page.goto(`/#/room/${source.roomId}`);
+  await page.reload();
+  const settings = await openSettings(page);
+  await settings.getByRole('button', { name: '새 방으로 복사' }).click();
+  await expect(page).not.toHaveURL(new RegExp(source.roomId));
+  await expect(page.getByRole('tablist')).toBeVisible();
+  const copyId = /room\/([\w-]+)/.exec(page.url())?.[1] ?? '';
+  const copy = await storedRoom(page, copyId);
+  await expect
+    .poll(() => calls.map(({ method, hostKey }) => [method, hostKey]))
+    .toEqual([['POST', copy?.hostKey]]);
+  await sheetsSettled(page);
+  await openSettings(page);
+  await expect(toggle(page)).toHaveAttribute('aria-checked', 'true');
+  await leaveRoom(page);
+
+  await page.getByRole('button', { name: `내 계정 ${username}` }).click();
+  await page.getByRole('button', { name: '로그아웃', exact: true }).click();
+  await expect(page.locator('main > header').getByRole('button')).toHaveText(['로그인']);
+  await sheetsSettled(page);
+  expect(await storageDump(page)).not.toContain('dutchday:push-new-rooms:v1');
+  // 켜 둔 방의 알림은 그대로다.
+  await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await createRoom(page);
+  await page.goto('/');
+  await expect(bell(page)).toHaveCount(3);
+  await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'false');
+  await expect(bell(page).nth(1)).toHaveAttribute('aria-pressed', 'true');
+  expect(calls).toHaveLength(1);
+
+  // 다시 로그인해도 꺼져 있다.
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+  const sign = signSheet(page);
+  await sign.getByLabel('아이디').fill(username);
+  await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
+  await sign.getByRole('button', { name: '로그인하기' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await sheetsSettled(page);
+  await expect(deviceSwitch(await openDefaults(page, username))).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
   expect(errors).toEqual([]);
 });
 

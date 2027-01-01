@@ -7,6 +7,7 @@ import { createGeminiKey } from '../gemini-key-store';
 import { loadGrouping } from '../group-preference';
 import { createPeople, saveGroup } from '../people';
 import { MAX_SAVED_ACCOUNTS } from '../preset-limits';
+import { createPushMarks } from '../push-marks';
 import { MAX_RECENT_ROOMS, createRecentRooms } from '../recent-rooms';
 import { MAX_REMOVED_ROOMS, REMOVED_ROOM_TTL_MS } from '../removed-rooms';
 import { loadRoomDefaults, PLAIN_DEFAULTS, saveRoomDefaults } from '../room-defaults';
@@ -146,19 +147,21 @@ function device(server: Server, clock = { now: 1000 }) {
   const savedAccounts = createSavedAccounts(storage, api, hasSession);
   const people = createPeople(storage, api, hasSession);
   const geminiKey = createGeminiKey(storage, api, hasSession);
-  const sync = createAccountSync({
-    api,
-    storage,
-    rooms,
-    savedAccounts,
-    people,
-    geminiKey,
-    hasSession,
-    noteSession: session.note,
-    forgetSession: () => (signedIn = false),
-    wipe: () => storage.clear(),
-    now: () => clock.now,
-  });
+  const open = () =>
+    createAccountSync({
+      api,
+      storage,
+      rooms,
+      savedAccounts,
+      people,
+      geminiKey,
+      hasSession,
+      noteSession: session.note,
+      forgetSession: () => (signedIn = false),
+      wipe: () => storage.clear(),
+      now: () => clock.now,
+    });
+  const sync = open();
   return {
     backend,
     storage,
@@ -173,6 +176,8 @@ function device(server: Server, clock = { now: 1000 }) {
     /** 지금부터 바뀌는 쿠키가 늦게 보인다. */
     holdCookie: () => void (stale = signedIn),
     showCookie: () => void (stale = null),
+    /** 앱을 닫았다가 다시 연다. */
+    reopen: () => void open(),
     sync,
     clock,
     accounts: () => savedAccounts.getSnapshot().value.map(({ holder }) => holder),
@@ -994,6 +999,60 @@ describe('새 방 기본 설정과 내 API 키', () => {
     await leave(phone);
     expect(phone.ownKey()).toBe('');
     expect(phone.backend.dump()).not.toContain(OWN);
+  });
+
+  describe("'이 기기에서 알림 받기'", () => {
+    const signedIn = async () => {
+      const server = new Server();
+      const phone = device(server);
+      const marks = createPushMarks(phone.storage);
+      await phone.sync.signIn('jiyoung', PASSWORD, false);
+      marks.setNewRooms(true);
+      marks.put(A, 'mark');
+      return { server, phone, marks };
+    };
+
+    it.each([
+      ['로그아웃', (phone: ReturnType<typeof device>) => phone.sync.signOut({ forget: false })],
+      ['계정 삭제', (phone: ReturnType<typeof device>) => phone.sync.deleteAccount(PASSWORD)],
+    ])('%s 하면 꺼지고, 이미 켠 방의 표시는 남는다', async (_name, leave) => {
+      const { phone, marks } = await signedIn();
+      await leave(phone);
+      expect([marks.newRooms(), marks.has(A)]).toEqual([false, true]);
+      // 다시 로그인해도 저절로 켜지지 않는다.
+      await phone.sync.signIn('jiyoung', PASSWORD, false);
+      expect(marks.newRooms()).toBe(false);
+    });
+
+    it('로그아웃하지 못했으면 그대로다', async () => {
+      const { server, phone, marks } = await signedIn();
+      server.failure = OFFLINE;
+      await expect(phone.sync.signOut({ forget: false })).rejects.toThrow();
+      expect(marks.newRooms()).toBe(true);
+    });
+
+    it('다른 기기에서 모두 로그아웃해 401 을 받으면 꺼진다', async () => {
+      const { server, phone, marks } = await signedIn();
+      server.failure = new ApiError(401, 'SESSION_EXPIRED', '');
+      await expect(phone.sync.sync()).rejects.toThrow();
+      expect(marks.newRooms()).toBe(false);
+    });
+
+    it('다른 탭에서 로그아웃했으면 화면에 돌아올 때 꺼진다', async () => {
+      const { phone, marks } = await signedIn();
+      phone.expire();
+      phone.sync.refresh();
+      expect(marks.newRooms()).toBe(false);
+    });
+
+    it('앱을 닫은 사이 로그인이 끝났으면 다음에 열 때 꺼지고, 로그인해 있으면 남는다', async () => {
+      const { phone, marks } = await signedIn();
+      phone.reopen();
+      expect(marks.newRooms()).toBe(true);
+      phone.expire();
+      phone.reopen();
+      expect(marks.newRooms()).toBe(false);
+    });
   });
 
   it('다른 탭에서 로그아웃했으면 화면에 돌아올 때 키를 잊는다', async () => {

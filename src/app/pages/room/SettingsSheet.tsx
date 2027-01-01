@@ -27,6 +27,7 @@ import { Button, ErrorText, Segmented, Switch, TextInput } from '../../component
 import { useAccount, useMainAccount, useRoomSave } from '../../hooks';
 import { useGoHome } from '../../go-home';
 import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../../messages';
+import { ringNewRoom } from '../../push-hooks';
 import { leaveSheetHistory, replaceSheetUrl } from '../../sheet-history';
 import { account, api, appUrl, handovers, push, reissues, rooms, storage } from '../../services';
 import { showToast } from '../../toasts';
@@ -315,6 +316,7 @@ function CloneSection({ session: { view } }: { session: RoomSession }) {
           mine,
         ).catch(() => showToast(ACCOUNT_NOT_SAVED));
       }
+      ringNewRoom(current.roomId, current.hostKey);
       await leaveSheetHistory();
       await navigate(`/room/${current.roomId}`);
     } catch (caught) {

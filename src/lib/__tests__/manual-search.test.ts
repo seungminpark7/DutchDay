@@ -59,6 +59,8 @@ describe('매뉴얼 검색', () => {
     ['csv', 'expense-tools'],
     ['엑셀', 'share-result'],
     ['보관', 'data-retention'],
+    ['새 방 알림', 'notifications'],
+    ['이 기기에서 알림 받기', 'room-defaults'],
     ['삭제', 'data-retention'],
     ['무료', 'choose-mode'],
   ])('같은 뜻의 말로도 찾는다: %s → %s', (query, id) => {
@@ -172,6 +174,13 @@ describe('매뉴얼 자료', () => {
       ({ title }) => title === '총무 넘기기',
     );
     expect(settings).toContain(handover!.title + handover!.text.replace(/ (?=‘)|\.$/g, ''));
+    const alerts = pages.find((text) => text.startsWith('시작하기이 기기에서 알림 받기'));
+    expect(alerts).toContain('‘내 계정 → 새 방 기본 설정 → 이 기기에서 알림 받기’를 켜요');
+    expect(alerts).toContain('‘최근 정산 방’ 제목 줄에서 한 번에 켜고 꺼요');
+    // 없어진 홈 위쪽 알림 버튼의 상태와 이름.
+    expect(all + JSON.stringify(MANUAL_SECTIONS)).not.toMatch(
+      /홈 위쪽의 종|허용됨|미설정|이 기기 알림 (설정|끄기)/,
+    );
     // 슬라이드의 제목은 줄을 바꾸거나 띄어 적기도 해 공백을 빼고 견준다.
     const packed = all.replace(/\s/g, '');
     const missing = MANUAL_SECTIONS.filter(
