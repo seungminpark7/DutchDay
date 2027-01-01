@@ -214,7 +214,7 @@ test('홈 화면에 추가한 iOS 앱에서는 PPTX 를 새 창으로 열어 앱
   await context.close();
 });
 
-test('PPTX 원본은 누를 때 내려받고, 그림 18장이 모두 열린다', async ({ page }) => {
+test('PPTX 원본은 누를 때 내려받고, 그림 26장이 모두 열린다', async ({ page }) => {
   const errors = watchAll(page);
   await page.goto('/#/manual');
   const href = await page.getByRole('link', { name: /PPTX 원본 내려받기/ }).getAttribute('href');
@@ -227,7 +227,7 @@ test('PPTX 원본은 누를 때 내려받고, 그림 18장이 모두 열린다',
   expect(readFileSync(await download.path()).equals(original)).toBe(true);
 
   const images = page.locator('main img');
-  await expect(images).toHaveCount(18);
+  await expect(images).toHaveCount(26);
   for (const image of await images.all()) {
     await expect(image).toHaveAttribute('loading', 'lazy');
     await image.scrollIntoViewIfNeeded();
@@ -243,10 +243,10 @@ test('PPTX 원본은 누를 때 내려받고, 그림 18장이 모두 열린다',
   expect(errors).toEqual([]);
 });
 
-test('그림 18장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어간다', async ({ page }) => {
+test('그림 26장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어간다', async ({ page }) => {
   await page.goto('/#/manual');
   const images = page.locator('main img');
-  await expect(images).toHaveCount(18);
+  await expect(images).toHaveCount(26);
   for (const width of [280, 320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     const frames = await images.evaluateAll((elements) =>
@@ -291,7 +291,7 @@ test('그림 18장은 같은 휴대폰 틀에 상하좌우 빈틈 없이 들어�
       const [min, max] = [Math.min(...sizes), Math.max(...sizes)];
       expect(
         max - min,
-        `화면 ${width}px 틀 18개의 ${side}: 최소 ${min}px, 최대 ${max}px`,
+        `화면 ${width}px 틀 26개의 ${side}: 최소 ${min}px, 최대 ${max}px`,
       ).toBeLessThanOrEqual(0.5);
     }
     expect([...new Set(frames.map(({ look }) => look))]).toEqual([

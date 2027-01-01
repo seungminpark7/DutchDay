@@ -136,9 +136,9 @@ describe('매뉴얼 자료', () => {
     expect(banks?.summary).toContain(`${total}곳`);
   });
 
-  it('public/manual 에는 쓰는 그림 18장과 원본 PPTX 만 있다', () => {
+  it('public/manual 에는 쓰는 그림 26장과 원본 PPTX 만 있다', () => {
     const images = MANUAL_SECTIONS.flatMap(({ image }) => (image ? [image] : []));
-    expect(images).toHaveLength(18);
+    expect(images).toHaveLength(26);
     const used = [MANUAL_PPTX.href, ...images.map(({ src }) => src)].map((path) =>
       decodeURIComponent(path).replace('/manual/', ''),
     );
@@ -164,6 +164,7 @@ describe('매뉴얼 자료', () => {
     const all = pages.join('\n');
     expect(all).toContain('내 Google API 키를 등록해 AI 입력을 켜요');
     expect(all).not.toMatch(/gemini/i);
+    expect(all).not.toMatch(/카톡|카카오톡|나와의 채팅/);
     const page = pages.find((text) => text.includes('항목어떻게 보관하나요?'));
     expect(page).toContain('지운 방 보관함목록에서 지운 방을 30일간, 최대 30개 보관해요');
     const settings = pages.find((text) => text.includes('방 화면 오른쪽 위의 톱니바퀴를'));
@@ -171,8 +172,11 @@ describe('매뉴얼 자료', () => {
       ({ title }) => title === '총무 넘기기',
     );
     expect(settings).toContain(handover!.title + handover!.text.replace(/ (?=‘)|\.$/g, ''));
-    for (const { title } of MANUAL_SECTIONS.filter(({ part }) => part === 'account')) {
-      expect(all).toContain(title);
-    }
+    // 슬라이드의 제목은 줄을 바꾸거나 띄어 적기도 해 공백을 빼고 견준다.
+    const packed = all.replace(/\s/g, '');
+    const missing = MANUAL_SECTIONS.filter(
+      ({ title }) => !packed.includes(title.replace(/\s/g, '')),
+    );
+    expect(missing.map(({ title }) => title)).toEqual([]);
   });
 });

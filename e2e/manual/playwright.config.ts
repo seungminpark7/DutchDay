@@ -17,6 +17,8 @@ export default defineConfig({
       name: 'manual',
       use: {
         browserName: 'chromium',
+        // 날짜 칸은 페이지가 아니라 브라우저의 언어를 따른다.
+        launchOptions: { args: ['--lang=ko-KR'], env: { ...process.env, LANGUAGE: 'ko' } as never },
         viewport: { width: 390, height: 844 },
         isMobile: true,
         hasTouch: true,
