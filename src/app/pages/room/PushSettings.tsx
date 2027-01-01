@@ -1,5 +1,5 @@
 /** 총무의 '승인 요청 알림'. 서버가 알림을 보낼 수 있을 때만 그린다. */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ErrorText, Switch } from '../../components/ui';
 import { PUSH_BLOCKED, pushBlocked, pushSupported } from '../../push';
 import type { PushRoom } from '../../push';
@@ -22,6 +22,8 @@ function PushSwitch({
   const { locked, toggle } = usePushToggle(writer);
   /** null 은 브라우저에 확인하는 중. */
   const [on, setOn] = useState<boolean | null>(null);
+  /** 새 방의 알림은 방에 들어온 뒤에 켜질 수 있다. */
+  const version = useSyncExternalStore(push.watch, push.version);
   const room: PushRoom = { roomId, keys: { ...keys, hostKey } };
 
   useEffect(() => {
@@ -32,7 +34,7 @@ function PushSwitch({
     return () => {
       live = false;
     };
-  }, [roomId, hostKey, publicKey]);
+  }, [roomId, hostKey, publicKey, version]);
 
   return (
     <>

@@ -325,8 +325,48 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
     }
   };
 
+  /** 하고 있는 켜기·끄기가 끝나기를 기다린다. */
+  const idle = (): Promise<void> =>
+    new Promise((resolve) => {
+      const settle = (): void => {
+        if (working.size > 0) return;
+        listeners.delete(settle);
+        resolve();
+      };
+      listeners.add(settle);
+      settle();
+    });
+
+  /** 새 방의 알림을 켜기로 해 두었고 지금 켤 수 있는지. 권한을 거두었으면 꺼진 것으로 본다. */
+  const ringsNewRooms = (): boolean => marks.newRooms() && pushPermission() === 'allowed';
+
   return {
     isOn,
+    ringsNewRooms,
+    /** 브라우저의 허용과 상관없이 켜 두었는지. */
+    wantsNewRooms: marks.newRooms,
+    /** '이 기기에서 알림 받기'. 앞으로 만드는 방에만 쓰고 이미 켠 방은 바꾸지 않는다. */
+    setNewRooms(on: boolean): void {
+      marks.setNewRooms(on);
+      changed();
+    },
+    /**
+     * 방금 만든 방의 알림을 켠다. 켜기로 해 두지 않았거나 서버가 알림을 보낼 수 없으면 아무 일도 하지
+     * 않는다. 켜야 하는데 켜지 못했을 때만 false 다.
+     */
+    async ringNewRoom(room: PushRoom): Promise<boolean> {
+      if (!ringsNewRooms()) return true;
+      try {
+        let result = await setRooms([room], true);
+        while (result === null) {
+          await idle();
+          result = await setRooms([room], true);
+        }
+        return result.failed === 0 || peek(room)?.status === 'off';
+      } catch {
+        return false;
+      }
+    },
     subscribe: allow,
     turnOn,
     turnOff,
@@ -371,25 +411,6 @@ export function createPushControl(api: ApiClient, marks: PushMarks) {
         return await askPermission();
       } catch {
         return NOT_READY;
-      } finally {
-        changed();
-      }
-    },
-    /**
-     * 이 기기로 오는 알림을 모두 끈다. 서버에서 지우지 못한 방이 있어도 구독을 끝내므로 더 오지 않고,
-     * 서버는 다음 발송 때 410 을 받고 그 행을 지운다. 다른 작업을 하는 중이거나 끝내지 못했으면 false.
-     */
-    async turnOffDevice(on: readonly PushTarget[]): Promise<boolean> {
-      if (working.size > 0) return false;
-      await setRooms(on, false);
-      try {
-        const subscription = await current();
-        if (subscription !== null && !(await subscription.unsubscribe())) return false;
-        // 구독이 없으면 남은 표시도 뜻이 없다.
-        marks.clear();
-        return true;
-      } catch {
-        return false;
       } finally {
         changed();
       }

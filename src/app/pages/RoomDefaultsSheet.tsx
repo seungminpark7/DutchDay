@@ -7,7 +7,28 @@ import { Sheet } from '../components/Sheet';
 import { ErrorText, Segmented, Switch, TextInput } from '../components/ui';
 import { NAME_MAX } from '../../lib/text';
 import { useAccount, useGrouped } from '../hooks';
+import { useNewRoomAlerts } from '../push-hooks';
 import { account, storage } from '../services';
+import { PushGuide, pushUnavailable } from './PushSheet';
+
+/** 허용과 지원 여부가 브라우저마다 달라 계정이 아니라 이 기기에만 저장한다. */
+function NewRoomAlerts() {
+  const { permission, on, guided, asking, error, change } = useNewRoomAlerts();
+  return (
+    <>
+      <fieldset disabled={asking} className="min-w-0">
+        <Switch
+          label="이 기기에서 알림 받기"
+          description="켜면 새 방을 만들 때 승인·송금 알림을 이 기기에서 바로 받아요. 지금 기기에만 적용돼요."
+          checked={on}
+          onChange={(next) => void change(next)}
+        />
+      </fieldset>
+      {guided && pushUnavailable(permission) && <PushGuide permission={permission} />}
+      <ErrorText>{error}</ErrorText>
+    </>
+  );
+}
 
 export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
   // 바꾸거나 다른 기기의 값을 받으면 useAccount 가 다시 그린다.
@@ -84,6 +105,7 @@ export function RoomDefaultsSheet({ onClose }: { onClose: () => void }) {
         checked={value.requireApproval}
         onChange={(requireApproval) => change({ requireApproval })}
       />
+      <NewRoomAlerts />
       <section
         aria-labelledby="message-defaults"
         className="mt-2 flex flex-col gap-3 border-t border-line pt-4"

@@ -518,7 +518,16 @@ describe('audit_logs', () => {
       ['member.update', host, 'host'],
       ['transfer.create', transferId, 'invite'],
     ]);
-    const text = JSON.stringify(found);
+    // 방과 항목의 무작위 ID, 시각은 숫자가 우연히 금액과 겹칠 수 있어 값을 따로 확인하고 뺀다.
+    const rest = found.map(({ room_id, entity_id, created_at, ...row }) => {
+      expect(room_id).toBe(client.roomId);
+      expect([expenseId, host, transferId]).toContain(entity_id);
+      expect(Number.isSafeInteger(created_at)).toBe(true);
+      return row;
+    });
+    for (const row of rest)
+      expect(Object.keys(row).sort()).toEqual(['action', 'actor', 'revision']);
+    const text = JSON.stringify(rest);
     for (const secret of [
       ...[memo, FAKE_ACCOUNT, '예금주', '멤버', '제주', 'kakaopay', '87654', '43827'],
       ...[client.inviteKey, client.hostKey],
