@@ -8,9 +8,10 @@ import type { WriteResult } from '../../lib/api-types';
 import { createToken } from '../../lib/ids';
 import { addMembers } from '../../lib/quick';
 import { STORAGE_KEYS } from '../../lib/storage';
-import { sampleView } from '../../lib/__tests__/view-fixture';
+import { HOST, sampleView } from '../../lib/__tests__/view-fixture';
 import { ACCOUNT_NOT_SAVED } from '../messages';
 import { HomePage } from '../pages/HomePage';
+import { SettingsSheet } from '../pages/room/SettingsSheet';
 import { RoomDefaultsSheet } from '../pages/RoomDefaultsSheet';
 import { ShareCard } from '../pages/quick/ShareCard';
 import { PUSH_BLOCKED } from '../push';
@@ -217,6 +218,31 @@ describe('새 방을 만들 때', () => {
         useQuickStore.getState().update((draft) => addMembers(draft, ['민수']).draft);
         show(<ShareCard fallbackTitle="N빵" submitForm={() => true} />);
         click('공유 방으로 저장');
+      },
+    ],
+    [
+      '방 설정의 새 방으로 복사',
+      () => {
+        const view = sampleView();
+        show(
+          <SettingsSheet
+            session={{
+              roomId: view.room.room_id,
+              view,
+              keys: { hostKey: 'h', inviteKey: 'i' },
+              isHost: true,
+              handingOver: false,
+              me: HOST,
+              keepMe: () => {},
+              refresh: () => Promise.resolve(view),
+              reload: () => Promise.resolve(),
+            }}
+            onClose={() => {}}
+            onPickName={() => {}}
+            onImport={() => {}}
+          />,
+        );
+        click('새 방으로 복사');
       },
     ],
   ];

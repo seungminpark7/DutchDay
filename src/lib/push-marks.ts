@@ -26,7 +26,10 @@ export function createPushMarks(storage: JsonStorage) {
       else storage.remove(STORAGE_KEYS.push);
       return left;
     },
-    /** 새 방을 만들 때 이 기기의 알림도 켤지. 기기마다 허용이 달라 계정과 맞추지 않는다. */
+    /**
+     * 새 방을 만들 때 이 기기의 알림도 켤지. 기기마다 허용이 달라 계정과 맞추지 않는다. 로그인이 끝나면
+     * account-sync.ts 가 지운다.
+     */
     newRooms: (): boolean => storage.read(STORAGE_KEYS.pushNewRooms) === true,
     setNewRooms(on: boolean): void {
       if (on) storage.write(STORAGE_KEYS.pushNewRooms, true);

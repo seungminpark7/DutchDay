@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import {
   confirmIn,
   createRoom,
+  fakeBrowserPush,
   inviteLink,
   manageMember,
   newPhone,
@@ -148,6 +149,14 @@ const close = async (sheet: Locator): Promise<void> => {
 /** 알림을 허용하고 공유, 알림, 영수증·음성 입력을 모두 쓸 수 있는 휴대폰. */
 async function readyPhone(page: Page): Promise<void> {
   await page.context().grantPermissions(['notifications']);
+  // 알림을 켠 모습을 찍는다. 푸시 서비스에는 붙지 않는다.
+  await fakeBrowserPush(page, 'granted');
+  await page.route('**/push-subscriptions', (route) =>
+    route.fulfill({
+      status: 201,
+      json: { op_id: 'x', replayed: false, entity_id: 'x', entity_version: 1 },
+    }),
+  );
   await page.clock.setFixedTime(NOW);
   // 휴대폰처럼 공유를 지원하게 한다. 데스크톱 Chromium 에는 없어 '공유' 버튼이 숨는다.
   await page.addInitScript(() => {
@@ -267,6 +276,9 @@ test('매뉴얼 그림', async ({ page, browser }) => {
   const defaults = page.getByRole('dialog', { name: '새 방 기본 설정' });
   await defaults.getByLabel('내 기본 이름').fill('지영');
   await defaults.getByText('100원', { exact: true }).click();
+  const alerts = defaults.getByRole('switch', { name: /^이 기기에서 알림 받기/ });
+  await alerts.click();
+  await expect(alerts).toHaveAttribute('aria-checked', 'true');
   await scrollTo(defaults.getByLabel('내 기본 이름'), 104);
   await shoot(page, 'room-defaults', [
     defaults.getByLabel('내 기본 이름'),
@@ -277,12 +289,14 @@ test('매뉴얼 그림', async ({ page, browser }) => {
     ],
     defaults.getByRole('switch', { name: /송금 횟수 줄이기/ }),
     defaults.getByRole('switch', { name: /참여자 지출 총무 승인/ }),
+    alerts,
     [
       defaults.getByRole('heading', { name: '전달 메시지 기본값' }),
-      defaults.getByRole('switch', { name: /^지출 항목 넣기/ }),
-      defaults.getByText('같은 금액 묶어 보기', { exact: true }),
+      defaults.getByRole('switch', { name: /^계좌·카카오페이 넣기/ }),
     ],
   ]);
+  // 아래에서 만드는 방의 알림까지 켜지지 않게 되돌린다.
+  await alerts.click();
   await close(defaults);
   await close(menu);
   await sheetsSettled(page);
@@ -580,7 +594,7 @@ test('로그인하지 않은 총무의 그림', async ({ page, browser }) => {
   await button('닫기', expense).click();
   await sheetsSettled(page);
 
-  // 홈: 최근 정산 방과 알림.
+  // 홈: 최근 정산 방.
   await page.goto('/');
   await expect(button('전체 켜기, 총무인 방의 알림')).toBeVisible();
   await expect(button(/^회사 워크숍.*알림/)).toBeVisible();
@@ -591,17 +605,6 @@ test('로그인하지 않은 총무의 그림', async ({ page, browser }) => {
     row.getByText('12월 4일').locator('../..'),
     [row.getByRole('button').first(), row.getByRole('button').last()],
   ]);
-  const bell = button('이 기기 알림 설정, 꺼짐');
-  await bell.click();
-  const alerts = page.getByRole('dialog', { name: '이 기기 알림 설정' });
-  await shoot(page, 'notifications', [
-    bell,
-    alerts.getByRole('status'),
-    alerts.getByText(/^총무인 방에 승인 요청/),
-    alerts.getByText(/^알림을 받을 방은/),
-  ]);
-  await close(alerts);
-  await sheetsSettled(page);
 
   // 총무를 넘긴 뒤, 새 총무 링크를 전달하기 전.
   await page.getByRole('link', { name: /회사 워크숍/ }).click();
@@ -663,5 +666,26 @@ test('로그인하지 않은 총무의 그림', async ({ page, browser }) => {
     button('계정에 합치기', menu),
     button('합치지 않기', menu),
     button('로그아웃하고 이 기기 데이터 지우기', menu),
+  ]);
+  await close(menu);
+  await sheetsSettled(page);
+
+  // 로그인한 홈에서 알림을 정하는 곳. 방 하나는 켜고 하나는 끈 모습을 보인다.
+  await makeRoom('동네 친구 송년회', '지영, 민수, 현우', NOW);
+  await page.goto('/');
+  // 총무를 넘기는 중인 방은 총무 표시가 있는데 종이 없어 헷갈린다.
+  await button('회사 워크숍 목록에서 지우기').click();
+  await confirmIn(page, '목록에서 지우기');
+  await sheetsSettled(page);
+  const bells = page.getByRole('listitem').getByRole('button', { name: / 알림$/ });
+  await expect(bells).toHaveCount(2);
+  await bells.first().click();
+  await expect(bells.first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(bells.last()).toHaveAttribute('aria-pressed', 'false');
+  await shoot(page, 'notifications', [
+    button('내 계정 jiyoung2'),
+    [page.getByRole('heading', { name: '최근 정산 방' }), button('전체 끄기, 총무인 방의 알림')],
+    [bells.first(), bells.last()],
+    page.getByRole('listitem').getByText('12월 20일').locator('../..'),
   ]);
 });

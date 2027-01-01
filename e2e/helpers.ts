@@ -49,6 +49,59 @@ export async function allowClipboard(context: BrowserContext, browserName: strin
   });
 }
 
+export const FAKE_PUSH_ENDPOINT = 'https://push.example.com/send/e2e-device';
+
+/**
+ * 엔진마다 푸시 지원이 달라(그리고 시험에서는 푸시 서비스에 붙을 수 없어) 같은 가짜로 바꾼다.
+ * 구독은 실제 브라우저처럼 새로고침해도 남는다.
+ */
+export const fakeBrowserPush = (page: Page, answer: NotificationPermission) =>
+  page.addInitScript(
+    ({ answer, endpoint }) => {
+      const KEY = 'e2e-push';
+      const read = () => JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, string>;
+      const write = (patch: Record<string, string>) =>
+        localStorage.setItem(KEY, JSON.stringify({ ...read(), ...patch }));
+      const subscription = () => ({
+        endpoint,
+        options: { applicationServerKey: null },
+        getKey: (name: string) => new ArrayBuffer(name === 'auth' ? 16 : 65),
+        unsubscribe: () => {
+          write({ subscribed: '' });
+          return Promise.resolve(true);
+        },
+      });
+      const registration = {
+        pushManager: {
+          getSubscription: () => Promise.resolve(read().subscribed ? subscription() : null),
+          subscribe: () => {
+            write({ subscribed: '1' });
+            return Promise.resolve(subscription());
+          },
+        },
+      };
+      const define = (target: object, name: string, value: unknown) =>
+        Object.defineProperty(target, name, { configurable: true, value });
+      define(window, 'PushManager', class {});
+      define(
+        window,
+        'Notification',
+        class {
+          static get permission() {
+            return read().permission ?? 'default';
+          }
+          static requestPermission() {
+            write({ permission: answer });
+            return Promise.resolve(answer);
+          }
+        },
+      );
+      define(navigator.serviceWorker, 'getRegistration', () => Promise.resolve(registration));
+      define(navigator.serviceWorker, 'ready', Promise.resolve(registration));
+    },
+    { answer, endpoint: FAKE_PUSH_ENDPOINT },
+  );
+
 export const copied = (page: Page): Promise<string> =>
   page.evaluate(() => navigator.clipboard.readText());
 

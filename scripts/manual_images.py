@@ -7,7 +7,9 @@
 
   1. 화면을 다시 찍을 때만:
      npx playwright test -c e2e/manual/playwright.config.ts --trace off
-     python3 scripts/manual_images.py --import-captures
+     python3 scripts/manual_images.py --import-captures home recent-rooms
+     이름을 적은 화면만 가져온다. 적지 않으면 달라진 화면을 모두 가져온다. 글꼴이 다른 컴퓨터에서 찍으면
+     바뀌지 않은 화면도 조금씩 달라지므로, 그때는 실제로 바뀐 화면의 이름을 적는다.
   2. PPTX 만 다시 맞출 때:
      python3 scripts/manual_images.py
 
@@ -79,12 +81,17 @@ PICTURES = {
 }
 
 
-def import_captures() -> None:
+def import_captures(only: list[str]) -> None:
     """찍은 PNG 를 무손실 webp 로, 번호 자리를 저장소의 JSON 으로 옮긴다."""
     targets = json.loads((CAPTURES / "targets.json").read_text("utf-8"))
     if sorted(targets) != sorted(PICTURES.values()):
         sys.exit("찍은 화면이 매뉴얼에 쓰는 화면과 다릅니다.")
-    for name in targets:
+    if unknown := set(only) - set(targets):
+        sys.exit(f"없는 화면: {sorted(unknown)}")
+    if only:
+        kept_boxes = json.loads(TARGETS.read_text("utf-8"))
+        targets = {name: boxes if name in only else kept_boxes[name] for name, boxes in targets.items()}
+    for name in only or targets:
         with Image.open(CAPTURES / f"{name}.png") as png:
             image = png.convert("RGB")
         check_size(name, image)
@@ -232,10 +239,11 @@ def update_deck(path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="매뉴얼 그림을 웹과 PPTX 에 맞춘다.")
     parser.add_argument(
-        "--import-captures", action="store_true", help="새로 찍은 화면부터 가져온다"
+        "--import-captures", nargs="*", metavar="화면", help="새로 찍은 화면부터 가져온다"
     )
-    if parser.parse_args().import_captures:
-        import_captures()
+    only = parser.parse_args().import_captures
+    if only is not None:
+        import_captures(only)
     update_deck(DECK)
 
 

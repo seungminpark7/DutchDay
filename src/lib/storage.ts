@@ -88,7 +88,7 @@ export const STORAGE_KEYS = {
   handover: 'dutchday:handover:v1',
   ocrCode: 'dutchday:ocr-code:v1',
   push: 'dutchday:push:v1',
-  /** 새 방의 알림을 이 기기에서 바로 받을지. 계정과 맞추지 않는다(push-marks.ts). */
+  /** 새 방의 알림을 이 기기에서 바로 받을지. 계정과 맞추지 않고, 로그아웃하면 지운다(push-marks.ts). */
   pushNewRooms: 'dutchday:push-new-rooms:v1',
   groupAmounts: 'dutchday:group-amounts:v1',
   /** 로그인한 계정의 '같은 금액 묶어 보기'. 로그아웃하면 지우고 groupAmounts 로 돌아간다. */
