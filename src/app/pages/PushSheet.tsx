@@ -17,12 +17,12 @@ import { showToast } from '../toasts';
 export const pushUnavailable = (permission: PushPermission): boolean =>
   permission === 'blocked' || permission === 'unsupported';
 
-/** 버튼에 쓰는 말. 'allowed' 는 알림을 받는 방이 있는지에 따라 켜짐과 허용됨으로 나눈다. */
+/** 버튼에 쓰는 말. 'allowed' 는 알림을 받는 방이 하나라도 있으면 켜짐, 없으면 꺼짐이다. */
 function stateWord({ permission, bells }: RoomAlerts): string {
   if (permission === 'unsupported') return '미지원';
   if (permission === 'blocked') return '차단됨';
   if (permission === 'ask') return '미설정';
-  return [...bells.values()].some((bell) => bell.on) ? '켜짐' : '허용됨';
+  return [...bells.values()].some((bell) => bell.on) ? '켜짐' : '꺼짐';
 }
 
 export function PushButton({ alerts, onClick }: { alerts: RoomAlerts; onClick: () => void }) {

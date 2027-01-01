@@ -72,7 +72,8 @@ test('계좌 없는 총무: 송금 시트 위에서 등록하면 새 계좌가 �
   await expect(form).toBeHidden();
 
   await expect(pay).toContainText(`국민 ${FAKE_ACCOUNT}`);
-  await expect(pay.getByRole('alert')).toContainText('내 것이 맞는지 확인해 주세요.');
+  // 방금 등록한 계좌라도 받는 본인에게는 등록·변경 경고를 보이지 않는다.
+  await expect(pay.getByRole('alert')).toHaveCount(0);
   await expect(register).toHaveCount(0);
   await expect(pay.getByRole('button', { name: 'QR 보여주기' })).toBeVisible();
   await expectCleanLayout(page, '받기 시트 · 계좌 있음');

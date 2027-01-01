@@ -153,7 +153,7 @@ describe('헤더 버튼', () => {
       },
     ],
     [
-      '허용됨',
+      '꺼짐',
       () => {
         support();
         fake.permission = 'granted';
@@ -686,7 +686,7 @@ describe('이 기기 알림 설정 시트', () => {
     expect(inSheet(sheet, '알림 허용')).toBeNull();
     expect(inSheet(sheet, '이 기기 알림 끄기')).toBeNull();
     expectDeviceOnly(sheet);
-    expect(entry()?.textContent).toBe('허용됨');
+    expect(entry()?.textContent).toBe('꺼짐');
     expect(api.putPushSubscription).not.toHaveBeenCalled();
     expect(flipped(true)).toBe(0);
   });
@@ -726,7 +726,7 @@ describe('이 기기 알림 설정 시트', () => {
     expect(api.deletePushSubscription).toHaveBeenCalledTimes(2);
     expect(fake.browser).toBeNull();
     expect(toasts.get()?.message).toBe('이 기기의 알림을 껐어요.');
-    await waitFor(() => expect(entry()?.textContent).toBe('허용됨'));
+    await waitFor(() => expect(entry()?.textContent).toBe('꺼짐'));
   });
 
   it('연결이 없어도 구독을 끝내 더 오지 않게 하고, 나중에 방마다 다시 켤 수 있다', async () => {

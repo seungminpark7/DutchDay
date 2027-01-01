@@ -281,7 +281,7 @@ test('방에서 켜고 돌아오면 벨이 켜져 있고, 벨을 한 번 눌러 
 
   await bell(page).click();
   await expect(bell(page)).toHaveAttribute('aria-pressed', 'false');
-  await expect(entry(page)).toHaveText('허용됨');
+  await expect(entry(page)).toHaveText('꺼짐');
   await bell(page).click();
   await expect(bell(page)).toHaveAttribute('aria-pressed', 'true');
   // 벨은 방으로 들어가지도 모달을 열지도 않는다.
@@ -315,13 +315,13 @@ test('헤더의 알림 버튼은 이 기기의 알림만 허용하고 끈다', a
   await expectCleanLayout(page, '이 기기 알림 · 미설정');
   await sheet.getByRole('button', { name: '알림 허용' }).click();
   await expect(sheet).toContainText('이 기기는 알림을 받을 수 있어요.');
-  await expectCleanLayout(page, '이 기기 알림 · 허용됨');
+  await expectCleanLayout(page, '이 기기 알림 · 허용만 함');
   // 허용만 했을 뿐 방의 알림은 켜지 않는다.
   expect(calls).toEqual([]);
   await sheet.getByRole('button', { name: '닫기' }).click();
   await expect(sheet).toBeHidden();
   await sheetsSettled(page);
-  await expect(entry(page)).toHaveText('허용됨');
+  await expect(entry(page)).toHaveText('꺼짐');
 
   for (const index of [0, 1]) {
     await bell(page).nth(index).click();
@@ -334,7 +334,7 @@ test('헤더의 알림 버튼은 이 기기의 알림만 허용하고 끈다', a
   await expectCleanLayout(page, '이 기기 알림 · 켜짐');
   await sheet.getByRole('button', { name: '이 기기 알림 끄기' }).click();
   await expect(sheet).toBeHidden();
-  await expect(entry(page)).toHaveText('허용됨');
+  await expect(entry(page)).toHaveText('꺼짐');
   for (const index of [0, 1]) {
     await expect(bell(page).nth(index)).toHaveAttribute('aria-pressed', 'false');
   }
@@ -363,7 +363,7 @@ test('최근 정산 방 제목 줄에서 전체 방의 알림을 켜고 끈다',
 
   await bulk.click();
   await expect(bulk).toHaveText('전체 켜기');
-  await expect(entry(page)).toHaveText('허용됨');
+  await expect(entry(page)).toHaveText('꺼짐');
   await bulk.click();
   await expect(bulk).toHaveText('전체 끄기');
   await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'true');

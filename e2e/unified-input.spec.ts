@@ -39,6 +39,8 @@ async function top(locator: Locator) {
 test('빠른 정산과 정산 방: 금액 → 내용 순서와 키보드 글자가 같고, Tab 도 그대로 옮긴다', async ({
   page,
 }) => {
+  // 카드가 올라오는 동안 상자를 하나씩 재면 같은 줄의 높이가 1px 남짓 어긋난다.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await openQuickPage(page);
   const main = page.getByRole('main');
   const amount = page.getByRole('textbox', { name: '금액' });
