@@ -8,6 +8,7 @@ import { MyAccountCheckbox } from '../../components/MyAccountCheckbox';
 import { Button, Card, ErrorText, TextInput } from '../../components/ui';
 import { useMainAccount } from '../../hooks';
 import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../../messages';
+import { ringNewRoom } from '../../push-hooks';
 import { api } from '../../services';
 import { leaveSheetHistory } from '../../sheet-history';
 import { useQuickStore } from '../../stores/useQuickStore';
@@ -52,6 +53,7 @@ export function ShareCard({
         mine,
       ).catch(() => showToast(ACCOUNT_NOT_SAVED));
     }
+    ringNewRoom(result.value, hostKey);
     // 비워진 빠른 정산 화면은 기록에 남기지 않는다. 방에서 뒤로가기를 누르면 그 전 화면이다.
     await leaveSheetHistory();
     await navigate(`/room/${result.value}`, { replace: true });

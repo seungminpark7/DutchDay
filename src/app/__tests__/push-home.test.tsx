@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** 홈의 이 기기 알림 버튼·시트, 전체 켜기·끄기와 방 목록의 벨. 브라우저의 푸시 기능은 가짜로 바꾼다. */
+/** 홈의 전체 켜기·끄기와 방 목록의 벨. 브라우저의 푸시 기능은 가짜로 바꾼다. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -93,22 +93,13 @@ const open = () => {
     </MemoryRouter>,
   );
 };
-const entry = () => screen.queryByRole('button', { name: /^이 기기 알림 설정/ });
 const bell = (title: string) =>
   screen.queryByRole<HTMLButtonElement>('button', { name: `${title} 알림` });
 const findBell = (title: string) =>
   screen.findByRole<HTMLButtonElement>('button', { name: `${title} 알림` });
 const pressed = (title: string) => bell(title)?.getAttribute('aria-pressed');
-const openSheet = () => {
-  const button = entry();
-  if (!button) throw new Error('entry');
-  fireEvent.click(button);
-  return screen.getByRole('dialog', { name: '이 기기 알림 설정' });
-};
 const inSheet = (sheet: HTMLElement, name: string) =>
   within(sheet).queryByRole<HTMLButtonElement>('button', { name });
-const press = (sheet: HTMLElement, name: string) =>
-  fireEvent.click(within(sheet).getByRole('button', { name }));
 /** nth 번째 요청부터는 release 할 때까지 답하지 않는다. */
 function holdFrom(
   request: { mockImplementation: (fn: () => Promise<WriteResult>) => unknown },
@@ -132,14 +123,19 @@ const flipped = (on: boolean) =>
 const lookups = (roomId: string) =>
   vi.mocked(api.getRoom).mock.calls.filter(([id]) => id === roomId).length;
 
-describe('헤더 버튼', () => {
-  it('총무인 방이 없으면 그리지 않고 아무것도 조회하지 않는다', () => {
+describe('홈 머리글', () => {
+  it('알림 버튼 없이 계정 버튼만 있다. 총무인 방이 없으면 아무것도 조회하지 않는다', async () => {
     support();
     addRoom('남의 방', { host: false });
     open();
-    expect(entry()).toBeNull();
+    const header = () => within(screen.getByRole('banner')).getAllByRole('button');
+    expect(header().map((button) => button.textContent)).toEqual(['로그인']);
     expect(bell('남의 방')).toBeNull();
     expect(api.getRoom).not.toHaveBeenCalled();
+    addRoom('제주 여행');
+    open();
+    await findBell('제주 여행');
+    expect(header().map((button) => button.textContent)).toEqual(['로그인']);
   });
 
   it.each([
@@ -153,19 +149,17 @@ describe('헤더 버튼', () => {
       },
     ],
     [
-      '꺼짐',
+      '허용됨',
       () => {
         support();
         fake.permission = 'granted';
       },
     ],
-  ])('%s: 벨은 꺼진 채로 남긴다', async (word, prepare) => {
+  ])('%s: 벨은 꺼진 채로 남긴다', async (_, prepare) => {
     prepare();
     addRoom('제주 여행');
     open();
     await findBell('제주 여행');
-    expect(entry()?.textContent).toBe(word);
-    expect(entry()?.getAttribute('aria-label')).toBe(`이 기기 알림 설정, ${word}`);
     expect(pressed('제주 여행')).not.toBe('true');
   });
 });
@@ -196,7 +190,6 @@ describe('방 카드의 벨', () => {
       expect.objectContaining({ endpoint: 'https://push.example.com/1' }),
     );
     expect(toasts.get()?.message).toBe('알림을 켰어요.');
-    expect(entry()?.textContent).toBe('켜짐');
 
     fireEvent.click(bell('제주 여행')!);
     await waitFor(() => expect(pressed('제주 여행')).toBe('false'));
@@ -290,7 +283,6 @@ describe('방 카드의 벨', () => {
     fake.permission = 'denied';
     fireEvent(document, new Event('visibilitychange'));
     await waitFor(() => expect(bell('제주 여행')).toBeNull());
-    expect(entry()?.textContent).toBe('차단됨');
   });
 
   it('서버가 거절하면 까닭을 알리고 방을 다시 확인한다', async () => {
@@ -381,7 +373,6 @@ describe('최근 정산 방의 전체 켜기·끄기', () => {
     await waitFor(() => expect(bulk()?.textContent).toBe('전체 끄기'));
     expect(put).toHaveBeenCalledTimes(2);
     expect(toasts.get()?.message).toBe('전체 방 알림을 켰어요.');
-    expect(entry()?.textContent).toBe('켜짐');
 
     fireEvent.click(bell('제주 여행')!);
     await waitFor(() => expect(pressed('제주 여행')).toBe('false'));
@@ -663,126 +654,21 @@ describe('지운 방을 되돌릴 때의 알림', () => {
   });
 });
 
-describe('이 기기 알림 설정 시트', () => {
-  /** 방을 한꺼번에 바꾸는 말과 버튼은 '최근 정산 방'에만 있다. */
-  const expectDeviceOnly = (sheet: HTMLElement) => {
-    expect(sheet.textContent).not.toContain('전체');
+describe('해결 방법 시트', () => {
+  it('연 채로 브라우저에서 허용하고 돌아오면 다시 누르라고 알린다', async () => {
+    support();
+    fake.permission = 'denied';
+    addRoom('제주 여행');
+    open();
+    fireEvent.click(await findBell('제주 여행'));
+    const sheet = screen.getByRole('dialog', { name: '이 기기 알림 설정' });
+    expect(sheet.textContent).toContain(PUSH_BLOCKED);
     expect(within(sheet).queryByRole('switch')).toBeNull();
-  };
-
-  it('미설정: 허용만 묻고 방의 알림은 켜지 않는다', async () => {
-    support();
-    addRoom('제주 여행');
-    addRoom('동창회');
-    open();
-    await findBell('동창회');
-    const sheet = openSheet();
-    expect(sheet.textContent).toContain('이 기기는 아직 알림을 허용하지 않았어요.');
-    expectDeviceOnly(sheet);
-    press(sheet, '알림 허용');
-    expect(Notification.requestPermission).toHaveBeenCalledTimes(1);
-    await within(sheet).findByText('이 기기는 알림을 받을 수 있어요.');
-    expect(sheet.textContent).toContain('‘최근 정산 방’의 종 버튼으로 골라 주세요.');
-    expect(inSheet(sheet, '알림 허용')).toBeNull();
-    expect(inSheet(sheet, '이 기기 알림 끄기')).toBeNull();
-    expectDeviceOnly(sheet);
-    expect(entry()?.textContent).toBe('꺼짐');
+    fake.permission = 'granted';
+    fireEvent.focus(window);
+    await within(sheet).findByText(/^이제 알림을 켤 수 있어요\./);
+    expect(sheet.textContent).not.toContain(PUSH_BLOCKED);
     expect(api.putPushSubscription).not.toHaveBeenCalled();
-    expect(flipped(true)).toBe(0);
-  });
-
-  it('허용을 묻는 창을 그냥 닫으면 까닭을, 차단하면 푸는 방법을 보인다', async () => {
-    support();
-    fake.answer = 'default';
-    addRoom('제주 여행');
-    open();
-    const sheet = openSheet();
-    press(sheet, '알림 허용');
-    expect((await within(sheet).findByRole('alert')).textContent).toContain('알림을 허용해야');
-    fake.answer = 'denied';
-    press(sheet, '알림 허용');
-    await waitFor(() => expect(sheet.textContent).toContain(PUSH_BLOCKED));
-    expect(entry()?.textContent).toBe('차단됨');
-  });
-
-  it('켜짐: 이 기기 알림을 끄면 켜 둔 방의 구독을 지우고 브라우저의 구독도 끝낸다', async () => {
-    support();
-    const rooms = [addRoom('제주 여행'), addRoom('동창회')];
-    addRoom('등산');
-    for (const room of rooms) await turnOn(room);
-    const { release } = holdFrom(vi.mocked(api.deletePushSubscription), 2);
-    open();
-    await waitFor(() => expect(flipped(true)).toBe(2));
-    const sheet = openSheet();
-    expect(sheet.textContent).toContain('이 기기에서 알림을 받고 있어요.');
-    expectDeviceOnly(sheet);
-    press(sheet, '이 기기 알림 끄기');
-    // 방이 하나씩 꺼지는 동안에도 문구가 바뀌지 않고 다시 누를 수 없다.
-    await waitFor(() => expect(flipped(true)).toBe(1));
-    expect(sheet.textContent).toContain('이 기기에서 알림을 받고 있어요.');
-    expect(inSheet(sheet, '끄는 중…')?.disabled).toBe(true);
-    release();
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(api.deletePushSubscription).toHaveBeenCalledTimes(2);
-    expect(fake.browser).toBeNull();
-    expect(toasts.get()?.message).toBe('이 기기의 알림을 껐어요.');
-    await waitFor(() => expect(entry()?.textContent).toBe('꺼짐'));
-  });
-
-  it('연결이 없어도 구독을 끝내 더 오지 않게 하고, 나중에 방마다 다시 켤 수 있다', async () => {
-    support();
-    await turnOn(addRoom('제주 여행'));
-    vi.mocked(api.putPushSubscription).mockClear();
-    vi.mocked(api.deletePushSubscription).mockRejectedValueOnce(
-      new ApiError(0, 'NETWORK', '연결을 확인해 주세요.'),
-    );
-    open();
-    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
-    press(openSheet(), '이 기기 알림 끄기');
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(fake.browser).toBeNull();
-    await waitFor(() => expect(pressed('제주 여행')).toBe('false'));
-    fireEvent.click(bell('제주 여행')!);
-    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
-    expect(api.putPushSubscription).toHaveBeenCalledTimes(1);
-  });
-
-  it('브라우저의 구독을 끝내지 못하면 시트를 닫지 않고 알린다', async () => {
-    support();
-    await turnOn(addRoom('제주 여행'));
-    open();
-    await waitFor(() => expect(pressed('제주 여행')).toBe('true'));
-    vi.spyOn(push, 'turnOffDevice').mockResolvedValue(false);
-    const sheet = openSheet();
-    press(sheet, '이 기기 알림 끄기');
-    expect((await within(sheet).findByRole('alert')).textContent).toContain('끄지 못했어요.');
-    expect(inSheet(sheet, '이 기기 알림 끄기')?.disabled).toBe(false);
-  });
-
-  it('방의 벨을 바꾸는 동안에는 끌 수 없다', async () => {
-    support();
-    addRoom('제주 여행');
-    await turnOn(addRoom('등산'));
-    const { release } = holdFrom(vi.mocked(api.putPushSubscription), 1);
-    open();
-    await findBell('제주 여행');
-    await waitFor(() => expect(entry()?.textContent).toBe('켜짐'));
-    fireEvent.click(bell('제주 여행')!);
-    const sheet = openSheet();
-    await waitFor(() => expect(inSheet(sheet, '이 기기 알림 끄기')?.disabled).toBe(true));
-    release();
-    await waitFor(() => expect(inSheet(sheet, '이 기기 알림 끄기')?.disabled).toBe(false));
-  });
-
-  it('서버가 알림을 보낼 수 없으면 허용을 권하지 않고 알린다', async () => {
-    support();
-    const room = addRoom('제주 여행');
-    answers.set(room.roomId, 'off');
-    open();
-    const sheet = openSheet();
-    await within(sheet).findByText('지금은 서버에서 알림을 쓸 수 없어요.');
-    expect(inSheet(sheet, '알림 허용')).toBeNull();
-    expect(bell('제주 여행')).toBeNull();
   });
 });
 

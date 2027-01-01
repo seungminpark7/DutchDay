@@ -44,7 +44,7 @@ import { useAccount, useMainAccount } from '../hooks';
 import { ACCOUNT_LOAD_FAILED, ACCOUNT_LOADING, ACCOUNT_NOT_SAVED } from '../messages';
 import { pushPermission } from '../push';
 import type { PushTarget } from '../push';
-import { useRoomAlerts } from '../push-hooks';
+import { ringNewRoom, useRoomAlerts } from '../push-hooks';
 import type { RoomAlerts } from '../push-hooks';
 import { leaveSheetHistory } from '../sheet-history';
 import {
@@ -61,7 +61,7 @@ import { useQuickStore } from '../stores/useQuickStore';
 import { showToast, toasts } from '../toasts';
 import { AccountSheet } from './AccountSheet';
 import { InstallGuide } from './InstallGuide';
-import { BulkToggle, PushButton, PushSheet, pushUnavailable } from './PushSheet';
+import { BulkToggle, PushSheet, pushUnavailable } from './PushSheet';
 import { restoreRoom, restoreRooms } from './RemovedRoomsSheet';
 
 /** 닉네임이 '나' 그대로면 '나' 를 두 번 적지 않는다. */
@@ -123,6 +123,7 @@ function CreateRoomForm() {
           mine,
         ).catch(() => showToast(ACCOUNT_NOT_SAVED));
       }
+      ringNewRoom(plan.value.roomId, plan.value.hostKey);
       // 만드는 동안 연 시트의 엔트리가 방 아래에 남지 않게 한다.
       await leaveSheetHistory();
       await navigate(`/room/${plan.value.roomId}`);
@@ -578,7 +579,7 @@ export function HomePage() {
     setAccountOpen(true);
   };
   const alerts = useRoomAlerts(recent);
-  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const navigate = useNavigate();
   const openManual = async (): Promise<void> => {
     setAccountOpen(false);
@@ -599,22 +600,16 @@ export function HomePage() {
               className="h-9 w-auto"
             />
           </h1>
-          <div className="flex min-w-0 items-center gap-3">
-            {/* 이 기기의 알림만 다룬다. 방의 알림을 한꺼번에 바꾸는 것은 '최근 정산 방'의 버튼이 맡는다. */}
-            {alerts.rooms.length > 0 && (
-              <PushButton alerts={alerts} onClick={() => setAlertsOpen(true)} />
-            )}
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              aria-label={signedIn.username === null ? '로그인' : `내 계정 ${signedIn.username}`}
-              className="flex min-h-11 min-w-0 items-center gap-1.5 text-sm font-semibold text-sub"
-              onClick={openAccount}
-            >
-              <CircleUserRound aria-hidden size={20} className="shrink-0" />
-              <span className="truncate">{signedIn.username ?? '로그인'}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={signedIn.username === null ? '로그인' : `내 계정 ${signedIn.username}`}
+            className="flex min-h-11 min-w-0 items-center gap-1.5 text-sm font-semibold text-sub"
+            onClick={openAccount}
+          >
+            <CircleUserRound aria-hidden size={20} className="shrink-0" />
+            <span className="truncate">{signedIn.username ?? '로그인'}</span>
+          </button>
         </div>
         <p className="mt-2 text-sm text-sub">모임·여행 정산을 가볍게</p>
       </header>
@@ -648,10 +643,12 @@ export function HomePage() {
         )}
       </div>
       <PasteLink />
-      <RecentRoomList list={recent} alerts={alerts} onGuide={() => setAlertsOpen(true)} />
+      <RecentRoomList list={recent} alerts={alerts} onGuide={() => setGuideOpen(true)} />
       <InstallGuide />
       {resuming && <ResumeQuickSheet onClose={() => setResuming(false)} />}
-      {alertsOpen && <PushSheet alerts={alerts} onClose={() => setAlertsOpen(false)} />}
+      {guideOpen && (
+        <PushSheet permission={alerts.permission} onClose={() => setGuideOpen(false)} />
+      )}
       {accountOpen && (
         <AccountSheet
           account={signedIn}

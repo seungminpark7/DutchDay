@@ -3,7 +3,7 @@
  * 서버의 저장과 발송은 src/worker/__tests__/push.test.ts 가 확인한다.
  */
 import { chromium, expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   createRoom,
   expectCleanLayout,
@@ -12,12 +12,15 @@ import {
   newPhone,
   openSettings,
   sheetsSettled,
+  signSheet,
   storageDump,
   watchErrors,
 } from './helpers';
 
 const GUIDE = '홈 화면에 앱을 추가하면 승인 요청 알림을 받을 수 있어요.';
 const PUBLIC_KEY = `B${'A'.repeat(86)}`;
+const IPHONE =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const ENDPOINT = 'https://push.example.com/send/e2e-device';
 
 const section = (page: Page) => page.getByRole('region', { name: '승인 요청 알림' });
@@ -108,9 +111,9 @@ const fakeBrowserPush = (page: Page, answer: NotificationPermission) =>
     { answer, endpoint: ENDPOINT },
   );
 
-const entry = (page: Page) => page.getByRole('button', { name: /^이 기기 알림 설정/ });
 const card = (page: Page) => page.getByRole('link', { name: /제주 여행/ });
 const bell = (page: Page) => page.getByRole('button', { name: /^제주 여행.* 알림$/ });
+/** 홈의 해결 방법 시트. */
 const alertsSheet = (page: Page) => page.getByRole('dialog', { name: '이 기기 알림 설정' });
 
 /** 벨과 지우기가 카드 오른쪽 끝에 붙어 있되 잘못 누르지 않게 떨어져 있고, 둘 다 손가락으로 누를 만한지. */
@@ -173,7 +176,7 @@ async function leaveRoom(page: Page): Promise<void> {
   await expect(settings).toBeHidden();
   await sheetsSettled(page);
   await page.getByLabel('홈으로').click();
-  await expect(card(page)).toBeVisible();
+  await expect(card(page).first()).toBeVisible();
 }
 
 /** 응답을 바꾸기 전에 만든 방을 새로 읽고 설정을 연다. */
@@ -275,13 +278,11 @@ test('방에서 켜고 돌아오면 벨이 켜져 있고, 벨을 한 번 눌러 
 
   await leaveRoom(page);
   await expect(bell(page)).toHaveAttribute('aria-pressed', 'true');
-  await expect(entry(page)).toHaveText('켜짐');
   await expectBellApart(page);
   await expectCleanLayout(page, '홈의 알림 켜짐');
 
   await bell(page).click();
   await expect(bell(page)).toHaveAttribute('aria-pressed', 'false');
-  await expect(entry(page)).toHaveText('꺼짐');
   await bell(page).click();
   await expect(bell(page)).toHaveAttribute('aria-pressed', 'true');
   // 벨은 방으로 들어가지도 모달을 열지도 않는다.
@@ -299,49 +300,150 @@ test('방에서 켜고 돌아오면 벨이 켜져 있고, 벨을 한 번 눌러 
   expect(errors).toEqual([]);
 });
 
-test('헤더의 알림 버튼은 이 기기의 알림만 허용하고 끈다', async ({ page }) => {
+/** 내 설정은 로그인해야 보인다. 새 계정을 만들고 아이디를 돌려준다. 홈에 있어야 한다. */
+async function signUp(page: Page): Promise<string> {
+  const username = `p${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(0, 20);
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+  const sign = signSheet(page);
+  await sign.getByRole('button', { name: '새 계정', exact: true }).click();
+  await sign.getByLabel('아이디').fill(username);
+  await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
+  await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
+  await sign.getByRole('button', { name: '새 계정 만들기' }).click();
+  const panel = page.getByRole('region', { name: '복구 코드' });
+  await panel.getByRole('checkbox', { name: '보관했어요' }).check();
+  await panel.getByRole('button', { name: '완료' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await sheetsSettled(page);
+  return username;
+}
+
+/** 홈에서 새 방 기본 설정을 연다. */
+async function openDefaults(page: Page, username: string) {
+  await page.getByRole('button', { name: `내 계정 ${username}` }).click();
+  await page.getByRole('button', { name: '새 방 기본 설정' }).click();
+  const sheet = page.getByRole('dialog', { name: '새 방 기본 설정' });
+  await expect(sheet).toBeVisible();
+  return sheet;
+}
+const deviceSwitch = (sheet: Locator) =>
+  sheet.getByRole('switch', { name: /^이 기기에서 알림 받기/ });
+
+test('홈 위쪽에는 계정 버튼만 있다. 새 방 기본 설정에서 켜면 새 방의 알림이 바로 켜진다', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
   await fakeBrowserPush(page, 'granted');
-  const first = await createRoom(page);
-  const second = await createRoom(page);
+  const old = await createRoom(page);
   const calls = await enableServer(page);
   await page.goto('/');
-  await expect(bell(page)).toHaveCount(2);
-  await expect(entry(page)).toHaveText('미설정');
+  await expect(bell(page)).toHaveAttribute('aria-pressed', 'false');
+  const header = page.locator('main > header').getByRole('button');
+  await expect(header).toHaveText(['로그인']);
+  const username = await signUp(page);
+  await expect(header).toHaveText([username]);
 
-  await entry(page).click();
-  const sheet = alertsSheet(page);
-  await expect(sheet).toContainText('이 기기는 아직 알림을 허용하지 않았어요.');
-  await expect(sheet).not.toContainText('전체');
-  await expectCleanLayout(page, '이 기기 알림 · 미설정');
-  await sheet.getByRole('button', { name: '알림 허용' }).click();
-  await expect(sheet).toContainText('이 기기는 알림을 받을 수 있어요.');
-  await expectCleanLayout(page, '이 기기 알림 · 허용만 함');
-  // 허용만 했을 뿐 방의 알림은 켜지 않는다.
+  let sheet = await openDefaults(page, username);
+  await expect(deviceSwitch(sheet)).toHaveAttribute('aria-checked', 'false');
+  // 처음이면 브라우저가 묻고, 허용하면 켜진다. 이미 만든 방은 그대로다.
+  await deviceSwitch(sheet).click();
+  await expect(deviceSwitch(sheet)).toHaveAttribute('aria-checked', 'true');
+  await expectSwitchesApart(sheet);
+  await deviceSwitch(sheet).scrollIntoViewIfNeeded();
+  await expectCleanLayout(page, '새 방 기본 설정 · 이 기기 알림 켜짐');
   expect(calls).toEqual([]);
-  await sheet.getByRole('button', { name: '닫기' }).click();
-  await expect(sheet).toBeHidden();
-  await sheetsSettled(page);
-  await expect(entry(page)).toHaveText('꺼짐');
+  await page.reload();
+  await expect(bell(page)).toHaveAttribute('aria-pressed', 'false');
 
-  for (const index of [0, 1]) {
-    await bell(page).nth(index).click();
-    await expect(bell(page).nth(index)).toHaveAttribute('aria-pressed', 'true');
-  }
-  await expect(entry(page)).toHaveText('켜짐');
-  await entry(page).click();
-  await expect(sheet).toContainText('이 기기에서 알림을 받고 있어요.');
-  await expect(sheet).not.toContainText('전체');
-  await expectCleanLayout(page, '이 기기 알림 · 켜짐');
-  await sheet.getByRole('button', { name: '이 기기 알림 끄기' }).click();
-  await expect(sheet).toBeHidden();
-  await expect(entry(page)).toHaveText('꺼짐');
-  for (const index of [0, 1]) {
-    await expect(bell(page).nth(index)).toHaveAttribute('aria-pressed', 'false');
-  }
-  const keysOf = (method: string) =>
-    calls.filter((call) => call.method === method).map(({ hostKey }) => hostKey);
-  expect(keysOf('POST').sort()).toEqual([first.hostKey, second.hostKey].sort());
-  expect(keysOf('DELETE').sort()).toEqual([first.hostKey, second.hostKey].sort());
+  // 홈의 '방 만들기'.
+  const made = await createRoom(page);
+  await expect
+    .poll(() => calls.map(({ method, hostKey }) => [method, hostKey]))
+    .toEqual([['POST', made.hostKey]]);
+  await openSettings(page);
+  await expect(toggle(page)).toHaveAttribute('aria-checked', 'true');
+  await leaveRoom(page);
+  await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect(bell(page).nth(1)).toHaveAttribute('aria-pressed', 'false');
+
+  // 빠른 정산의 '공유 방으로 저장'.
+  await page.goto('/#/quick');
+  await page.getByRole('button', { name: '바로 시작' }).click();
+  await page.getByRole('button', { name: '공유 방으로 저장' }).click();
+  await expect(page.getByRole('tablist')).toBeVisible();
+  await expect.poll(() => calls.length).toBe(2);
+  expect(calls[1]?.method).toBe('POST');
+  expect([old.hostKey, made.hostKey]).not.toContain(calls[1]?.hostKey);
+
+  // 끄면 앞으로 만드는 방만 켜지 않는다. 켜 둔 방은 그대로다.
+  await page.goto('/');
+  await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'true');
+  sheet = await openDefaults(page, username);
+  await deviceSwitch(sheet).click();
+  await expect(deviceSwitch(sheet)).toHaveAttribute('aria-checked', 'false');
+  await createRoom(page);
+  await page.goto('/');
+  await expect(bell(page)).toHaveCount(3);
+  await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'false');
+  await expect(bell(page).nth(1)).toHaveAttribute('aria-pressed', 'true');
+  expect(calls).toHaveLength(2);
+  expect(errors).toEqual([]);
+});
+
+test('새 방 기본 설정: 차단하거나 아이폰 Safari 면 켜지 않고 토글 아래에 해결 방법을 보인다', async ({
+  page,
+  browser,
+}) => {
+  await fakeBrowserPush(page, 'denied');
+  await page.goto('/');
+  let sheet = await openDefaults(page, await signUp(page));
+  const guide = (from: Locator) => from.getByRole('region', { name: '알림 안내' });
+  await expect(guide(sheet)).toHaveCount(0);
+  await deviceSwitch(sheet).click();
+  await expect(guide(sheet)).toContainText('브라우저 설정에서');
+  await expect(deviceSwitch(sheet)).toHaveAttribute('aria-checked', 'false');
+  await expectCleanLayout(page, '새 방 기본 설정 · 알림 차단됨');
+  const above = await deviceSwitch(sheet).boundingBox();
+  const below = await guide(sheet).boundingBox();
+  if (!above || !below) throw new Error('guide');
+  expect(below.y - (above.y + above.height)).toBeGreaterThanOrEqual(0);
+  expect(below.y - (above.y + above.height)).toBeLessThan(32);
+
+  const context = await browser.newContext({ userAgent: IPHONE });
+  const iphone = await context.newPage();
+  await iphone.addInitScript(() => {
+    Reflect.deleteProperty(window, 'PushManager');
+  });
+  await iphone.goto('/');
+  sheet = await openDefaults(iphone, await signUp(iphone));
+  await deviceSwitch(sheet).click();
+  await expect(guide(sheet)).toContainText('홈 화면에 추가한 앱으로 열어야');
+  await expect(deviceSwitch(sheet)).toHaveAttribute('aria-checked', 'false');
+  await context.close();
+});
+
+test('새 방의 알림을 켜지 못해도 방으로 들어가고, 켜 둔 뒤 차단하면 꺼져 보인다', async ({
+  page,
+}) => {
+  await fakeBrowserPush(page, 'granted');
+  await enableServer(page);
+  await page.goto('/');
+  const username = await signUp(page);
+  const first = deviceSwitch(await openDefaults(page, username));
+  await first.click();
+  await expect(first).toHaveAttribute('aria-checked', 'true');
+  await page.route('**/push-subscriptions', (route) => route.abort());
+  // 방 화면이 열리는 것은 createRoom 이 확인한다.
+  await createRoom(page);
+  await expect(page.getByText(/^이 방의 알림을 켜지 못했어요\./)).toBeVisible();
+
+  await page.evaluate(() => {
+    localStorage.setItem('e2e-push', JSON.stringify({ permission: 'denied' }));
+  });
+  await page.goto('/');
+  const sheet = await openDefaults(page, username);
+  await expect(deviceSwitch(sheet)).toHaveAttribute('aria-checked', 'false');
+  await expect(sheet.getByRole('region', { name: '알림 안내' })).toContainText('브라우저 설정에서');
 });
 
 test('최근 정산 방 제목 줄에서 전체 방의 알림을 켜고 끈다', async ({ page }) => {
@@ -355,15 +457,12 @@ test('최근 정산 방 제목 줄에서 전체 방의 알림을 켜고 끈다',
   const bulk = page.getByRole('button', { name: /^전체 (켜기|끄기), 총무인 방의 알림$/ });
 
   // 기기 알림이 미설정이어도 시트를 거치지 않고, 켜면서 묻는다.
-  await expect(entry(page)).toHaveText('미설정');
   await expect(bulk).toHaveText('전체 켜기');
   await bulk.click();
   await expect(bulk).toHaveText('전체 끄기');
-  await expect(entry(page)).toHaveText('켜짐');
 
   await bulk.click();
   await expect(bulk).toHaveText('전체 켜기');
-  await expect(entry(page)).toHaveText('꺼짐');
   await bulk.click();
   await expect(bulk).toHaveText('전체 끄기');
   await expect(bell(page).nth(0)).toHaveAttribute('aria-pressed', 'true');
@@ -412,16 +511,13 @@ test('서버가 알림을 끄면 켜 두었던 방에도 벨을 그리지 않는
   await page.unrouteAll({ behavior: 'wait' });
   await page.reload();
   await expect(card(page)).toBeVisible();
-  await entry(page).click();
-  await expect(alertsSheet(page)).toContainText('지금은 서버에서 알림을 쓸 수 없어요.');
-  await expect(alertsSheet(page).getByRole('button', { name: /전체/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /^전체 켜기/ }).click();
+  await expect(page.getByText('지금은 서버에서 알림을 쓸 수 없어요.')).toBeVisible();
+  await expect(alertsSheet(page)).toHaveCount(0);
   await expect(bell(page)).toHaveCount(0);
 });
 
-test('참여자에게는 버튼도 벨도 없고, 긴 방 이름에도 카드가 깨지지 않는다', async ({
-  page,
-  browser,
-}) => {
+test('참여자에게는 벨이 없고, 긴 방 이름에도 카드가 깨지지 않는다', async ({ page, browser }) => {
   await fakeBrowserPush(page, 'granted');
   const room = await createRoom(page);
   await enableServer(page);
@@ -462,12 +558,14 @@ test('참여자에게는 버튼도 벨도 없고, 긴 방 이름에도 카드가
   await joinRoom(amy, room, '민수');
   await amy.goto('/');
   await expect(card(amy)).toBeVisible();
-  await expect(entry(amy)).toHaveCount(0);
   await expect(bell(amy)).toHaveCount(0);
   await context.close();
 });
 
-test('차단했거나 아이폰 Safari 면 벨을 누를 때 해결 방법을 알린다', async ({ page, browser }) => {
+test('차단했거나 아이폰 Safari 면 벨과 전체 켜기를 누를 때 해결 방법을 알린다', async ({
+  page,
+  browser,
+}) => {
   await fakeBrowserPush(page, 'denied');
   await createRoom(page);
   const calls = await enableServer(page);
@@ -478,17 +576,20 @@ test('차단했거나 아이폰 Safari 면 벨을 누를 때 해결 방법을 �
   await alertsSheet(page).getByRole('button', { name: '닫기' }).click();
   await expect(alertsSheet(page)).toBeHidden();
   await sheetsSettled(page);
-  await expect(entry(page)).toHaveText('차단됨');
   await bell(page).click();
   await expect(alertsSheet(page)).toContainText('브라우저 설정에서');
   await expectCleanLayout(page, '홈의 알림 차단');
+  await alertsSheet(page).getByRole('button', { name: '닫기' }).click();
+  await expect(alertsSheet(page)).toBeHidden();
+  await sheetsSettled(page);
+  await page.getByRole('button', { name: /^전체 켜기/ }).click();
+  await expect(alertsSheet(page)).toContainText('브라우저 설정에서');
   expect(calls).toEqual([]);
 
   // 방을 만든 저장소를 아이폰 Safari 로 옮긴 것처럼 연다.
   const context = await browser.newContext({
     storageState: await page.context().storageState(),
-    userAgent:
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    userAgent: IPHONE,
   });
   const iphone = await context.newPage();
   await iphone.addInitScript(() => {
@@ -496,10 +597,14 @@ test('차단했거나 아이폰 Safari 면 벨을 누를 때 해결 방법을 �
   });
   await enableServer(iphone);
   await iphone.goto('/');
-  await expect(entry(iphone)).toHaveText('미지원');
   await bell(iphone).click();
   await expect(alertsSheet(iphone)).toContainText('홈 화면에 추가한 앱으로 열어야');
   await expectCleanLayout(iphone, '아이폰 알림 안내');
+  await alertsSheet(iphone).getByRole('button', { name: '닫기' }).click();
+  await expect(alertsSheet(iphone)).toBeHidden();
+  await sheetsSettled(iphone);
+  await iphone.getByRole('button', { name: /^전체 켜기/ }).click();
+  await expect(alertsSheet(iphone)).toContainText('홈 화면에 추가한 앱으로 열어야');
   await context.close();
 });
 
