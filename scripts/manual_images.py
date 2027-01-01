@@ -68,6 +68,14 @@ PICTURES = {
     "Phone screenshot invite": "invite",
     "Phone screenshot receive": "receive",
     "Phone screenshot room-links": "room-links",
+    "Phone screenshot recent-rooms": "recent-rooms",
+    "Phone screenshot notifications": "notifications",
+    "Phone screenshot merge-local": "merge-local",
+    "Phone screenshot quick-save": "quick-save",
+    "Phone screenshot host-link": "host-link",
+    "Phone screenshot input-order": "input-order",
+    "Phone screenshot foreign": "foreign",
+    "Phone screenshot handover": "handover",
 }
 
 
@@ -80,6 +88,11 @@ def import_captures() -> None:
         with Image.open(CAPTURES / f"{name}.png") as png:
             image = png.convert("RGB")
         check_size(name, image)
+        kept = MANUAL / f"{name}.webp"
+        if kept.exists():
+            with Image.open(kept) as before:
+                if ImageChops.difference(before.convert("RGB"), image).getbbox() is None:
+                    continue  # 그대로인 화면은 파일도 건드리지 않는다.
         image.save(MANUAL / f"{name}.webp", lossless=True, quality=100, method=6)
     lines = [
         f"  {json.dumps(name)}: [\n"
@@ -165,6 +178,13 @@ def place_marks(slide_number: int, shapes: dict, picture, boxes: list[list[int]]
         middle = (top + bottom) // 2
         mark.left, mark.top = Emu(left), Emu(top)
         mark.width, mark.height = Emu(right - left), Emu(bottom - top)
+        if badge.top + badge.height <= picture.top:
+            # 좌우 어느 쪽에서 이어도 다른 글자를 지나는 자리는 번호를 휴대폰 위에 둔다.
+            center = (left + right) // 2
+            badge.left = Emu(center - badge.width // 2)
+            leader.left, leader.top = Emu(center), Emu(badge.top + badge.height)
+            leader.width, leader.height = Emu(0), Emu(top - badge.top - badge.height)
+            continue
         badge.top = Emu(middle - badge.height // 2)
         on_left = badge.left < picture.left
         start = badge.left + badge.width if on_left else right

@@ -12,6 +12,8 @@ function textsOf(path: string, source: string): string[] {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, kind);
   const texts: string[] = [];
   const visit = (node: ts.Node): void => {
+    // 매뉴얼의 검색어는 찾을 때만 쓰고 화면에 나오지 않는다.
+    if (ts.isPropertyAssignment(node) && node.name.getText(file) === 'keywords') return;
     if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isJsxText(node)) {
       texts.push(node.text);
     }
@@ -52,14 +54,16 @@ it('화면과 응답의 글자에 옛 이름(Gemini API)이 남아 있지 않다
 });
 
 it('화면과 응답의 글자에 특정 메신저의 이름이 없다', () => {
-  // 매뉴얼은 원본 PPTX 와 함께 한 번에 맞춘다(docs/ROADMAP.md).
-  const screens = paths.filter((path) => path !== 'data/manual.ts');
-  expect(screens).toContain('app/pages/room/SettingsSheet.tsx');
+  expect(paths).toContain('app/pages/room/SettingsSheet.tsx');
+  expect(paths).toContain('data/manual.ts');
   const named = (text: string): boolean => /카톡|카카오톡|나와의 채팅/.test(text);
   expect(textsOf('a.tsx', '/* 카톡 */ const a = <p>카카오톡으로</p>;').filter(named)).toHaveLength(
     1,
   );
-  const found = screens.flatMap((path) =>
+  expect(
+    textsOf('a.ts', "f({ title: '카톡으로', keywords: ['카톡'] });").filter(named),
+  ).toHaveLength(1);
+  const found = paths.flatMap((path) =>
     textsOf(path, readFileSync(`src/${path}`, 'utf8'))
       .filter(named)
       .map((text) => `${path}: ${text.trim()}`),
