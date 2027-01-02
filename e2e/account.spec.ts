@@ -18,6 +18,7 @@ import {
   VERSION_HEADER,
   watchErrors,
   manageMember,
+  confirmRecoveryCode,
 } from './helpers';
 
 const PASSWORD = 'e2e-password';
@@ -60,17 +61,8 @@ async function enter(
   return sheet;
 }
 
-/** 복구 코드를 읽고 보관했다고 확인한다. */
-async function keepCode(sheet: Locator): Promise<string> {
-  const panel = sheet.getByRole('region', { name: '복구 코드' });
-  const code = (await panel.getByText(/^[0-9A-Z]{5}(-[0-9A-Z]+)+$/).textContent()) ?? '';
-  await panel.getByRole('checkbox', { name: '보관했어요' }).check();
-  await panel.getByRole('button', { name: '완료' }).click();
-  return code;
-}
-
 async function join(page: Page, username: string, merge = false): Promise<string> {
-  const code = await keepCode(await enter(page, username, { joining: true, merge }));
+  const code = await confirmRecoveryCode(await enter(page, username, { joining: true, merge }));
   await expect(accountSheet(page)).toHaveCount(0);
   await expect(mine(page, username)).toBeVisible();
   return code;
@@ -310,8 +302,8 @@ test('복구 코드: 확인 전에는 닫히지 않고, 다시 정하면 모든 
   await expect(panel.getByRole('button', { name: '완료' })).toBeDisabled();
   await sheet.getByRole('button', { name: '닫기', exact: true }).click();
   await phone.page.keyboard.press('Escape');
-  await expect(panel.getByRole('alert')).toContainText('먼저 복구 코드를 보관하고');
-  const code = await keepCode(sheet);
+  await expect(panel.getByRole('alert')).toContainText('아직 확인하지 않았어요');
+  const code = await confirmRecoveryCode(sheet);
   await expect(mine(phone.page, username)).toBeVisible();
   // 한 번 닫으면 다시 볼 수 없고 기기에도 남지 않는다.
   expect(await storageDump(phone.page)).not.toContain(code.replaceAll('-', '').slice(0, 10));
@@ -330,7 +322,7 @@ test('복구 코드: 확인 전에는 닫히지 않고, 다시 정하면 모든 
   await expect(form.getByRole('alert')).toContainText('맞지 않아요');
   // 소문자로 띄어 적어도 받는다.
   await reset(code.toLowerCase().replaceAll('-', ' '));
-  const next = await keepCode(form);
+  const next = await confirmRecoveryCode(form);
   expect(next).not.toBe(code);
   await expect(form.getByText('새 비밀번호로 로그인해 주세요.')).toBeVisible();
   await expect(form.getByLabel('아이디')).toHaveValue(username);
@@ -466,7 +458,7 @@ test('다른 기기 모두 로그아웃, 복구 코드 다시 만들기, 계정 
   await expect(renew.getByRole('alert')).toContainText('비밀번호');
   await renew.getByLabel('비밀번호 다시 입력', { exact: true }).fill(PASSWORD);
   await renew.getByRole('button', { name: '새로 만들기' }).click();
-  expect(await keepCode(sheet)).not.toBe(first);
+  expect(await confirmRecoveryCode(sheet)).not.toBe(first);
 
   await sheet.getByRole('button', { name: '계정 삭제' }).click();
   const remove = sheet.getByRole('alertdialog', { name: '계정을 삭제할까요?' });

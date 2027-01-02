@@ -11,6 +11,7 @@ import {
   openTab,
   watchErrors,
   signSheet,
+  confirmRecoveryCode,
 } from './helpers';
 
 test.use({ viewport: { width: 390, height: 844 } });
@@ -258,9 +259,7 @@ test('29명 방: 송금 순서, 전달 메시지 토글 한곳, 새 방 기본 �
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
   await sign.getByRole('button', { name: '새 계정 만들기' }).click();
-  const code = page.getByRole('region', { name: '복구 코드' });
-  await code.getByRole('checkbox', { name: '보관했어요' }).check();
-  await code.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(page);
 
   // 1. 새 방 기본 설정에서 끈다.
   const openDefaults = async () => {

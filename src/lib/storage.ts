@@ -1,6 +1,6 @@
 /**
  * localStorage 에는 최근 방 목록과 지운 방 보관함, 빠른 정산 임시 저장, 작성 중 폼, 진행 중인 키 재발급과
- * 총무 넘기기(handover.ts), 영수증 인식 사용 코드, 승인 요청 알림을 켠 방의 표시와 새 방의 알림을 켤지(push-marks.ts), 계정에 아직 못 보낸 변경의 표시, 새 방 기본 설정, 로그인하지 않은 사용자가
+ * 총무 넘기기(handover.ts), 영수증 인식 사용 코드, 승인 요청 알림을 켠 방의 표시와 새 방의 알림을 켤지(push-marks.ts), 계정에 아직 못 보낸 변경의 표시, 복구 코드를 확인하지 않은 계정의 아이디(recovery-check.ts), 새 방 기본 설정, 로그인하지 않은 사용자가
  * 저장한 계좌·자주 쓰는 참여자·Gemini API 키, '같은 금액 묶어 보기'의 마지막 선택만 둔다. 서버 응답은 저장하지 않으며, 글자 값은 계좌번호 꼴을 가린 뒤 쓴다.
  * 계좌번호를 가리지 않는 것은 사용자가 직접 저장한 savedAccount 하나뿐이다(saved-account.ts).
  */
@@ -101,6 +101,8 @@ export const STORAGE_KEYS = {
   /** 로그인 전용이 되기 전에 키를 적던 곳. 남아 있으면 지우기만 한다. */
   geminiKey: 'dutchday:gemini-key:v1',
   accountSync: 'dutchday:account-sync:v1',
+  /** 새 복구 코드의 마지막 묶음을 확인하지 않은 아이디. 코드는 적지 않는다(recovery-check.ts). */
+  recoveryUnconfirmed: 'dutchday:recovery-unconfirmed:v1',
   /** 연결 없이 이 기기를 지웠다. 연결되면 서버의 세션을 끝낸다. */
   pendingSignOut: 'dutchday:pending-sign-out:v1',
   /** sessionStorage 전용: 아직 확인하지 않은 링크의 키. */

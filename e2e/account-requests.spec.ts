@@ -19,6 +19,7 @@ import {
   VERSION_HEADER,
   watchErrors,
   signSheet,
+  confirmRecoveryCode,
 } from './helpers';
 import type { Room } from './helpers';
 
@@ -74,9 +75,7 @@ async function saveInAccount(page: Page, username: string): Promise<void> {
   await sign.getByLabel('비밀번호', { exact: true }).fill('e2e-password');
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill('e2e-password');
   await sign.getByRole('button', { name: '새 계정 만들기' }).click();
-  const code = page.getByRole('region', { name: '복구 코드' });
-  await code.getByRole('checkbox', { name: '보관했어요' }).check();
-  await code.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(page);
   await page.getByRole('button', { name: `내 계정 ${username}` }).click();
   await page.getByRole('button', { name: '내 계좌 · 카카오페이' }).click();
   const accounts = page.getByRole('dialog', { name: '내 계좌 · 카카오페이' });

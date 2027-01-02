@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  checkRecoveryTail,
   formatRecoveryCode,
   isNewUsername,
   newPasswordProblem,
@@ -54,5 +55,22 @@ describe('복구 코드', () => {
     for (const wrong of ['', CODE.slice(1), `${CODE}0`, `U${CODE.slice(1)}`, '한글'.repeat(13)]) {
       expect(normalizeRecoveryCode(wrong)).toBeNull();
     }
+  });
+
+  it('마지막 묶음은 소문자, 빈칸, 줄표를 섞어 적어도 맞고, 덜 적은 것은 틀렸다고 하지 않는다', () => {
+    const shown = formatRecoveryCode(CODE);
+    for (const typed of ['MNPQRS', 'mnpqrs', '  mnpqrs ', '-MNPQRS', 'mnp-qrs', 'ＭＮＰＱＲＳ']) {
+      expect(checkRecoveryTail(shown, typed)).toBe('match');
+    }
+    // 헷갈리는 글자는 코드를 다시 넣을 때와 같게 읽는다.
+    expect(checkRecoveryTail('AAAAA-BBB011', 'bbbolI')).toBe('match');
+    for (const typed of ['', ' - ', 'MNPQR', 'PQRS']) {
+      expect(checkRecoveryTail(shown, typed)).toBe('short');
+    }
+    // 첫 묶음이나 코드 전체로는 확인되지 않는다.
+    for (const typed of ['MNPQRT', '012345', 'MNPQRS0', shown]) {
+      expect(checkRecoveryTail(shown, typed)).toBe('wrong');
+    }
+    expect(checkRecoveryTail('', '')).toBe('short');
   });
 });

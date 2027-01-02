@@ -15,6 +15,7 @@ import {
   VERSION_HEADER,
   watchErrors,
   signSheet,
+  confirmRecoveryCode,
 } from './helpers';
 
 test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 새 방과 빠른 정산에 적용된다', async ({
@@ -30,9 +31,7 @@ test('내 설정: 계좌·참여자를 관리하고, 새 방 기본 설정이 �
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
   await sign.getByRole('button', { name: '새 계정 만들기' }).click();
-  const panel = page.getByRole('region', { name: '복구 코드' });
-  await panel.getByRole('checkbox', { name: '보관했어요' }).check();
-  await panel.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(page);
 
   const mine = page.getByRole('button', { name: `내 계정 ${username}` });
   await mine.click();
@@ -139,9 +138,7 @@ async function signUp(page: Page, prefix: string): Promise<() => Promise<void>> 
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
   await sign.getByRole('button', { name: '새 계정 만들기' }).click();
-  const panel = page.getByRole('region', { name: '복구 코드' });
-  await panel.getByRole('checkbox', { name: '보관했어요' }).check();
-  await panel.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(page);
   // 시트의 히스토리를 되돌리기 전에 다른 주소를 열면 그 이동이 끊긴다.
   await sheetsSettled(page);
   return async () => {
@@ -263,9 +260,7 @@ test('내 기본 이름: 저장하면 새 방의 총무와 빠른 정산의 첫 
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
   await sign.getByRole('button', { name: '새 계정 만들기' }).click();
-  const panel = page.getByRole('region', { name: '복구 코드' });
-  await panel.getByRole('checkbox', { name: '보관했어요' }).check();
-  await panel.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(page);
   await page.getByRole('button', { name: `내 계정 ${username}` }).click();
   await page.getByRole('button', { name: '새 방 기본 설정' }).click();
   const defaults = page.getByRole('dialog', { name: '새 방 기본 설정' });

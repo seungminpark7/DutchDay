@@ -18,6 +18,7 @@ import {
   sheetsSettled,
   signSheet,
   storedRoom,
+  confirmRecoveryCode,
 } from '../helpers';
 
 const OUT = '.wrangler/manual';
@@ -217,9 +218,7 @@ test('매뉴얼 그림', async ({ page, browser }) => {
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
   await button('새 계정 만들기', sign).click();
-  const code = page.getByRole('region', { name: '복구 코드' });
-  await code.getByRole('checkbox', { name: '보관했어요' }).check();
-  await button('완료', code).click();
+  await confirmRecoveryCode(page);
   await sheetsSettled(page);
 
   // 보관함에 보일 방 두 개.
@@ -653,9 +652,7 @@ test('로그인하지 않은 총무의 그림', async ({ page, browser }) => {
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
   await button('새 계정 만들기', sign).click();
-  const code = page.getByRole('region', { name: '복구 코드' });
-  await code.getByRole('checkbox', { name: '보관했어요' }).check();
-  await button('완료', code).click();
+  await confirmRecoveryCode(page);
   await sheetsSettled(page);
   await button('내 계정 jiyoung2').click();
   const menu = page.getByRole('dialog', { name: 'jiyoung2' });
