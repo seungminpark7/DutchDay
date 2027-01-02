@@ -11,6 +11,7 @@ import {
   storageDump,
   watchErrors,
   signSheet,
+  confirmRecoveryCode,
 } from './helpers';
 
 /** 진짜 키가 아니다. */
@@ -75,9 +76,7 @@ async function joinIn(page: Page, username: string): Promise<void> {
   await sign.getByLabel('비밀번호', { exact: true }).fill(PASSWORD);
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill(PASSWORD);
   await sign.getByRole('button', { name: '새 계정 만들기' }).click();
-  const panel = page.getByRole('region', { name: '복구 코드' });
-  await panel.getByRole('checkbox', { name: '보관했어요' }).check();
-  await panel.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(page);
 }
 
 async function signUp(page: Page): Promise<string> {

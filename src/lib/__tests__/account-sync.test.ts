@@ -177,7 +177,7 @@ function device(server: Server, clock = { now: 1000 }) {
     holdCookie: () => void (stale = signedIn),
     showCookie: () => void (stale = null),
     /** 앱을 닫았다가 다시 연다. */
-    reopen: () => void open(),
+    reopen: () => open(),
     sync,
     clock,
     accounts: () => savedAccounts.getSnapshot().value.map(({ holder }) => holder),
@@ -674,6 +674,79 @@ describe('계정 동기화', () => {
     await phone.sync.signIn('jiyoung', PASSWORD, false);
     expect(await phone.sync.renewRecoveryCode(PASSWORD)).toBe('CODE-3');
     expect(phone.sync.getSnapshot().hasRecoveryCode).toBe(true);
+  });
+
+  it('새 복구 코드는 확인할 때까지 표시가 남고, 다시 열어도 이어진다. 코드는 적지 않는다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    const pending = () => phone.sync.getSnapshot().recoveryUnconfirmed;
+    expect(pending()).toBe(false);
+    await phone.sync.signUp('jiyoung', PASSWORD, false);
+    await settled();
+    expect(pending()).toBe(true);
+    expect(phone.backend.getItem(STORAGE_KEYS.recoveryUnconfirmed)).toBe('"jiyoung"');
+    expect(phone.reopen().getSnapshot().recoveryUnconfirmed).toBe(true);
+    // 다른 계정의 확인으로는 지우지 않는다.
+    phone.sync.confirmRecoveryCode('minsu');
+    expect(pending()).toBe(true);
+    const listener = vi.fn();
+    phone.sync.subscribe(listener);
+    phone.sync.confirmRecoveryCode('jiyoung');
+    expect(pending()).toBe(false);
+    expect(listener).toHaveBeenCalled();
+    expect(phone.backend.getItem(STORAGE_KEYS.recoveryUnconfirmed)).toBeNull();
+
+    await phone.sync.renewRecoveryCode(PASSWORD);
+    expect(pending()).toBe(true);
+    expect(phone.backend.dump()).not.toContain('CODE');
+    phone.sync.confirmRecoveryCode('jiyoung');
+    // 비밀번호가 틀려 새 코드를 받지 못했으면 표시하지 않는다.
+    server.failure = new ApiError(403, 'PASSWORD_WRONG', '');
+    await expect(phone.sync.renewRecoveryCode('wrong')).rejects.toThrow();
+    expect(pending()).toBe(false);
+  });
+
+  it('비밀번호를 다시 정하고 코드를 확인하지 않았으면 그 계정으로 로그인한 뒤 알린다', async () => {
+    const server = new Server();
+    const phone = device(server);
+    await phone.sync.recover('jiyoung', 'CODE-1', PASSWORD);
+    expect(phone.sync.getSnapshot().recoveryUnconfirmed).toBe(false);
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    expect(phone.sync.getSnapshot().recoveryUnconfirmed).toBe(true);
+  });
+
+  it('확인하지 않은 표시는 로그아웃, 계정 삭제, 다른 계정의 로그인에서 지운다', async () => {
+    const left = (phone: ReturnType<typeof device>) =>
+      phone.backend.getItem(STORAGE_KEYS.recoveryUnconfirmed);
+    const leave = [
+      (phone: ReturnType<typeof device>) => phone.sync.signOut({ forget: false }),
+      (phone: ReturnType<typeof device>) => phone.sync.signOut({ forget: true }),
+      (phone: ReturnType<typeof device>) => phone.sync.deleteAccount(PASSWORD),
+      (phone: ReturnType<typeof device>) => Promise.resolve(phone.sync.forgetDevice()),
+    ];
+    for (const out of leave) {
+      const phone = device(new Server());
+      await phone.sync.signUp('jiyoung', PASSWORD, false);
+      await out(phone);
+      expect(left(phone)).toBeNull();
+      expect(phone.sync.getSnapshot().recoveryUnconfirmed).toBe(false);
+    }
+
+    // 로그인이 만료된 뒤: 같은 계정이면 이어서 알리고, 다른 계정이면 지운다.
+    const phone = device(new Server());
+    await phone.sync.signUp('jiyoung', PASSWORD, false);
+    phone.expire();
+    phone.sync.refresh();
+    expect(phone.sync.getSnapshot().recoveryUnconfirmed).toBe(false);
+    expect(left(phone)).not.toBeNull();
+    const other = device(new Server());
+    await other.sync.signUp('minsu', PASSWORD, false);
+    other.expire();
+    await other.sync.signIn('jiyoung', PASSWORD, false);
+    expect(other.sync.getSnapshot().recoveryUnconfirmed).toBe(false);
+    expect(left(other)).toBeNull();
+    await phone.sync.signIn('jiyoung', PASSWORD, false);
+    expect(phone.sync.getSnapshot().recoveryUnconfirmed).toBe(true);
   });
 
   it('계정을 지워도 이 기기의 목록은 남고, 계정에서 받은 계좌는 잊는다', async () => {

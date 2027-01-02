@@ -17,6 +17,7 @@ import { hasLocalGrouping, loadGrouping } from './group-preference';
 import { isToken } from './ids';
 import { mergePeople, remotePeople } from './people';
 import type { PeopleStore } from './people';
+import { createRecoveryCheck } from './recovery-check';
 import {
   deviceOnly,
   fromSynced,
@@ -82,6 +83,8 @@ export interface AccountSnapshot {
   readonly syncedAt: number | null;
   /** 아직 모르면 null. */
   readonly hasRecoveryCode: boolean | null;
+  /** 이 기기에서 받은 새 복구 코드의 마지막 묶음을 확인하지 않고 나갔다. */
+  readonly recoveryUnconfirmed: boolean;
   /** 계정에 합치지 않은 방의 수. */
   readonly heldRooms: number;
   /** 계정에 합치지 않은, 이 기기의 지운 방 보관함에 있는 방의 수. */
@@ -146,6 +149,7 @@ export function createAccountSync({
 }: AccountSyncOptions) {
   const listeners = new Set<() => void>();
   const removedRooms = createRemovedRooms(storage, now);
+  const recoveryCheck = createRecoveryCheck(storage);
   /** 시작했거나 기다리는 동기화의 수. */
   let running = 0;
   let wipes = 0;
@@ -209,6 +213,7 @@ export function createAccountSync({
       busy: running > 0,
       syncedAt: state?.syncedAt ?? null,
       hasRecoveryCode: state ? hasRecoveryCode : null,
+      recoveryUnconfirmed: state !== null && recoveryCheck.isPending(state.username),
       heldRooms: held.length > 0 ? rooms.list().filter((r) => held.includes(r.roomId)).length : 0,
       localRemoved: state ? removedRooms.list('local').length : 0,
       localPresets: savedAccounts.hasLocal() || people.hasLocal(),
@@ -266,6 +271,7 @@ export function createAccountSync({
       syncedAt: null,
     };
     storage.write(STORAGE_KEYS.accountSync, state);
+    recoveryCheck.keepOnly(username);
     dropAccountSettings();
     forgetMemory();
     if (merge) removedRooms.moveToAccount();
@@ -752,15 +758,19 @@ export function createAccountSync({
     },
     /** 사용자가 누른 동기화. 실패를 알려 준다. */
     sync: (): Promise<void> => enqueue(() => run(true)),
-    /** 복구 코드를 돌려준다. 다시 볼 수 없으므로 합치기를 기다리지 않고 바로 보여 준다. */
     /** 새 계정 화면의 아이디 중복 확인. 로그인 상태나 저장한 것은 바꾸지 않는다. */
     async checkUsername(username: string): Promise<boolean> {
       return (await api.checkUsername(username)).available;
     },
+    /**
+     * 복구 코드를 돌려준다. 다시 볼 수 없으므로 합치기를 기다리지 않고 바로 보여 준다. 새 코드를 받는 곳은
+     * 모두 확인하지 않았다고 먼저 적고, 확인하면 confirmRecoveryCode 가 지운다.
+     */
     async signUp(username: string, password: string, merge: boolean): Promise<string> {
-      const { recovery_code: code } = await enter(() => api.signUp(username, password), merge);
+      const reply = await enter(() => api.signUp(username, password), merge);
+      recoveryCheck.mark(reply.username);
       background(true);
-      return code;
+      return reply.recovery_code;
     },
     async signIn(username: string, password: string, merge: boolean): Promise<void> {
       await enter(() => api.signIn(username, password), merge);
@@ -769,13 +779,24 @@ export function createAccountSync({
     },
     /** 새 복구 코드를 돌려준다. 이 기기도 로그아웃 상태로 남는다. */
     recover: (username: string, code: string, password: string): Promise<string> =>
-      enqueue(async () => (await api.recoverAccount(username, code, password)).recovery_code),
+      enqueue(async () => {
+        const reply = await api.recoverAccount(username, code, password);
+        recoveryCheck.mark(reply.username);
+        return reply.recovery_code;
+      }),
     renewRecoveryCode: (password: string): Promise<string> =>
       enqueue(async () => {
         const { recovery_code: code } = await api.renewRecoveryCode(password);
         hasRecoveryCode = true;
+        const state = read();
+        if (state) recoveryCheck.mark(state.username);
         return code;
       }),
+    /** 새 복구 코드의 마지막 묶음을 맞게 적었다. */
+    confirmRecoveryCode(username: string): void {
+      recoveryCheck.confirm(username);
+      notify();
+    },
     signOutOthers: (): Promise<void> =>
       enqueue(async () => {
         await api.signOutOthers();
@@ -809,6 +830,7 @@ export function createAccountSync({
           wipes += 1;
           wipe();
         }
+        recoveryCheck.forget();
         end();
       }),
     /**
@@ -829,6 +851,7 @@ export function createAccountSync({
         await api.deleteAccount(password);
         // 계정과 함께 지운다. 보내지 못한 것도 이 기기에 남기지 않는다.
         removedRooms.clearAccount();
+        recoveryCheck.forget();
         end();
       }),
   };

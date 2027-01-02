@@ -79,16 +79,33 @@ export const RECOVERY_LENGTH = 26;
 /** 다섯 글자마다 줄표를 넣는다. */
 export const formatRecoveryCode = (code: string): string => code.replace(/(.{5})(?=.{5})/g, '$1-');
 
-/** 받아 적으며 바뀌기 쉬운 것(소문자, 빈칸, 줄표, O·I·L)을 되돌린다. 모양이 틀리면 null. */
-export function normalizeRecoveryCode(value: string): string | null {
-  const code = value
+/** 받아 적으며 바뀌기 쉬운 것(소문자, 빈칸, 줄표, O·I·L)을 되돌린다. */
+const cleanRecoveryText = (value: string): string =>
+  value
     .normalize('NFKC')
     .toUpperCase()
     .replace(/[\s\p{Pd}]/gu, '')
     .replaceAll('O', '0')
     .replace(/[IL]/g, '1');
+
+/** 모양이 틀리면 null. */
+export function normalizeRecoveryCode(value: string): string | null {
+  const code = cleanRecoveryText(value);
   return code.length === RECOVERY_LENGTH &&
     [...code].every((char) => RECOVERY_ALPHABET.includes(char))
     ? code
     : null;
+}
+
+/** 줄표로 나눈 묶음. 마지막 묶음만 여섯 글자다. */
+export const recoveryGroups = (shown: string): string[] => shown.split('-');
+
+/**
+ * 저장한 코드를 보고 적은 마지막 묶음이 맞는지. short 는 아직 덜 적은 것이라 틀렸다고 알리지 않는다.
+ */
+export function checkRecoveryTail(shown: string, typed: string): 'short' | 'wrong' | 'match' {
+  const tail = cleanRecoveryText(recoveryGroups(shown).at(-1) ?? '');
+  const text = cleanRecoveryText(typed);
+  if (text.length < tail.length || tail === '') return 'short';
+  return text === tail ? 'match' : 'wrong';
 }

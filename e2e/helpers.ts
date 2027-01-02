@@ -10,6 +10,8 @@ export const VERSION_HEADER = { 'X-Client-Version': String(CLIENT_VERSION) };
 
 /** 숫자를 모두 0 으로 쓴 가짜 계좌(AGENTS.md §3). */
 export const FAKE_ACCOUNT = '000-0000-0000-00';
+/** 복구 코드의 마지막 묶음을 적는 칸. */
+export const RECOVERY_TAIL = '저장한 코드의 마지막 6글자';
 export const PAY_LINK = 'https://qr.kakaopay.com/TestLink0000';
 
 /**
@@ -121,6 +123,15 @@ export async function copyMessage(page: Page, opener: Locator): Promise<string> 
 /** 로그인하지 않은 사람의 계정 시트. 제목은 고른 탭('로그인' / '새 계정')을 따라 바뀐다. */
 export const signSheet = (page: Page): Locator =>
   page.getByRole('dialog', { name: /^(로그인|새 계정)$/ });
+
+/** 막 받은 복구 코드의 마지막 묶음을 적어 확인하고 코드를 돌려준다. */
+export async function confirmRecoveryCode(scope: Page | Locator): Promise<string> {
+  const panel = scope.getByRole('region', { name: '복구 코드' });
+  const code = (await panel.getByText(/^[0-9A-Z]{5}(-[0-9A-Z]{5,6}){4}$/).textContent()) ?? '';
+  await panel.getByLabel(RECOVERY_TAIL).fill(code.split('-').at(-1) ?? '');
+  await panel.getByRole('button', { name: '완료' }).click();
+  return code;
+}
 
 export interface Room {
   readonly roomId: string;

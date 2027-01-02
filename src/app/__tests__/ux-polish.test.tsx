@@ -238,7 +238,8 @@ describe('로그인 · 새 계정 시트', () => {
     type('새 비밀번호', 'correct horse');
     type('새 비밀번호 확인', 'correct horse');
     click('비밀번호 다시 정하기');
-    fireEvent.click(await screen.findByRole('checkbox', { name: '보관했어요' }));
+    await screen.findByRole('region', { name: '복구 코드' });
+    type('저장한 코드의 마지막 4글자', 'code');
     click('완료');
     expect(title()).toBe('로그인');
     expect(tab('로그인').getAttribute('aria-pressed')).toBe('true');

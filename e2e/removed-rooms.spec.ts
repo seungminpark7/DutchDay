@@ -12,6 +12,7 @@ import {
   storedRoom,
   VERSION_HEADER,
   watchErrors,
+  confirmRecoveryCode,
 } from './helpers';
 
 test.use({ viewport: { width: 390, height: 844 } });
@@ -29,8 +30,7 @@ async function join(page: Page, username: string): Promise<void> {
   await sheet.getByLabel('비밀번호', { exact: true }).fill(PASSWORD);
   await sheet.getByLabel('비밀번호 확인', { exact: true }).fill(PASSWORD);
   await sheet.getByRole('button', { name: '새 계정 만들기' }).click();
-  await sheet.getByRole('checkbox', { name: '보관했어요' }).check();
-  await sheet.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(sheet);
   await expect(sheet).toHaveCount(0);
   await expect(page.getByRole('button', { name: `내 계정 ${username}` })).toBeVisible();
   await sheetsSettled(page);

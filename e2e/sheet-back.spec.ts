@@ -1,7 +1,7 @@
 /** 시트가 열려 있을 때의 뒤로가기. */
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { createRoom, openSettings } from './helpers';
+import { createRoom, openSettings, confirmRecoveryCode } from './helpers';
 
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true });
 const close = (page: Page, name: string) =>
@@ -57,7 +57,7 @@ test('복구 코드가 막 나타난 순간의 뒤로가기에도 코드가 남�
   });
   await account.getByRole('button', { name: '새 계정 만들기' }).click();
   await page.waitForFunction(() => (window as { wentBack?: boolean }).wentBack === true);
-  await expect(account.getByText("먼저 복구 코드를 보관하고 '보관했어요'를")).toBeVisible();
+  await expect(account.getByText('아직 확인하지 않았어요.')).toBeVisible();
   await expect(account.getByRole('region', { name: '복구 코드' })).toBeVisible();
   await sheetDepth(page).toBe(1);
 });
@@ -76,12 +76,11 @@ test('겹친 시트는 뒤로가기 한 번에 맨 위 하나만 닫힌다', asy
   const code = account.getByRole('region', { name: '복구 코드' });
   await expect(code).toBeVisible();
 
-  // 복구 코드를 보관하기 전에는 뒤로가기로도 닫히지 않는다.
+  // 복구 코드를 확인하기 전에는 뒤로가기로도 닫히지 않는다.
   await page.goBack();
   await expect(code).toBeVisible();
   await sheetDepth(page).toBe(1);
-  await code.getByRole('checkbox', { name: '보관했어요' }).check();
-  await code.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(account);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await sheetDepth(page).toBe(0);
 

@@ -2,7 +2,14 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { createRoom, expectCleanLayout, openSettings, watchErrors, signSheet } from './helpers';
+import {
+  createRoom,
+  expectCleanLayout,
+  openSettings,
+  watchErrors,
+  signSheet,
+  confirmRecoveryCode,
+} from './helpers';
 
 /** 콘솔 오류, CSP 위반, 4xx·5xx 를 모두 모은다. */
 function watchAll(page: Page): string[] {
@@ -101,8 +108,7 @@ test('로그인한 계정 시트에서는 내 설정 아래 지운 방 보관함
   await expect(panel).toBeVisible();
   // 복구 코드를 보관하기 전에는 다른 화면으로 나가는 버튼을 두지 않는다.
   await expect(page.getByRole('button', { name: HELP })).toHaveCount(0);
-  await panel.getByRole('checkbox', { name: '보관했어요' }).check();
-  await panel.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(page);
 
   await page.getByRole('button', { name: `내 계정 ${username}` }).click();
   const sheet = page.getByRole('dialog', { name: username });

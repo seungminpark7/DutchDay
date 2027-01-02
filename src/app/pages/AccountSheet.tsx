@@ -3,9 +3,10 @@
  * 비밀번호와 복구 코드는 컴포넌트 상태에만 둔다.
  */
 import { ChevronRight } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { Fragment, useId, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from 'react';
 import {
+  checkRecoveryTail,
   isNewUsername,
   NEW_PASSWORD_HINT,
   NEW_USERNAME_PROBLEM,
@@ -15,6 +16,7 @@ import {
   normalizeUsername,
   PASSWORD_MIN,
   passwordProblem,
+  recoveryGroups,
   USERNAME_MAX,
   USERNAME_PROBLEM,
 } from '../../lib/account';
@@ -121,7 +123,7 @@ function SignInForm({
   /** 방금 비밀번호를 다시 정한 아이디. */
   recovered: string;
   onForgot: (username: string) => void;
-  onCode: (code: string) => void;
+  onCode: (code: string, username: string) => void;
   onDone: () => void;
 }) {
   const [username, setUsername] = useState(recovered);
@@ -152,7 +154,7 @@ function SignInForm({
       const problem = newPasswordProblem(password, name);
       if (problem) return setError(problem);
       if (password !== again) return setError('비밀번호가 서로 달라요.');
-      void run(async () => onCode(await account.signUp(name, password, merge)));
+      void run(async () => onCode(await account.signUp(name, password, merge), name));
       return;
     }
     if (name === null) return setError(USERNAME_PROBLEM);
@@ -346,21 +348,50 @@ function RecoverForm({
   );
 }
 
-/** 복구 코드는 한 번만 보여 준다. 보관했다고 확인하기 전에는 시트가 닫히지 않는다. */
+/** 묶음 안에서는 줄을 바꾸지 않는다. 좁거나 글자가 큰 화면에서도 글자 하나만 떨어지지 않는다. */
+function RecoveryCode({ code }: { code: string }) {
+  const groups = recoveryGroups(code);
+  return (
+    <p className="rounded-xl bg-page p-3 font-mono text-[15px] font-bold select-all">
+      {groups.map((group, index) => (
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          <span className="whitespace-nowrap">
+            {index < groups.length - 1 ? `${group}-` : group}
+          </span>
+        </Fragment>
+      ))}
+    </p>
+  );
+}
+
+/** 복구 코드는 한 번만 보여 준다. 마지막 묶음을 적어 확인하기 전에는 바로 닫히지 않는다. */
 function RecoveryCodePanel({
   code,
   blocked,
-  confirmed,
-  onConfirm,
+  typed,
+  onType,
   onDone,
+  onLeave,
 }: {
   code: string;
   /** 확인하지 않고 닫으려고 했다. */
   blocked: boolean;
-  confirmed: boolean;
-  onConfirm: (confirmed: boolean) => void;
+  typed: string;
+  onType: (typed: string) => void;
   onDone: () => void;
+  /** 확인하지 않고 나간다. */
+  onLeave: () => void;
 }) {
+  const errorId = useId();
+  const length = recoveryGroups(code).at(-1)?.length ?? 0;
+  const check = checkRecoveryTail(code, typed);
+  const problem =
+    check === 'wrong'
+      ? `저장한 코드의 마지막 ${length}글자와 달라요. 다시 확인해 주세요.`
+      : blocked && check === 'short'
+        ? `아직 확인하지 않았어요. 코드를 저장하고 마지막 ${length}글자를 적어 주세요.`
+        : null;
   return (
     <section aria-label="복구 코드" className="flex flex-col gap-3">
       <p className="font-bold">복구 코드를 보관해 주세요</p>
@@ -368,15 +399,40 @@ function RecoveryCodePanel({
         비밀번호를 잊으면 이 코드로만 다시 정할 수 있어요. 지금 한 번만 보여 드려요. 비밀번호 관리
         앱이나 메모에 적어 두고 다른 사람에게는 보여 주지 마세요.
       </p>
-      <p className="rounded-xl bg-page p-3 font-mono text-lg font-bold select-all">{code}</p>
+      <RecoveryCode code={code} />
       <CopyButton label="복구 코드 복사" text={code} />
-      <Checkbox label="보관했어요" checked={confirmed} onChange={onConfirm} />
-      <ErrorText>
-        {blocked && !confirmed && "먼저 복구 코드를 보관하고 '보관했어요'를 눌러 주세요."}
-      </ErrorText>
-      <Button variant="primary" disabled={!confirmed} onClick={onDone}>
-        완료
-      </Button>
+      <form
+        noValidate
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (check === 'match') onDone();
+        }}
+      >
+        <TextInput
+          label={`저장한 코드의 마지막 ${length}글자`}
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="done"
+          maxLength={60}
+          aria-invalid={check === 'wrong'}
+          aria-describedby={problem === null ? undefined : errorId}
+          value={typed}
+          onChange={(event) => onType(event.target.value)}
+        />
+        <div id={errorId} className="empty:hidden">
+          <ErrorText>{problem}</ErrorText>
+        </div>
+        <Button variant="primary" type="submit" disabled={check !== 'match'}>
+          완료
+        </Button>
+        {blocked && check !== 'match' && (
+          <Button variant="plain" onClick={onLeave}>
+            확인하지 않고 닫기
+          </Button>
+        )}
+      </form>
     </section>
   );
 }
@@ -529,6 +585,11 @@ function SignedIn({
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
+      {state.recoveryUnconfirmed && (
+        <ErrorText>
+          복구 코드를 저장했는지 확인하지 않았어요. 새 코드를 받아 저장해 주세요.
+        </ErrorText>
+      )}
       <MySettings onOpen={onOpen} />
       {help}
       <p className="text-sm text-sub">
@@ -682,8 +743,10 @@ export function AccountSheet({
   const [username] = useState(state.username);
   const [view, setView] = useState<View>('home');
   const [mode, setMode] = useState<Mode>('signIn');
-  const [code, setCode] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
+  /** 방금 받은 복구 코드와 그 계정의 아이디. */
+  const [issued, setIssued] = useState({ code: '', username: '' });
+  /** 저장한 코드를 보고 적은 마지막 묶음. */
+  const [tail, setTail] = useState('');
   const [blocked, setBlocked] = useState(false);
   /** 비밀번호를 잊은 아이디. 코드를 다시 정하면 로그인 폼에 채운다. */
   const [forgotten, setForgotten] = useState('');
@@ -692,18 +755,23 @@ export function AccountSheet({
   const [setting, setSetting] = useState<Setting | null>(null);
   const closeSetting = (): void => setSetting(null);
 
-  const showCode = (value: string): void => {
-    setCode(value);
-    setConfirmed(false);
+  const confirmed = checkRecoveryTail(issued.code, tail) === 'match';
+  const showCode = (code: string, owner: string): void => {
+    setIssued({ code, username: owner });
+    setTail('');
     setBlocked(false);
     setView('code');
   };
   const close = (): void => {
-    if (view === 'code' && !confirmed) setBlocked(true);
-    else onClose();
+    if (view === 'code' && !confirmed) return setBlocked(true);
+    // 맞게 적고 '완료' 대신 닫기를 눌러도 확인한 것이다.
+    if (view === 'code') account.confirmRecoveryCode(issued.username);
+    onClose();
   };
   const finishCode = (): void => {
-    setCode('');
+    account.confirmRecoveryCode(issued.username);
+    setIssued({ code: '', username: '' });
+    setTail('');
     if (username === null && recovered === '') {
       showToast('새 계정을 만들었어요.');
       onClose();
@@ -729,11 +797,12 @@ export function AccountSheet({
     if (view === 'code') {
       return (
         <RecoveryCodePanel
-          code={code}
+          code={issued.code}
           blocked={blocked}
-          confirmed={confirmed}
-          onConfirm={setConfirmed}
+          typed={tail}
+          onType={setTail}
           onDone={finishCode}
+          onLeave={onClose}
         />
       );
     }
@@ -741,7 +810,7 @@ export function AccountSheet({
       return (
         <SignedIn
           state={state}
-          onCode={showCode}
+          onCode={(value) => showCode(value, username)}
           onDone={onClose}
           onOpen={setSetting}
           help={help}
@@ -760,7 +829,7 @@ export function AccountSheet({
             // 새 비밀번호로 바로 로그인할 수 있게 로그인 탭으로 돌아간다.
             setMode('signIn');
             setRecovered(name);
-            showCode(value);
+            showCode(value, name);
           }}
         />
       );
@@ -775,9 +844,9 @@ export function AccountSheet({
             setForgotten(name);
             setView('recover');
           }}
-          onCode={(value) => {
+          onCode={(value, name) => {
             setRecovered('');
-            showCode(value);
+            showCode(value, name);
           }}
           onDone={onClose}
         />
@@ -794,7 +863,7 @@ export function AccountSheet({
       <Sheet
         title={username ?? signedOutTitle}
         onClose={close}
-        // 복구 코드를 보관하기 전에는 닫기를 거절한다.
+        // 복구 코드를 확인하기 전에는 닫기를 거절한다.
         animateClose={view !== 'code' || confirmed}
       >
         {content()}

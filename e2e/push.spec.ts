@@ -18,6 +18,7 @@ import {
   storageDump,
   storedRoom,
   watchErrors,
+  confirmRecoveryCode,
 } from './helpers';
 
 const GUIDE = '홈 화면에 앱을 추가하면 승인 요청 알림을 받을 수 있어요.';
@@ -261,9 +262,7 @@ async function signUp(page: Page): Promise<string> {
   await sign.getByLabel('비밀번호', { exact: true }).fill('correct-horse-9');
   await sign.getByLabel('비밀번호 확인', { exact: true }).fill('correct-horse-9');
   await sign.getByRole('button', { name: '새 계정 만들기' }).click();
-  const panel = page.getByRole('region', { name: '복구 코드' });
-  await panel.getByRole('checkbox', { name: '보관했어요' }).check();
-  await panel.getByRole('button', { name: '완료' }).click();
+  await confirmRecoveryCode(page);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await sheetsSettled(page);
   return username;
