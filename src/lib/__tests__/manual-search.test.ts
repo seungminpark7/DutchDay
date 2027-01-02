@@ -174,6 +174,13 @@ describe('매뉴얼 자료', () => {
       ({ title }) => title === '총무 넘기기',
     );
     expect(settings).toContain(handover!.title + handover!.text.replace(/ (?=‘)|\.$/g, ''));
+    // 복구 코드 확인 안내는 웹과 PPTX 의 문장이 같다.
+    const signUp = MANUAL_SECTIONS.find(({ id }) => id === 'sign-up')!;
+    const renew = MANUAL_SECTIONS.find(({ id }) => id === 'account')!.steps.at(-1)!;
+    for (const text of [signUp.note!, signUp.steps.at(-1)!.text, renew.text]) {
+      expect(text).toContain('6글자');
+      expect(all).toContain(text.replace(/\.$/, ''));
+    }
     const alerts = pages.find((text) => text.startsWith('시작하기이 기기에서 알림 받기'));
     expect(alerts).toContain('‘내 계정 → 새 방 기본 설정 → 이 기기에서 알림 받기’를 켜요');
     expect(alerts).toContain('‘최근 정산 방’ 제목 줄에서 한 번에 켜고 꺼요');
